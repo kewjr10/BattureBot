@@ -1,0 +1,44 @@
+SYM       PRICE    ATR  ATR%   R/sh   sh@1%  sh@2.5%   $@2.5%  100lot$ bind2.5 frac?
+----------------------------------------------------------------------------------------------
+EQIX    1079.79  21.20   2.0  42.41     2.4      5.9     6366   107979     CAP     -
+LLY     1065.00  30.18   2.8  60.37     1.7      4.1     4411   106500     CAP     -
+GEV     1038.74  44.43   4.3  88.87     1.1      2.8     2922   103874     CAP     -
+GS       996.73  25.43   2.6  50.87     2.0      4.9     4899    99673     CAP     -
+MU       751.00  47.41   6.3  94.82     1.1      2.6     1980    75100     CAP     -
+SPY      745.64   7.62   1.0  15.24     6.6     16.4    12234    74564     CAP     -
+META     610.26  15.34   2.5  30.68     3.3      8.1     4972    61026     CAP     -
+AMD      467.51  25.24   5.4  50.48     2.0      5.0     2315    46751     CAP     -
+TSLA     426.01  16.42   3.9  32.85     3.0      7.6     3242    42601     CAP     -
+MSFT     418.57  10.99   2.6  21.99     4.5     11.4     4759    41857     CAP     -
+AVGO     414.14  14.70   3.5  29.39     3.4      8.5     3523    41414     CAP     -
+UNH      388.47   9.24   2.4  18.47     5.4     13.5     5258    38847     CAP     -
+GOOGL    382.97   9.88   2.6  19.77     5.1     12.6     4844    38297     CAP     -
+HD       313.07   8.38   2.7  16.75     6.0     14.9     4673    31307     CAP     -
+AAPL     308.82   5.94   1.9  11.88     8.4     21.0     6499    30882     CAP     -
+JPM      306.38   6.01   2.0  12.02     8.3     20.8     6371    30638     CAP     -
+CEG      294.07  13.01   4.4  26.01     3.8      9.6     2826    29407     CAP     -
+AMZN     266.32   6.66   2.5  13.32     7.5     18.8     4999    26632     CAP     -
+ADSK     240.99   8.62   3.6  17.24     5.8     14.5     3494    24099     CAP     -
+DDOG     222.32   9.71   4.4  19.42     5.1     12.9     2861    22232     CAP     -
+NVDA     215.33   7.59   3.5  15.17     6.6     16.5     3548    21533     CAP     -
+CVX      191.43   4.66   2.4   9.32    10.7     26.8     5137    19143     CAP     -
+XOM      154.92   4.44   2.9   8.88    11.3     28.2     4363    15492     CAP     -
+PLTR     136.88   5.53   4.0  11.06     9.0     22.6     3095    13688     CAP     -
+SBUX     103.11   2.54   2.5   5.08    19.7     49.2     5076    10311     CAP     -
+UAL       99.96   4.36   4.4   8.73    11.5     28.7     2864     9996     CAP     -
+DAL       76.14   2.65   3.5   5.30    18.9     47.1     3589     7614     CAP     -
+BAC       51.80   1.08   2.1   2.15    46.5    116.3     6023     5180     CAP     -
+NKE       44.67   1.23   2.7   2.45    40.8    101.9     4552     4467     CAP     -
+LUV       40.86   1.63   4.0   3.27    30.6     76.5     3124     4086     CAP     -
+SMCI      35.58   2.19   6.1   4.37    22.9     57.2     2035     3558     CAP     -
+CSGP      33.95   1.59   4.7   3.18    31.5     78.7     2672     3395     CAP     -
+CCL       25.98   1.24   4.8   2.49    40.2    100.6     2613     2598     CAP     -
+
+NO DATA: XLF, XLE, XLV, SMH, QQQ, IWM, SNOW, IPAR, COTY, USO
+
+=== BUCKETS (at 2.5% / $250 risk budget, $1,200 12% notional cap) ===
+Need fractional to take ANY position at 1% risk: none
+100-share round lot UNAFFORDABLE (>$1,200 = 12% cap): AAPL, CSGP, MSFT, NVDA, GOOGL, AMZN, META, TSLA, JPM, GS, BAC, XOM, CVX, UNH, LLY, AMD, AVGO, MU, HD, NKE, SBUX, SPY, DDOG, PLTR, CCL, UAL, LUV, DAL, GEV, CEG, EQIX, ADSK, SMCI
+Position 12% notional CAP binds before risk at 2.5%: AAPL, CSGP, MSFT, NVDA, GOOGL, AMZN, META, TSLA, JPM, GS, BAC, XOM, CVX, UNH, LLY, AMD, AVGO, MU, HD, NKE, SBUX, SPY, DDOG, PLTR, CCL, UAL, LUV, DAL, GEV, CEG, EQIX, ADSK, SMCI
+
+[written agents/scratch/sizing_10k_model.json]

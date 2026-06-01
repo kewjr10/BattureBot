@@ -1,0 +1,25 @@
+================================================================================
+  BATTURE BOT — MORNING SCAN   2026-05-29   (Pre-Market 9:15 ET)
+================================================================================
+
+MACRO ENVIRONMENT
+────────────────────────────────────────────────────────────────────────────────
+  Risk Level : EXTREME  (100/100)
+  Top geo events (2):
+    [6.5] NASA FIRMS/Venezuela — Fire anomaly in Venezuela: 171 detections vs 53 daily avg (3.3x spike)
+    [5.1] NASA FIRMS/West Africa — Fire anomaly in West Africa: 356 detections vs 139 daily avg (2.6x spike)
+  FRED  |  T10Y2Y: 0.46  |  UNRATE: 4.3%  |  FedFunds: 3.64%
+  EIA Signals  : BULLISH_OIL, BULLISH_GAS
+  ADS-B / AIS  : 271 military aircraft | 0 vessels at chokepoints
+  Cloudflare   : 4 network anomaly/anomalies detected
+
+TOP CANDIDATES
+────────────────────────────────────────────────────────────────────────────────
+  SYM      LAYER  DIR    SCORE    ENTRY     STOP    TARGET      R  FLAGS
+  -------- ------ ----- ------ -------- -------- --------- ------  -------------------------
+  HPE      HOLD   BUY     7.19    37.58    30.06     56.37   2.50  [ATH_BREAKOUT]  AVOID — earnings 2026-06-01
+  NTAP     HOLD   BUY     7.08   139.36   111.49    209.04   2.50  [ATH_BREAKOUT]  AVOID — earnings 2026-05-28
+
+────────────────────────────────────────────────────────────────────────────────
+  Scan run  : 2026-05-29  |  Symbols evaluated : see log
+================================================================================

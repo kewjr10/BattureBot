@@ -1,0 +1,20 @@
+{
+  "key": "ms7.0_adx20_atr1.5_oos",
+  "params": {
+    "min_score": 7.0,
+    "adx_trend": 20,
+    "atr_mult": 1.5
+  },
+  "period": "oos",
+  "metrics": {
+    "sharpe": 0.593,
+    "sortino": 0.578,
+    "cagr": 10.726,
+    "max_dd": 16.0,
+    "win_rate": 56.0,
+    "total_orders": 1600.0,
+    "pl_ratio": 1.19,
+    "psr": 19.095,
+    "net_profit": 206.957
+  }
+}

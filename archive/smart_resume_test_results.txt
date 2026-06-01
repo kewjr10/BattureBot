@@ -1,0 +1,75 @@
+claude-smart-resume.ps1 — Test Results
+Date: 2026-05-25
+========================================
+
+## Bugs Fixed
+
+### 1. Wrong PROJECTS_DIR path (CRITICAL)
+- Before: $PROJECTS_DIR = "$env:APPDATA\Claude\projects"
+- After:  $PROJECTS_DIR = "$env:USERPROFILE\.claude\projects\C--Users-kewjr-BattureBot"
+- Impact: The old path ($env:APPDATA\Claude\projects) does not exist.
+  Session JSONL files are actually stored in:
+    C:\Users\kewjr\.claude\projects\C--Users-kewjr-BattureBot\<uuid>.jsonl
+  Without this fix, Get-MostRecentSession always returned null and --resume
+  could never work.
+
+### 2. Removed 2>&1 stderr redirect
+- Before: & $CLAUDE_BIN @runArgs 2>&1 | ForEach-Object { ... }
+- After:  & $CLAUDE_BIN @runArgs | ForEach-Object { ... }
+- Impact: In PowerShell 5.1, 2>&1 on native executables wraps stderr lines in
+  ErrorRecord objects and sets $? to $false even on clean exit. Removing the
+  redirect avoids these artifacts.
+
+### 3. Added rate_limit_event JSON detection (hardening)
+- Added: Is-RateLimit now detects {"type":"rate_limit_event"} lines where
+  status is NOT "allowed" -- catches structured API rate limit signals directly
+  without relying on human-readable text.
+
+### 4. Added Unix timestamp reset time parser (hardening)
+- Added: Parse-ResetTimeUnix() extracts resetsAt Unix epoch from the
+  rate_limit_event JSON -- more reliable than parsing "resets 5:00pm" strings.
+  Falls back to the text parser if Unix timestamp not present.
+
+## Verified Working
+
+### --verbose flag placement
+CONFIRMED: --verbose is correctly placed before --output-format stream-json.
+Claude ran without argument errors.
+
+### False-positive rate limit detection
+CONFIRMED: The Superpowers plugin injects a large hook_response JSON on every
+session start. Extract-TextFromJson correctly filters these out by matching
+"subtype":"hook_response" and returning "". No false "Rate limit detected"
+entries appeared in the smoke test log.
+
+ALSO CONFIRMED: The rate_limit_event line emitted by Claude with
+"status":"allowed" is NOT detected as a rate limit hit.
+
+### Session UUID detection
+CONFIRMED: After Claude exits, Get-MostRecentSession finds the most recently
+modified .jsonl file under:
+  C:\Users\kewjr\.claude\projects\C--Users-kewjr-BattureBot\
+Detected UUID in smoke test: d92e5e12-2302-417d-a039-7a465ea92a8c
+
+### Clean exit
+CONFIRMED: Script logged "Claude exited cleanly (exit code 0). Done." and
+exited without PowerShell errors.
+
+## Smoke Test Log (2026-05-25 16:01)
+[2026-05-25 16:01:48] smart-resume starting. Claude binary: C:\Users\kewjr\.local\bin\claude.exe
+[2026-05-25 16:01:48] Prompt: Reply with just the word PONG and nothing else.
+[2026-05-25 16:01:48] === Attempt 1 of 48 ===
+[2026-05-25 16:01:48] Running: claude -p Reply with just the word PONG ... --dangerously-skip-permissions --verbose --output-format stream-json
+[2026-05-25 16:01:57] New session UUID: d92e5e12-2302-417d-a039-7a465ea92a8c
+[2026-05-25 16:01:57] Claude exited cleanly (exit code 0). Done.
+
+## Task Scheduler -- BattureBot-SmartResume
+CONFIRMED both triggers present:
+  Trigger 1: MSFT_TaskLogonTrigger (AtLogon) -- Enabled: True
+  Trigger 2: MSFT_TaskTimeTrigger -- Enabled: True
+             RepetitionInterval: PT2H (every 2 hours)
+             StartBoundary: 2026-05-25T11:21:02-05:00
+
+No re-registration required. Both triggers are correctly configured.
+
+## Status: PASS -- Script is confirmed working end-to-end.

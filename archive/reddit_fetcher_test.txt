@@ -1,0 +1,12 @@
+## Task 3: Verify Reddit signal fetchers
+Run: 2026-05-25
+
+BASH_CMD: python3 -c "from macro_sentinel import get_signal_block; print('OK')"
+Result: OK (exit 0)
+Status: PASS -- macro_sentinel imports successfully
+
+BASH_CMD: python3 -c "import macro_sentinel, inspect; members=[m for m in dir(macro_sentinel) if 'reddit' in m.lower() or 'fetch' in m.lower()]; print('reddit/fetch members:', members)"
+Result: reddit/fetch members: ['REDDIT_CLIENT_ID', 'REDDIT_CLIENT_SECRET', 'REDDIT_SUBREDDITS', 'REDDIT_USER_AGENT', 'RedditMonitor', '_get_praw_reddit', 'fetch_acled_conflicts', 'fetch_adsb_anomalies', 'fetch_ais_anomalies', 'fetch_cloudflare_outages', 'fetch_conflict_infrastructure', 'fetch_earnings_calendar', 'fetch_eia_energy', 'fetch_fred_indicators', 'fetch_gps_jamming', 'fetch_news_sentiment', 'fetch_reddit_conflict_signals', 'fetch_reddit_trading_sentiment', 'fetch_satellite_positioning', 'fetch_unusual_options_flow']
+Status: PASS -- all Reddit and fetch members present (18 total)
+
+Summary: Reddit signal fetchers are correctly defined and the module imports cleanly.

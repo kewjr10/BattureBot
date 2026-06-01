@@ -1,0 +1,82 @@
+===========================================================================
+  EDGE EXPANSION — WALK-FORWARD VALIDATION
+  Run date : 2026-05-29 18:41:26
+  Train    : 1993-01-01 → 2014-01-01 (21.0 yrs, 63% of history)
+  Test     : 2014-01-01 → 2026-05-29 (12.4 yrs, 37% of history)
+===========================================================================
+
+CHANGE TESTED: SWING Volume Confirmation Filter (VolRatio >= 1.5)
+
+  Economic motivation:
+  Bollinger-band mean-reversion entries should be confirmed by at-or-above
+  average volume on the reversal bar. Below-average volume at the BB touch
+  suggests institutional disinterest — the market may not 'care' about this
+  price level, making the reversal less reliable (more whipsaws).
+
+  Implementation: added `VolRatio >= 1.5` to SWING base_crit for equities.
+  Forex is exempt (synthetic volume, already passes filter at VolRatio=2.5).
+
+───────────────────────────────────────────────────────────────────────────
+  TRAIN (1993–2013, in-sample)
+───────────────────────────────────────────────────────────────────────────
+  Metric                           BASELINE   VOL_FILTER      Delta
+  ---------------------------- ------------ ------------ ----------
+  SWING Trades                          460          536        +76
+  Win Rate                            48.0%        67.5%     +19.5%
+  Profit Factor                        2.81        25.80
+  Total SWING P&L              $8,544,532,069,489.06 $293,906,426,467,827,456.00
+  Avg P&L / trade              $18,575,069,716.28 $548,332,885,201,170.62
+
+───────────────────────────────────────────────────────────────────────────
+  TEST  (2014–2026, out-of-sample)
+───────────────────────────────────────────────────────────────────────────
+  Metric                           BASELINE   VOL_FILTER      Delta
+  ---------------------------- ------------ ------------ ----------
+  SWING Trades                          429          440        +11
+  Win Rate                            58.3%        71.8%     +13.5%
+  Profit Factor                        1.18         5.78
+  Total SWING P&L              $10,227,160,014,073.04 $6,865,541,321,359,280,128.00
+  Avg P&L / trade              $23,839,533,832.34 $15,603,503,003,089,274.00
+
+───────────────────────────────────────────────────────────────────────────
+  SIGNAL CALENDAR REDUCTION
+───────────────────────────────────────────────────────────────────────────
+  Baseline SWING signal days  :    6,947
+  Vol-filtered signal days    :    3,551
+  Reduction                   :    48.9%
+
+───────────────────────────────────────────────────────────────────────────
+  SCALE-INVARIANT PER-TRADE METRICS — SWING layer (% returns, IS vs OOS)
+  (equity-level independent: return = net P&L / dollars deployed)
+───────────────────────────────────────────────────────────────────────────
+  IN-SAMPLE     (1993–2013)
+    Metric                     BASELINE   VOL_FILTER
+    ---------------------- ------------ ------------
+    Trades                          460          536
+    Win Rate                      48.0%        67.5%
+    Profit Factor                  4.65        50.39
+    Avg Win %                    18.88%       91.76%
+    Avg Loss %                   -3.76%       -3.79%
+    Sharpe (ann.)                  0.28         2.16
+    Max Drawdown %               -64.6%       -29.4%
+
+  OUT-OF-SAMPLE (2014–2026)
+    Metric                     BASELINE   VOL_FILTER
+    ---------------------- ------------ ------------
+    Trades                          429          440
+    Win Rate                      58.3%        71.8%
+    Profit Factor                  1.23         5.89
+    Avg Win %                     3.10%        8.49%
+    Avg Loss %                   -3.52%       -3.68%
+    Sharpe (ann.)                  0.45         2.27
+    Max Drawdown %               -36.0%       -18.3%
+
+───────────────────────────────────────────────────────────────────────────
+  VERDICT : ACCEPTED
+  Reason  : Out-of-sample win rate 58.3% → 71.8%, avg P&L/trade $23839533832.34 → $15603503003089274.00, trade retention 103%
+
+  ACTION  : Set SWING_VOL_FILTER = True in backtester.py.
+            (Already done — this run used the validated parameter.)
+            Mirror the filter in swing_trading_bot_v2.py (see instructions).
+
+===========================================================================

@@ -1,0 +1,303 @@
+{
+  "_comment": "Managed by kaizen-coordinator. Add symbols via coordinator -- do not edit manually during trading hours.",
+  "_criteria": {
+    "min_avg_daily_volume": 500000,
+    "min_price": 5.0,
+    "max_spread_pct": 0.5,
+    "must_be_optionable": false,
+    "notes": "No penny stocks, no OTC, no leveraged ETFs. ETFs allowed if liquid."
+  },
+  "symbols": [
+    "AAPL",
+    "CSGP",
+    "MSFT",
+    "NVDA",
+    "GOOGL",
+    "AMZN",
+    "META",
+    "TSLA",
+    "JPM",
+    "GS",
+    "BAC",
+    "XLF",
+    "XOM",
+    "CVX",
+    "XLE",
+    "UNH",
+    "LLY",
+    "XLV",
+    "AMD",
+    "AVGO",
+    "SMH",
+    "MU",
+    "HD",
+    "NKE",
+    "SBUX",
+    "SPY",
+    "QQQ",
+    "IWM",
+    "SNOW",
+    "DDOG",
+    "PLTR",
+    "IPAR",
+    "COTY",
+    "CCL",
+    "UAL",
+    "LUV",
+    "DAL",
+    "USO",
+    "GEV",
+    "CEG",
+    "EQIX",
+    "ADSK",
+    "SMCI",
+    "ECL",
+    "DELL",
+    "RKLB",
+    "SPCE",
+    "XOVR"
+  ],
+  "_additions": [
+    {
+      "symbol": "SNOW",
+      "added": "2026-05-28",
+      "reason": "AI data warehousing demand; +37% AH earnings beat (Q1 FY27 +33% YoY, AWS $6B deal). High avg volume. Added by coordinator per agent_macro MAC-001/MAC-002 recommendation."
+    },
+    {
+      "symbol": "DDOG",
+      "added": "2026-05-28",
+      "reason": "Cloud monitoring; 1st-order beneficiary of AI data infrastructure demand. HIGH avg volume, NYSE. Added per agent_macro MAC-001 SNOW-sympathy recommendation."
+    },
+    {
+      "symbol": "PLTR",
+      "added": "2026-05-28",
+      "reason": "AI data platform; 1st-order beneficiary of AI data infrastructure demand. HIGH avg volume, NYSE. Added per agent_macro MAC-001 recommendation."
+    },
+    {
+      "symbol": "IPAR",
+      "added": "2026-05-28",
+      "reason": "Inter Parfums -- pure-play prestige fragrance ($1.49B FY25). WRONG vehicle for viral spray-challenge thesis (zero mass-market exposure, prestige only). Monitoring passively for prestige category tailwinds and any M&A activity. Revenue math: spray trend immaterial to IPAR demographics."
+    },
+    {
+      "symbol": "COTY",
+      "added": "2026-05-28",
+      "unlock_thesis": "divestiture_pending",
+      "turnaround_ceo_threshold": true,
+      "reason": "Coty Inc -- #1 mass fragrance (Adidas, Beckham, Boss, Chloe). Spray-challenge thesis quantified: ~$5M COTY contribution at base case (100M reach, 2% conversion, 2wk), vs $30M materiality threshold. Direct revenue impact insufficient to trade on trend alone. Secondary thesis: down ~78% YoY -- distressed valuation makes it an M&A candidate (CB segment under strategic review, Gucci license loss headwind). Watch for acquisition rumors or activist activity. macro_sentinel fragrance_trend signal wired; LONG_SETUP requires 2wk sustained elevation + broader prestige spillover. Risks: Gucci license expiry, Beckham lawsuit, CB spinoff could remove mass fragrance exposure entirely."
+    },
+    {
+      "symbol": "CCL",
+      "added": "2026-05-28",
+      "direction": "short",
+      "entry_thesis": "hormuz_short_basket",
+      "basket_weight": 0.55,
+      "status": "pending_trigger",
+      "trigger_conditions": "close below EMA50 ($26.67) AND MACD histogram flips bearish (close < EMA50 must hold on daily close)",
+      "planned_entry": 26.5,
+      "planned_stop": 30.0,
+      "hard_deadline": "2026-07-10",
+      "deadline_action": "abandon short leg if no trigger by deadline; run long-only oil exposure",
+      "reason": "Hormuz short basket -- primary weight (55%). Cruise operator with heavy fuel-cost exposure and discretionary-travel demand sensitivity; highest conviction short in basket on oil-spike scenario from Hormuz disruption. Coordinator-approved from Hormuz trade scan. ENTRY DEFERRED -- relief-rallied on ceasefire headline above EMA50; do NOT short at current ~$27.94. Wait for trigger."
+    },
+    {
+      "symbol": "UAL",
+      "added": "2026-05-28",
+      "direction": "short",
+      "entry_thesis": "hormuz_short_basket",
+      "basket_weight": 0.35,
+      "status": "pending_trigger",
+      "trigger_conditions": "ADX < 30 AND close < $108 (lower swing level)",
+      "planned_entry": 107.0,
+      "planned_stop": 120.0,
+      "hard_deadline": "2026-07-10",
+      "deadline_action": "abandon short leg if no trigger by deadline; run long-only oil exposure",
+      "reason": "Hormuz short basket -- secondary weight (35%). Network carrier with significant jet-fuel exposure and long-haul Asia/Europe routes; vulnerable to oil-spike scenario from Hormuz disruption. Coordinator-approved from Hormuz trade scan. ENTRY DEFERRED -- currently in confirmed uptrend (ADX 35.2, RSI 70.7, +29.8% 20d). Worst short entry of the basket; wait for rollover."
+    },
+    {
+      "symbol": "LUV",
+      "added": "2026-05-28",
+      "direction": "short",
+      "entry_thesis": "hormuz_short_basket",
+      "basket_weight": 0.1,
+      "status": "pending_trigger",
+      "trigger_conditions": "close < $41.50 (rally swing low) AND EMA20 cross below EMA50",
+      "planned_entry": 41.0,
+      "planned_stop": 46.5,
+      "hard_deadline": "2026-07-10",
+      "deadline_action": "abandon short leg if no trigger by deadline; run long-only oil exposure",
+      "reason": "Hormuz short basket -- minimum weight (10%, lowest conviction in basket). Domestic LCC; historical fuel-hedge program partially mitigates oil-spike sensitivity, hence smallest sizing. Coordinator-approved from Hormuz trade scan. ENTRY DEFERRED -- no short structure at current $43.31."
+    },
+    {
+      "symbol": "DAL",
+      "added": "2026-05-28",
+      "direction": "long",
+      "entry_thesis": "loyalty_revenue_resilience -- SkyMiles/AmEx co-brand decouples from pure-airline fuel/demand beta; Berkshire institutional backing confirms generational compounder quality",
+      "current_score": 8.0,
+      "status": "active_monitoring",
+      "trigger_conditions": "RSI pullback < 68; target entry zone ~$78-79",
+      "planned_entry_zone": [
+        78.0,
+        79.0
+      ],
+      "berkshire_thesis_upgrade": "2026-05-30 — Berkshire Hathaway Q1 2026 13F disclosed $2.6B stake in DAL. This OVERRIDES the prior EVP/CPO insider sell caution ($800K discretionary at $79-81). Buffett/Berkshire institutional backing at this scale supersedes individual EVP sale. Defer flag removed. Enter on next RSI<68 pullback to $78-79 (no further waiting required).",
+      "reason": "Long standalone -- SkyMiles/AmEx co-brand revenue stream provides resilience vs. pure-airline fuel and demand beta. THESIS UPGRADED 2026-05-30: Berkshire Hathaway $2.6B Q1 2026 13F position confirms institutional quality validation. Prior EVP/CPO sell ($800K, Ausband) is de-weighted vs. Berkshire scale. Entry active on next RSI<68 pullback to $78-79. Coordinator-approved from Hormuz trade scan + Berkshire thesis upgrade (agent_edgar 4th pass 2026-05-30)."
+    },
+    {
+      "symbol": "SLB",
+      "added": "2026-05-28",
+      "direction": "long",
+      "entry_thesis": "hormuz_ofs_capex_lag -- OFS revenue is second-derivative oil play; sustained Brent >$90 triggers E&P capex cycle with 6-12mo lag; SLB international exposure amplifies Hormuz disruption thesis through well intervention and complexity services",
+      "signal_score": 8.0,
+      "status": "pending_entry",
+      "entry_target": 57.28,
+      "stop": 53.76,
+      "target_t1": 61.51,
+      "target_t2": 65.74,
+      "sleeve": "hormuz_creative",
+      "sleeve_notional": 5000,
+      "size_shares": 14,
+      "analogue_flag": "OFS capex lag -- Ukraine-2022 perf was -6.3%; thesis is 12-24mo duration not 120d; size for duration",
+      "hard_deadline": "2026-11-01",
+      "invalidation": [
+        "Brent_below_80_5d",
+        "verified_ceasefire",
+        "close_below_stop",
+        "ep_capex_guidance_down"
+      ]
+    },
+    {
+      "symbol": "MPC",
+      "added": "2026-05-28",
+      "direction": "long",
+      "entry_thesis": "hormuz_refiner_crackspread -- US mid-con refiner with light-sweet crude optionality; best analogue record of any name scanned: Libya +20.7%, Abqaiq +16.7%, Ukraine +11.1%; crack spread widens on Middle East sour-crude supply squeeze",
+      "signal_score": 8.5,
+      "status": "entry_activated",
+      "entry_target": 248.77,
+      "entry_activation_note": "2026-05-30 ACTIVATED — Q1 2026 earnings confirmed crack spread thesis (+120% earnings beat, record refining margins). Current price $248.77 is BELOW original planned entry $254.65. Entry activated at market. 2 shares at ~$248.77 (sleeve notional $5,000). Score upgraded 7.0→8.5 on earnings beat confirmation.",
+      "stop": 231.5,
+      "target_t1": 282.43,
+      "target_t2": 310.21,
+      "sleeve": "hormuz_creative",
+      "sleeve_notional": 5000,
+      "size_shares": 2,
+      "analogue_flag": "Positive in all 3 disruption windows including transient Abqaiq -- most robust analogue record in scan",
+      "hard_deadline": "2026-11-01",
+      "invalidation": [
+        "Brent_below_80_5d",
+        "verified_ceasefire",
+        "close_below_stop",
+        "roc63_negative_weekly"
+      ]
+    },
+    {
+      "symbol": "EQT",
+      "added": "2026-05-28",
+      "direction": "long",
+      "entry_thesis": "hormuz_qatar_lng -- Qatar ~25% global LNG supply through Strait; sustained disruption forces European rerouting to US Gulf terminals, repricing Henry Hub from $2.50 toward $4-6; EQT largest US natgas E&P (~2.2 Bcf/day), highest beta to HH repricing; Ukraine-2022 +55.3% best in scan",
+      "signal_score": 3.5,
+      "status": "pending_pullback",
+      "entry_trigger": "EMA20_crosses_above_EMA50 AND close_above_60.00 AND score_gte_7.0",
+      "entry_target": 60.0,
+      "stop": 52.0,
+      "target_t1": 72.0,
+      "target_t2": 95.0,
+      "sleeve": "hormuz_creative",
+      "sleeve_notional": 5000,
+      "size_shares": 6,
+      "analogue_flag": "Binary regime dependency -- only fires in sustained disruptions; Abqaiq 2019 (transient) was -28%; do NOT enter on signal alone without macro confirmation",
+      "hard_deadline": "2026-11-01",
+      "invalidation": [
+        "henry_hub_below_3.00_60d",
+        "verified_ceasefire",
+        "close_below_stop",
+        "ema_repair_fails"
+      ]
+    },
+    {
+      "symbol": "USO",
+      "added": "2026-05-28",
+      "reason": "Hormuz thesis direct proxy — USO tracks front-month crude futures; rises directly with Hormuz supply disruption risk; cleaner than equities for macro entry-gate testing",
+      "entry_thesis": "hormuz_structural",
+      "sector": "energy",
+      "notes": "ETF proxy for WTI crude; use as macro signal confirmer and direct thesis vehicle alongside XOM/CVX/SLB"
+    }
+  ],
+  "_additions_ai_infrastructure_2026_05_29": [
+    {
+      "symbol": "GEV",
+      "added": "2026-05-29",
+      "reason": "GE Vernova — AI data center power infrastructure. Coatue Q1 2026 13F: $1.58B position (multiple lots). Thesis: hyperscaler AI capex drives exponential power demand; GEV is primary beneficiary via gas turbines, grid equipment, electrification. NYSE listed. Large-cap. HIGH avg daily volume. Added by coordinator from agent_edgar/agent_macro Coatue 13F analysis (2026-05-28)."
+    },
+    {
+      "symbol": "CEG",
+      "added": "2026-05-29",
+      "reason": "Constellation Energy — nuclear power for AI data center demand. Coatue Q1 2026 13F: $733M position. Thesis: tech hyperscalers (MSFT nuclear deal already signed) are contracting long-term nuclear power for carbon-free, always-on data center baseload; CEG is the largest US nuclear generator. NASDAQ listed. Large-cap. HIGH avg daily volume. Added by coordinator from agent_edgar/agent_macro Coatue 13F analysis (2026-05-28)."
+    },
+    {
+      "symbol": "EQIX",
+      "added": "2026-05-29",
+      "reason": "Equinix — data center REIT, AI capacity infrastructure. Coatue Q1 2026 13F: $430M position. Thesis: AI compute demand drives hyperscaler co-location and interconnection demand at data center REITs; EQIX is the global leader with the largest interconnection footprint. NASDAQ listed. Large-cap. HIGH avg daily volume. Not a leveraged/inverse ETF (REIT). Added by coordinator from agent_edgar/agent_macro Coatue 13F analysis (2026-05-28)."
+    }
+  ],
+  "_additions_2026_05_30": [
+    {
+      "symbol": "CSGP",
+      "added": "2026-05-30",
+      "reason": "CoStar Group — real estate data/SaaS. Announced $800M acquisition of Zonda (new-home construction data/analytics) on 2026-05-29; expands Homes.com vs Zillow/Redfin in residential new-construction segment. Cash deal, no shareholder vote, no financing condition = financial strength. NASDAQ listed. $13.15B market cap (actual). Avg daily volume well above 500K. Price ~$32.20 (actual as of 2026-05-30; NOTE: entry metadata at addition time was incorrect at $70-85/$25B — corrected by coordinator 7th pass). Deleted from Nasdaq-100 effective 2026-05-18. MEDIUM confidence from agent_edgar (2026-05-29). Added by coordinator per KAIZEN.md watchlist expansion authority."
+    },
+    {
+      "symbol": "SMCI",
+      "added": "2026-05-30",
+      "reason": "Super Micro Computer — AI server infrastructure. WATCHLIST_CANDIDATE from agent_edgar (HIGH priority, 2026-05-30 4th pass). Taiwan authorities seized SMCI Taiwan subsidiary for anti-smuggling investigation; NVIDIA publicly endorsed SMCI compliance posture. 18% short interest creates squeeze setup on any positive resolution. AI server demand thesis intact (data center rack density, liquid cooling leadership). NASDAQ listed. Large-cap. Avg daily volume >> 500K. Price >> $5. Coordinator-verified criteria: exchange ✓, volume ✓, price ✓. Added by coordinator per KAIZEN.md watchlist expansion authority."
+    }
+  ],
+  "_additions_2026_05_29_session2": [
+    {
+      "symbol": "ADSK",
+      "added": "2026-05-29",
+      "reason": "Autodesk Q1 FY27: revenue $1.934B (+18% YoY), FCF $876M (+58%), Non-GAAP Op Margin 39%, guidance raised, MaintainX acquisition. AI positioning via MCP infrastructure + 3D foundation models. NASDAQ listed. Avg daily vol ~1.5M (>500K min). Price ~$270-300. HIGH confidence from agent_edgar. Added by coordinator per KAIZEN.md watchlist expansion authority."
+    }
+  ],
+  "_additions_2026_06_01": [
+    {
+      "symbol": "ECL",
+      "added": "2026-06-01",
+      "status": "watch_only",
+      "entry_trigger": "close > $260 AND ADX > 20",
+      "reason": "Ecolab — industrial cleaning/water treatment. CoolIT Systems AI liquid-cooling acquisition confirmed; $5B debt raise for acquisition financing with Sept 16 2026 hard close deadline. AI data center cooling infrastructure thesis: hyperscaler liquid-cooling demand secular tailwind. NYSE listed. Price ~$256 (above $5 min). ADV 1.6M (above 500K min). Not leveraged/inverse ETF. MEDIUM confidence (agent_edgar Pass 9, 2026-05-31). WATCH_ONLY until close > $260 with ADX > 20 trending confirmation. Added by coordinator per KAIZEN.md watchlist expansion authority (Pass 12, 2026-06-01)."
+    }
+  ],
+  "_additions_2026_06_01_session2": [
+    {
+      "symbol": "DELL",
+      "added": "2026-06-01",
+      "layer": "SWING",
+      "reason": "Post-earnings swing fade candidate. Thesis: +40% pop after earnings -> BB mean-reversion entry. Note: thin walk-forward history (re-listed 2018). Added by coordinator per KAIZEN.md watchlist expansion authority."
+    },
+    {
+      "symbol": "RKLB",
+      "added": "2026-06-01",
+      "layer": "SWING",
+      "reason": "Rocket Lab -- pre-earnings surface signal (IV spike). Surfaced by surface-queue scan. Added by coordinator per KAIZEN.md watchlist expansion authority."
+    },
+    {
+      "symbol": "SPCE",
+      "added": "2026-06-01",
+      "layer": "SWING",
+      "reason": "Virgin Galactic -- pre-earnings surface signal. Surfaced by surface-queue scan. Added by coordinator per KAIZEN.md watchlist expansion authority."
+    },
+    {
+      "symbol": "XOVR",
+      "added": "2026-06-01",
+      "layer": "SWING",
+      "reason": "IV spike signal surfaced overnight. Added by coordinator per KAIZEN.md watchlist expansion authority."
+    }
+  ],
+  "_unlock_thesis_vocabulary": {
+    "spinoff_candidate": "formal spin announced or under board review",
+    "sum_of_parts_discount": "SoP > market cap by 30%+, no formal action yet",
+    "divestiture_pending": "one or more segments under strategic review",
+    "none": "no identifiable unlock catalyst"
+  },
+  "_turnaround_ceo_threshold_note": "Set to true on entries that meet agent_night_queue.md N-006 turnaround-CEO eligibility (new CEO < 60 days, trackable prior success, defense/AI/energy/advanced-manufacturing sector, stock -40% from 52wk high or P/B < 1.0, pivot announcement on record). Reviewed nightly by overnight research agent."
+}

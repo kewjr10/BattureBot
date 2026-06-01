@@ -1,0 +1,33 @@
+Fix applied: 2026-05-24
+
+PROBLEM
+-------
+batture-work-queue-runner SKILL.md said "execute each one as a code task."
+Each "code task" burned a separate Claude session slot. When at the session
+limit, every spawned sub-session died instantly with a limit error, so no
+tasks ever completed.
+
+CHANGES MADE
+------------
+1. C:\Users\kewjr\OneDrive\Documents\Claude\Scheduled\batture-work-queue-runner\SKILL.md
+   - Added explicit "Do NOT spawn sub-sessions, Agent calls, or code tasks"
+   - Rewrote execution instructions to use Bash/Read/Write tools inline
+   - Added structured per-task error handling (log error, continue to next task)
+   - All work now happens in the single scheduled session
+
+2. C:\Users\kewjr\BattureBot\work_queue.md
+   - Rewrote all three tasks with BASH_CMD / READ_FILE / OUTPUT_FILE fields
+   - Task 1 (WSL smart_resume): wsl --status + file-existence check
+   - Task 2 (optimization tips): reads settings.json via python to confirm
+     it is accessible; runner reads claude_optimization_tips.md inline
+   - Task 3 (Reddit fetchers): python import check + member introspection
+
+HOW THE FORMAT WORKS
+---------------------
+The runner reads each task block and looks for:
+  BASH_CMD:    — run this with the Bash tool, capture output
+  READ_FILE:   — read this file with the Read tool
+  OUTPUT_FILE: — write all captured output to this path with the Write tool
+
+Errors per task are logged to work_queue_log.md; the runner continues to
+the next task rather than aborting.

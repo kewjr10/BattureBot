@@ -1,0 +1,68 @@
+Session Summary — Four New Data Fetchers Added
+================================================
+Date: 2026-05-24
+
+FILES CHANGED
+─────────────
+1. macro_sentinel.py  — four new fetcher functions + get_signal_block() wiring
+2. config.py          — no changes needed (credentials already present at lines 38–42)
+
+
+NEW FETCHER FUNCTIONS
+─────────────────────
+
+fetch_acled_conflicts()
+  Source  : https://api.acleddata.com/acled/read.csv
+  Auth    : ACLED_ACCESS_TOKEN + ACLED_EMAIL (query params)
+  Window  : past 7 days
+  Returns : list of dicts {event_date, event_type, country, location, lat, lon, fatalities}
+  Cache   : data/acled_cache.json, TTL = 1800 s (30 min)
+  Fallback: returns [] and logs warning if ACLED_ACCESS_TOKEN is empty
+  Parsing : csv.DictReader on CSV response text
+
+fetch_eia_energy()
+  Source  : EIA API v2
+    Crude : /petroleum/stoc/wstk/data/ — series WCRSTUS1 (Cushing, OK; unit: thousands bbl)
+    Gas   : /natural-gas/stor/wkly/data/ (unit: Bcf)
+  Auth    : EIA_API_KEY (query param)
+  Returns : dict {crude_change_mb: float|None, gas_change_bcf: float|None, signals: [str]}
+  Signals : BEARISH_OIL / BULLISH_OIL if |crude change| > 3 M bbl
+            BEARISH_GAS / BULLISH_GAS if |gas change| > 50 Bcf
+  Cache   : data/eia_cache.json, TTL = 3600 s (1 hour)
+  Fallback: returns {} and logs warning if EIA_API_KEY is empty
+  Note    : uses list-of-tuples params to handle bracket-notation EIA query strings
+
+fetch_fred_indicators()
+  Source  : https://api.stlouisfed.org/fred/series/observations
+  Series  : T10Y2Y → yield_curve, UNRATE → unemployment,
+            CPIAUCSL → cpi, FEDFUNDS → fed_funds
+  Auth    : FRED_API_KEY (query param)
+  Returns : dict {yield_curve, unemployment, cpi, fed_funds, signals: [str]}
+  Signals : YIELD_CURVE_INVERTED if T10Y2Y < 0
+  Cache   : data/fred_cache.json, TTL = 14400 s (4 hours)
+  Fallback: returns {} and logs warning if FRED_API_KEY is empty
+
+fetch_cloudflare_outages()
+  Primary : /radar/attacks/layer3/summary?dateRange=1d
+  Fallback: /radar/bgp/routes/moas?dateRange=1d&limit=20 (BGP route hijack indicator)
+  Auth    : CLOUDFLARE_API_TOKEN (Authorization: Bearer header)
+  Returns : list of dicts {type, category/prefix, share/origins}
+  Cache   : data/cloudflare_cache.json, TTL = 900 s (15 min)
+  Fallback: returns [] and logs warning if CLOUDFLARE_API_TOKEN is empty
+
+
+get_signal_block() CHANGES
+──────────────────────────
+- Four wrapper functions added: _run_acled, _run_eia, _run_fred, _run_cloudflare
+- All four added to fetchers dict (run in parallel with existing fetchers, 15 s timeout)
+- _empty_defaults updated: eia_energy={}, fred_indicators={}
+- New keys in return dict: acled_conflicts, eia_energy, fred_indicators, cloudflare_outages
+- Log message updated to include ACLED event count and Cloudflare anomaly count
+
+
+COMPILE VERIFICATION
+────────────────────
+python -m py_compile macro_sentinel.py  →  OK
+python -m py_compile config.py          →  OK
+
+Live bot was NOT run. DRY_RUN=True in config.py.

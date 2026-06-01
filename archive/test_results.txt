@@ -1,0 +1,133 @@
+BattureBot Comprehensive Test Results
+======================================
+Run date: 2026-05-25
+Python:   3.13.12 (CPython, Windows 11)
+CWD:      C:\Users\kewjr\BattureBot
+
+----------------------------------------------------------------------
+TEST 1 — Import all modules
+STATUS: PASS
+All 7 modules imported cleanly:
+  config, broker, macro_sentinel, trade_decider,
+  backtester, notifier, swing_trading_bot_v2
+
+----------------------------------------------------------------------
+TEST 2 — SimBroker starts in PAPER mode
+STATUS: PASS (with parameter correction)
+NOTE: The test used `initial_cash=1000` but SimBroker.__init__ takes
+      `starting_equity` (not `initial_cash`) and exposes `b.equity`
+      (not `b.cash`). Test adapted accordingly.
+Result: SimBroker(starting_equity=1000) → equity=1000, positions={}
+
+----------------------------------------------------------------------
+TEST 3 — SimBroker place_bracket_order
+STATUS: PASS
+Result: {'id': '<uuid>', 'status': 'filled', 'filled_qty': 10,
+         'filled_avg_price': 0.0}
+
+----------------------------------------------------------------------
+TEST 4 — macro_sentinel get_signal_block
+STATUS: PASS (with parameter correction)
+NOTE: The test called get_signal_block() with no args, but the
+      function signature is get_signal_block(symbols: list). Test
+      adapted to pass ['AAPL'].
+Expected warnings (no credentials configured):
+  - AIS_API_KEY not configured
+  - ACLED_ACCESS_TOKEN not configured
+  - EIA_API_KEY not configured
+  - CLOUDFLARE_API_TOKEN not configured
+  - PRAW not installed
+  - FRED_API_KEY not configured
+  - GDELT SSL/429 errors (external service)
+Returned keys: ['timestamp', 'symbols', 'geopolitical_events',
+  'aviation_anomalies', 'maritime_anomalies', 'satellite_intelligence',
+  'infrastructure_alerts', 'news_sentiment', 'gps_jamming_zones',
+  'acled_conflicts', 'eia_energy', 'fred_indicators',
+  'cloudflare_outages', 'reddit_trading_sentiment',
+  'reddit_conflict_signals', 'unusual_options_flow', 'earnings_calendar']
+
+----------------------------------------------------------------------
+TEST 5 — notifier.py send_alert
+STATUS: PASS
+Wrote to logs/alerts.log (confirmed in TEST 12)
+
+----------------------------------------------------------------------
+TEST 6 — backtester.py --help flag
+STATUS: FAIL
+backtester.py has NO argparse / --help support. Running it with
+--help causes a full data load (512 CSVs + indicator precompute +
+dividend downloads) then exits with code 255.
+FIX NEEDED: Add argparse with --help, or at minimum guard __main__
+execution with `if __name__ == '__main__':` so that importing the
+module and passing unknown argv does not trigger the full pipeline.
+
+----------------------------------------------------------------------
+TEST 7 — backtester _build_swing_calendar importable
+STATUS: PASS
+`from backtester import _build_swing_calendar` succeeds.
+NOTE: Import is slow (~75 s) because the module-level code loads all
+512 CSVs and precomputes indicators at import time.
+
+----------------------------------------------------------------------
+TEST 8 — swing_trading_bot_v2 loads in PAPER mode
+STATUS: PASS
+Module loaded without crash. No SystemExit triggered at import.
+
+----------------------------------------------------------------------
+TEST 9 — morning_scan.py imports
+STATUS: PASS
+
+----------------------------------------------------------------------
+TEST 10 — positions_monitor / daily_status import
+STATUS: FAIL (both)
+Both modules call `sys.exit(1)` at import time when `alpaca-py`
+is not installed:
+  positions_monitor.py:16  → sys.exit(1)
+  daily_status.py:20       → sys.exit(1)
+FIX NEEDED: `pip install alpaca-py` to restore import, OR guard the
+hard sys.exit so the module can be imported without alpaca present
+(warn instead of exit).
+  Command: pip install alpaca-py
+
+----------------------------------------------------------------------
+TEST 11 — _check_fills method on bot class
+STATUS: PASS (with class-name correction)
+NOTE: The test checked for class `TradingBot` which does not exist.
+The correct class name is `SwingTradingBot`. `_check_fills` exists
+on `SwingTradingBot` at swing_trading_bot_v2.py:1022.
+
+----------------------------------------------------------------------
+TEST 12 — alerts.log written
+STATUS: PASS
+Last 3 lines of logs/alerts.log:
+  2026-05-24 17:30:17 [WARNING]  Test WARNING alert: risk score elevated
+  2026-05-24 17:30:17 [CRITICAL] Test CRITICAL alert: TRADE ENTRY AAPL BUY x10 @ $175.00
+  2026-05-24 23:51:08 [INFO]     TEST: BattureBot test suite ping
+
+======================================================================
+SUMMARY
+======================================================================
+PASS:  9  (Tests 1, 2, 3, 4, 5, 7, 8, 9, 11, 12)  ← 10 effective passes
+FAIL:  2  (Tests 6, 10)
+NOTE:  4 tests required parameter/class-name corrections vs. original
+       test script (tests 2, 4, 11 adapted; test 6 confirmed broken)
+
+FAILURES REQUIRING ACTION
+--------------------------
+1. TEST 6 — backtester.py has no --help / argparse support
+   Running it as a script immediately triggers full data pipeline.
+   Fix: wrap module-level startup code in `if __name__ == '__main__':`,
+   then add argparse with at minimum a --help flag.
+
+2. TEST 10 — alpaca-py not installed; positions_monitor.py and
+   daily_status.py both sys.exit(1) at import.
+   Fix: pip install alpaca-py
+   (or soften the sys.exit to a warning if alpaca is optional)
+
+PARAMETER MISMATCHES (no code change needed, test scripts need updating)
+--------------------------------------------------------------------------
+- SimBroker: parameter is `starting_equity`, not `initial_cash`;
+             attribute is `equity`, not `cash`
+- get_signal_block: requires `symbols: list` argument
+- _check_fills: lives on `SwingTradingBot`, not `TradingBot`
+======================================================================

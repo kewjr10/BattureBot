@@ -1,0 +1,74 @@
+================================================================================
+BATTURE BOT — BRACKET ORDER FIX SUMMARY
+Applied: 2026-05-24
+================================================================================
+
+BUG 1 FIXED: Bracket orders never reached Alpaca
+─────────────────────────────────────────────────
+Problem:
+  AlpacaBroker.place_order() submitted a naked market order — no stop_loss,
+  no take_profit. TradeCalculator computed these values but they were silently
+  discarded. AlpacaBroker had no place_bracket_order() method.
+
+Fix applied to broker.py:
+  • Added AlpacaBroker.place_bracket_order(symbol, qty, side, stop_price,
+    take_profit_price) — submits order_class="bracket" via the Alpaca REST API
+    with take_profit (limit) and stop_loss legs included in the same payload.
+  • Added AlpacaBroker.get_filled_orders() — polls GET /v2/orders?status=filled
+    for use by the fill-confirmation loop.
+  • Added SimBroker.place_bracket_order() — delegates to place_order() so
+    BACKTEST mode continues to work unchanged.
+
+Fix applied to swing_trading_bot_v2.py scan_market():
+  • Replaced broker.place_order(symbol, qty, action) with
+    broker.place_bracket_order(symbol, qty, action, stop_loss, take_profit_full)
+    so stop and target levels are now submitted to Alpaca on every trade entry.
+
+Result: Every paper trade now enters with a full bracket (stop + take-profit leg)
+as intended by the bot's risk management design.
+
+
+BUG 2 FIXED: Positions never recorded after order submission
+─────────────────────────────────────────────────────────────
+Problem:
+  The fill check used `result["status"] == "filled"`. Alpaca returns "accepted"
+  for bracket/market orders at submission time. This meant positions were NEVER
+  added to open_positions even when the order was accepted successfully.
+
+Fix applied to swing_trading_bot_v2.py:
+  • Position dataclass gained two new optional fields:
+      fill_status: str = "open"   — "pending_fill" until fill is confirmed
+      order_id:    str = ""       — Alpaca order ID for fill matching
+
+  • scan_market() now accepts statuses "filled", "accepted", "new",
+    "pending_new" as valid. Positions are immediately added to open_positions
+    with fill_status="pending_fill" for non-instant fills.
+
+  • New _check_fills() method: on each scan cycle, polls get_filled_orders()
+    and upgrades any "pending_fill" position to fill_status="open" with the
+    actual filled_avg_price from Alpaca.
+
+  • _check_fills() is called at the start of every scan_market() cycle
+    (before the max-positions gate), ensuring fill events are processed
+    without waiting for a new signal.
+
+Result: Positions are now reliably recorded after order submission. Entry prices
+are updated to actual fill prices once Alpaca confirms the fill.
+
+
+VERIFICATION
+────────────
+  python -c "import broker; import swing_trading_bot_v2; print('import OK')"
+  → import OK  ✓
+
+FILES CHANGED
+─────────────
+  broker.py              — SimBroker.place_bracket_order added (lines 41-44)
+                         — AlpacaBroker.place_bracket_order added (lines 97-126)
+                         — AlpacaBroker.get_filled_orders added (lines 128-138)
+  swing_trading_bot_v2.py — Position.fill_status + order_id added
+                          — scan_market() bracket call + status check updated
+                          — _check_fills() method added
+                          — _check_fills() called at top of scan_market()
+
+================================================================================

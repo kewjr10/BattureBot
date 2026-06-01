@@ -1,0 +1,11 @@
+## Task 1: Verify smart_resume WSL install
+Run: 2026-05-25
+
+BASH_CMD: wsl --status
+Result: bash: line 1: wsl: command not found (exit 127)
+Note: WSL command is not available in the Dispatch bash sandbox (Linux environment).
+WSL is a Windows-only feature. This check must be run from a Windows terminal.
+
+ACTION REQUIRED: To verify WSL install, open PowerShell on your Windows machine and run:
+  wsl --status
+  wsl -- bash -c "ls ~/.claude/claude-smart-resume-wsl.sh 2>/dev/null && echo INSTALLED || echo NOT_INSTALLED"

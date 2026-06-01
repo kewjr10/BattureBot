@@ -1,0 +1,20 @@
+{
+  "key": "ms7.0_adx30_atr2.0_full",
+  "params": {
+    "min_score": 7.0,
+    "adx_trend": 30,
+    "atr_mult": 2.0
+  },
+  "period": "full",
+  "metrics": {
+    "sharpe": 0.403,
+    "sortino": 0.406,
+    "cagr": 8.114,
+    "max_dd": 17.1,
+    "win_rate": 59.0,
+    "total_orders": 2722.0,
+    "pl_ratio": 1.03,
+    "psr": 1.179,
+    "net_profit": 604.194
+  }
+}

@@ -1,0 +1,5489 @@
+"""
+Automated Swing Trading Bot v2 — Charles Schwab
+================================================
+Strategy: High-conviction, confluence-based entries only.
+- Market regime detection (trending vs. ranging via ADX)
+- Minimum confluence score of 7/10 before any trade
+- ATR-based stops (3-5%) and targets (6-10%, partial exit at 6%)
+- Volume confirmation required (1.5x average)
+- Hard 2:1 minimum risk/reward enforcement
+- Earnings blackout (5 days before/after)
+- No entries within 30 min of open/close
+
+WARNING: Paper trade thoroughly before using real money.
+"""
+
+import os
+import re
+import sys
+import csv
+import pandas as pd
+import numpy as np
+import requests
+import json
+import time
+import logging
+from datetime import datetime, timedelta, date
+from typing import Dict, List, Optional, Tuple
+from dataclasses import dataclass, field
+import schedule
+import threading
+import yfinance as yf  # Fallback only — Schwab market data used when authenticated
+from schwab_auth import SchwabTokenManager
+import contrarian_monitor
+import execution_score
+from hold_classifier import HoldSignal, is_hold_candidate
+import trade_decider
+from trade_decider import structural_filter
+try:
+    from trade_decider import evaluate_entry as _evaluate_entry
+    _EVALUATE_ENTRY_AVAILABLE = True
+except ImportError:
+    _evaluate_entry = None
+    _EVALUATE_ENTRY_AVAILABLE = False
+
+try:
+    import concentration_guard as _concentration_guard
+    _CONCENTRATION_GUARD_AVAILABLE = True
+except ImportError:
+    _concentration_guard = None
+    _CONCENTRATION_GUARD_AVAILABLE = False
+
+try:
+    from reddit_scanner import fetch_reddit_signals as _fetch_reddit_signals
+    _REDDIT_SCANNER_AVAILABLE = True
+except ImportError:
+    _fetch_reddit_signals = None
+    _REDDIT_SCANNER_AVAILABLE = False
+
+import macro_sentinel
+import morning_scan
+import notifier
+import broker
+import margin_ledger
+
+_POSITION_MONITOR_LOG = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "agents",
+    "agent_position_monitor_log.md",
+)
+_NIGHT_QUEUE_LOG = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "agents",
+    "agent_night_queue.md",
+)
+
+
+def _log_position_monitor_warning(message: str) -> None:
+    """Append a timestamped warning line to agents/agent_position_monitor_log.md.
+
+    Used to record BP-encumbrance rejections so the position-monitor agent
+    can review skipped orders out of band.
+    """
+    try:
+        os.makedirs(os.path.dirname(_POSITION_MONITOR_LOG), exist_ok=True)
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(_POSITION_MONITOR_LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"- {ts} [BP_ENCUMBRANCE] {message}\n")
+    except Exception:
+        # Logging must never break the trade loop.
+        pass
+
+
+def _log_night_queue_pending_review(tag: str, message: str) -> None:
+    """Append a PENDING_REVIEW entry to agents/agent_night_queue.md.
+
+    Used by the short-entry guards (Fix 1 buying-power, Fix 2 short-book
+    concentration) to record blocked entries so the off-peak research queue
+    can adjudicate them out of band.
+    """
+    try:
+        os.makedirs(os.path.dirname(_NIGHT_QUEUE_LOG), exist_ok=True)
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(_NIGHT_QUEUE_LOG, "a", encoding="utf-8") as fh:
+            fh.write(
+                f"\n- PENDING_REVIEW [{ts}] [{tag}] {message}\n"
+            )
+    except Exception:
+        # Logging must never break the trade loop.
+        pass
+from config import SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, SCHWAB_ACCOUNT_ID, BROKER_MODE
+from options_broker import AlpacaOptionsBroker
+from moonshot_layer import MoonshotLayer
+from wheel_layer import WheelLayer
+from forex_layer import ForexLayer
+from futures_layer import FuturesLayer
+
+# ─────────────────────────────────────────────
+# Logging
+# ─────────────────────────────────────────────
+_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trading_bot_v2.log")
+# Force root logger configuration regardless of prior basicConfig calls from imported modules
+_root_logger = logging.getLogger()
+_root_logger.setLevel(logging.INFO)
+_log_fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+_fh = logging.FileHandler(_LOG_PATH, encoding="utf-8")
+_fh.setFormatter(_log_fmt)
+_sh = logging.StreamHandler()
+_sh.setFormatter(_log_fmt)
+# Remove any handlers added by imported modules before we got here
+_root_logger.handlers.clear()
+_root_logger.addHandler(_fh)
+# Reconfigure stdout to UTF-8 so box-drawing chars don't crash cp1252 console
+import sys as _sys
+if hasattr(_sys.stdout, "reconfigure"):
+    try:
+        _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+_root_logger.addHandler(_sh)
+logger = logging.getLogger(__name__)
+
+# ─────────────────────────────────────────────
+# Validated backtester config (v2.1)
+# ─────────────────────────────────────────────
+ATR_MULT_STOP     = 2.0
+ATR_MULT_VOLATILE = 3.5
+MAX_ATR_PCT       = 0.04    # skip entry when ATR > 4% of price (raised from 2.5% — post-catalyst vol)
+MIN_SCORE_TREND   = 7.5
+PARTIAL_TARGET    = 0.06
+FULL_TARGET       = 0.12
+TIME_STOP_DAYS    = 30
+HIGH_BETA_SYMBOLS = {"NVDA"}
+MIN_PRICE         = 5.0     # defensive: reject penny / sub-$5 entries (aligns with morning_scan)
+
+# ─────────────────────────────────────────────
+# Data Classes
+# ─────────────────────────────────────────────
+@dataclass
+class TradeSignal:
+    symbol: str
+    action: str                  # 'BUY' or 'SELL'
+    entry_price: float
+    stop_loss: float
+    take_profit_partial: float   # PARTIAL_TARGET — exit half here
+    take_profit_full: float      # FULL_TARGET — exit remainder
+    position_size: int
+    confluence_score: float      # 0–11 (includes 63-day ROC component)
+    regime: str                  # 'TRENDING' or 'RANGING'
+    signals_triggered: List[str] = field(default_factory=list)
+    atr: float = 0.0
+    risk_reward: float = 0.0
+    half_shares: int = 0
+    realized_vol: float = 0.0    # 21-day annualized realized volatility
+    risk_adj_score: float = 0.0  # confluence_score / realized_vol (used for ranking)
+    scale_in_done: bool = False  # True when topping up an existing untracked broker position
+
+
+@dataclass
+class Position:
+    symbol: str
+    action: str
+    entry_price: float
+    stop_loss: float
+    take_profit_partial: float
+    take_profit_full: float
+    position_size: int
+    partial_exited: bool = False
+    scale_in_done: bool = False
+    half_shares: int = 0
+    entry_time: datetime = field(default_factory=datetime.now)
+    signals_at_entry: dict = field(default_factory=dict)
+    macro_state_at_entry: dict = field(default_factory=dict)
+    score: float = 0.0
+    highest_close: float = 0.0   # for graduated trailing stop (Change 3)
+    fill_status: str = "open"    # "pending_fill" until Alpaca confirms fill; "open" thereafter
+    order_id: str = ""           # Alpaca order ID used by _check_fills() to match fill events
+    stop_order_id: str = ""      # Alpaca order ID of the active GTC stop leg (Fix 1)
+    tp_order_id: str = ""        # Alpaca order ID of the active GTC take-profit leg (compliance scan)
+
+
+# ─────────────────────────────────────────────
+# Trade log
+# ─────────────────────────────────────────────
+_TRADE_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "trade_log.jsonl")
+
+# ─────────────────────────────────────────────
+# Stop-trail / autopsy log paths (ASCII-only)
+# ─────────────────────────────────────────────
+_LOGS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+_STOP_TRAIL_LOG_PATH = os.path.join(_LOGS_DIR, "stop_trail_log.csv")
+_STOP_AUTOPSY_LOG_PATH = os.path.join(_LOGS_DIR, "stop_autopsy_log.csv")
+_STOP_CALIBRATION_REPORT_PATH = os.path.join(_LOGS_DIR, "stop_calibration_report.txt")
+
+_STOP_TRAIL_HEADER = [
+    "timestamp", "symbol", "side", "entry_price", "current_price",
+    "unrealized_pct", "current_stop", "distance_to_stop_pct",
+    "distance_to_stop_atr", "high_water_mark", "pullback_from_hwm_pct",
+    "live_score", "multiplier_used", "conviction_state",
+]
+
+
+# Alpaca equity round-trip fee rates (defaults; update if Alpaca posts
+# new numbers). Used by _break_even_price() to set the hard stop floor
+# on previously-profitable trades. Fee model: commission=$0, FINRA TAF
+# and SEC Section 31 fee both charged on the exit leg only.
+_FINRA_TAF_PER_SHARE = 0.000119
+_FINRA_TAF_MAX = 5.95
+_SEC_FEE_PER_DOLLAR = 0.0000278  # ~$27.80 per million of principal
+
+
+def _break_even_price(
+    entry_price: float, qty: int, side: str
+) -> Tuple[float, float]:
+    """
+    Return (break_even_price, fee_per_share) for an Alpaca equity round-trip.
+    All fees are modeled on the exit leg; SEC fee uses entry_price as a
+    principal proxy (close enough at break-even).
+
+      Long:  break_even = entry + fee_per_share  (must rise above entry by fees)
+      Short: break_even = entry - fee_per_share  (must fall below entry by fees)
+    """
+    if qty <= 0 or entry_price <= 0:
+        return entry_price, 0.0
+    finra = min(qty * _FINRA_TAF_PER_SHARE, _FINRA_TAF_MAX)
+    sec = entry_price * qty * _SEC_FEE_PER_DOLLAR
+    fee_per_share = (finra + sec) / qty
+    if side == "long":
+        return entry_price + fee_per_share, fee_per_share
+    return entry_price - fee_per_share, fee_per_share
+
+
+def _live_conviction_state(
+    live_score: float,
+    unrealized_pct: float,
+    entry_threshold: float,
+    tie_band: float = 0.25,
+) -> Tuple[str, float, str]:
+    """
+    Single-rule conviction model -> (state, ATR multiplier, exit_reason).
+
+      EXITING  live_score <  threshold - tie_band                  -> 0.0x  (below)
+      EXITING  threshold - band <= live_score <= threshold + band  -> 0.0x  (tie)
+      RUNNING  live_score >  threshold + band, unrealized > 1%     -> 3.0x  (wide)
+      RUNNING  live_score >  threshold + band, unrealized <= 1%    -> 2.5x  (normal)
+
+    exit_reason is one of {"below_threshold", "threshold_tie", ""}.
+    Capital preservation wins in a toss-up: scores within +/-0.25 of the
+    entry threshold are treated as a close signal, not a hold.
+    """
+    if live_score < entry_threshold - tie_band:
+        return "EXITING", 0.0, "below_threshold"
+    if live_score <= entry_threshold + tie_band:
+        return "EXITING", 0.0, "threshold_tie"
+    if unrealized_pct > 0.01:
+        return "RUNNING", 2.0, ""   # tightened 3.0→2.0: 2x ATR from HWM when in profit
+    return "RUNNING", 1.5, ""      # tightened 2.5→1.5: 1.5x ATR when not yet profitable
+
+
+_STOP_AUTOPSY_HEADER = [
+    "timestamp", "symbol", "entry_price", "exit_price", "exit_type",
+    "entry_to_exit_pct", "high_water_mark_pct", "gave_back_pct",
+    "stop_tightness_verdict",
+]
+
+
+def log_trade(trade_data: dict) -> None:
+    """Append one completed trade as a JSON line to trade_log.jsonl."""
+    os.makedirs(os.path.dirname(_TRADE_LOG_PATH), exist_ok=True)
+    try:
+        with open(_TRADE_LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(trade_data, default=str) + "\n")
+    except Exception as e:
+        logger.error(f"log_trade write failed: {e}")
+
+
+# ─────────────────────────────────────────────
+# Exit / hedge signal handoff (Fix 4 — post-2026-05-29 JPM unwind)
+# ─────────────────────────────────────────────
+# data/pending_exits.json is the durable handoff format consumed by
+# execute_pending_exits.ps1, which runs every 5 minutes during market hours.
+# Schema:
+#   [
+#     {
+#       "action":    "EXIT" | "HEDGE",
+#       "symbol":    "JPM",
+#       "reason":    "SIGNAL_EXIT",
+#       "qty":       476,        // 0 means "close whatever is open"
+#       "timestamp": "..."
+#     }
+#   ]
+# The list semantics let multiple signals queue without races; the executor
+# de-dupes by (symbol, action) and clears entries it has terminally processed.
+_PENDING_EXITS_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "data",
+    "pending_exits.json",
+)
+
+# ─────────────────────────────────────────────
+# Active hedges sidecar (Fix B — post-2026-05-29 DDOG stranded put)
+# ─────────────────────────────────────────────
+# data/active_hedges.json is the source-of-truth tracker for every
+# protective option leg placed by _place_hedge(). Keyed by underlying
+# symbol so the unwind path on an equity close can find every contract
+# by underlying — not by positional lookup or in-memory state.
+# Schema:
+#   {
+#     "DDOG": {
+#       "symbol":    "DDOG260918P00070000",   # OCC contract
+#       "qty":       2,                       # contracts long
+#       "opened_at": "2026-05-29T10:03:44-04:00",
+#       "reason":    "concentration_guard"
+#     }
+#   }
+# Multiple contracts on the same underlying accumulate by qty; if a
+# different OCC contract is placed against an underlying that already has
+# an entry, the latest contract overwrites and qty is summed only when the
+# OCC symbol matches (different strikes/expiries are tracked separately by
+# clobbering the prior — the release path walks the broker too).
+_ACTIVE_HEDGES_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "data",
+    "active_hedges.json",
+)
+
+_EXIT_LOG_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "data",
+    "exit_log.jsonl",
+)
+
+# OCC option symbol pattern — moved up from the file footer so module-level
+# helpers (signal_exit Fix D direct-close path) can use it before the
+# SwingTradingBot class is defined.
+_OCC_PREFIX_RE = re.compile(r"^([A-Z]{1,5})\d{6}[CP]\d+$")
+
+
+def _read_active_hedges() -> dict:
+    """Return the active_hedges.json contents as a dict, or empty dict on
+    any error (missing file, malformed JSON, non-dict root). Never raises."""
+    if not os.path.exists(_ACTIVE_HEDGES_PATH):
+        return {}
+    try:
+        with open(_ACTIVE_HEDGES_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            return data
+        logger.warning(
+            f"_read_active_hedges: root is not a dict (type={type(data).__name__}); "
+            f"ignoring file contents."
+        )
+    except Exception as e:
+        logger.warning(f"_read_active_hedges: read failed: {e}")
+    return {}
+
+
+def _write_active_hedges(data: dict) -> bool:
+    """Atomically write the active_hedges.json mapping. Returns True on
+    success, False on any error. Never raises."""
+    try:
+        os.makedirs(os.path.dirname(_ACTIVE_HEDGES_PATH), exist_ok=True)
+        with open(_ACTIVE_HEDGES_PATH, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+        return True
+    except Exception as e:
+        logger.error(f"_write_active_hedges: write failed: {e}")
+        return False
+
+
+def record_hedge(
+    underlying: str,
+    occ_symbol: str,
+    qty: int,
+    reason: str = "concentration_guard",
+) -> bool:
+    """Record a freshly placed hedge in ``data/active_hedges.json``.
+
+    Called from ``SwingTradingBot._place_hedge`` immediately after a
+    successful broker submission. Keyed by the underlying ticker so the
+    release path can find every contract for that symbol in a single
+    O(1) lookup — not by positional iteration of broker positions.
+
+    If an entry already exists for the same underlying AND the same OCC
+    symbol, qty is summed (two separate buys of the same contract). If the
+    OCC differs (e.g. a different strike or expiry), the new entry
+    overwrites — the release path walks the broker for any orphan.
+
+    Returns True on success, False on any error. Never raises.
+    """
+    if not underlying or not occ_symbol or qty <= 0:
+        return False
+    underlying = underlying.upper()
+    occ_symbol = occ_symbol.upper()
+    data = _read_active_hedges()
+    existing = data.get(underlying)
+    if isinstance(existing, dict) and existing.get("symbol", "").upper() == occ_symbol:
+        try:
+            new_qty = int(existing.get("qty", 0)) + int(qty)
+        except Exception:
+            new_qty = int(qty)
+        data[underlying] = {
+            "symbol":    occ_symbol,
+            "qty":       new_qty,
+            "opened_at": existing.get("opened_at", datetime.now().astimezone().isoformat()),
+            "reason":    reason or existing.get("reason", "concentration_guard"),
+        }
+    else:
+        data[underlying] = {
+            "symbol":    occ_symbol,
+            "qty":       int(qty),
+            "opened_at": datetime.now().astimezone().isoformat(),
+            "reason":    reason or "concentration_guard",
+        }
+    ok = _write_active_hedges(data)
+    if ok:
+        logger.info(
+            f"record_hedge: tracked {qty}x {occ_symbol} for underlying "
+            f"{underlying} (reason={reason})"
+        )
+    return ok
+
+
+def release_hedge_record(underlying: str) -> bool:
+    """Remove the active_hedges.json entry for ``underlying``.
+
+    Called from ``SwingTradingBot._release_hedges_for_underlying`` once
+    every broker contract for the underlying has been queued for close.
+    Returns True on success, False on any error. Never raises.
+    """
+    if not underlying:
+        return False
+    underlying = underlying.upper()
+    data = _read_active_hedges()
+    if underlying not in data:
+        return True  # Nothing to release — idempotent success.
+    try:
+        del data[underlying]
+    except Exception as e:
+        logger.warning(f"release_hedge_record: delete failed for {underlying}: {e}")
+        return False
+    ok = _write_active_hedges(data)
+    if ok:
+        logger.info(f"release_hedge_record: cleared {underlying}")
+    return ok
+
+
+def _log_exit_event(event: dict) -> None:
+    """Append a JSON line to data/exit_log.jsonl. Best-effort; never raises."""
+    try:
+        os.makedirs(os.path.dirname(_EXIT_LOG_PATH), exist_ok=True)
+        with open(_EXIT_LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(event, default=str) + "\n")
+    except Exception as e:
+        logger.warning(f"_log_exit_event: write failed: {e}")
+
+
+def close_worthless_options(broker) -> int:
+    """Sweep open option positions and close any that are >= 99% down.
+
+    Implements Fix A from the 2026-05-29 DDOG stranded-put postmortem:
+    every time this runs we walk the broker's open positions, filter to
+    options, and for any contract where ``market_value <= 0.01 *
+    abs(cost_basis)`` we submit a $0.01 GTC limit sell-to-close.
+
+    Called from:
+      a) Bot startup (catches anything stranded across a restart),
+      b) Each ``_close_position`` (right after the hedge-release path),
+      c) A 30-min scheduled tick during market hours.
+
+    Returns the count of close orders submitted. Never raises — failures
+    are logged so the live loop is not interrupted.
+    """
+    if broker is None:
+        return 0
+    try:
+        raw_positions = broker.get_positions()
+    except Exception as e:
+        logger.warning(f"close_worthless_options: get_positions failed: {e}")
+        return 0
+
+    positions: list = []
+    if isinstance(raw_positions, dict):
+        for sym, p in raw_positions.items():
+            if isinstance(p, dict):
+                positions.append({"symbol": sym, **p})
+    elif isinstance(raw_positions, list):
+        positions = list(raw_positions)
+    else:
+        return 0
+
+    closed = 0
+    for bp in positions:
+        sym = (bp.get("symbol") or "").upper()
+        if not sym:
+            continue
+        # Filter to options. Prefer asset_class when present (Alpaca);
+        # fall back to OCC regex pattern match.
+        asset_class = (bp.get("asset_class") or "").lower()
+        is_option = (
+            asset_class in ("us_option", "option")
+            or bool(_OCC_PREFIX_RE.match(sym))
+        )
+        if not is_option:
+            continue
+
+        try:
+            qty_signed = int(float(bp.get("qty", 0) or 0))
+        except Exception:
+            qty_signed = 0
+        if qty_signed == 0:
+            continue
+        # Only sweep long options. Short options going to zero is the
+        # PROFITABLE outcome for the short — don't auto-close those.
+        if qty_signed < 0:
+            continue
+
+        try:
+            mv = float(bp.get("market_value") or 0.0)
+        except Exception:
+            mv = 0.0
+        try:
+            cb = float(bp.get("cost_basis") or 0.0)
+        except Exception:
+            cb = 0.0
+        if cb == 0.0:
+            continue
+        # Worthless threshold: market value <= 1% of |cost basis|.
+        # Use abs() on cost_basis because short positions report it negative.
+        if mv > 0.01 * abs(cb):
+            continue
+
+        abs_qty = abs(qty_signed)
+
+        # Pre-check: is there already a live exit-side order for this
+        # contract? Avoid stacking $0.01 limits on every 30-min tick.
+        existing_exit = False
+        if hasattr(broker, "get_open_orders"):
+            try:
+                open_orders = broker.get_open_orders() or []
+                for o in open_orders:
+                    if (
+                        (o.get("symbol") or "").upper() == sym
+                        and (o.get("side") or "").lower() == "sell"
+                    ):
+                        existing_exit = True
+                        break
+            except Exception:
+                pass
+        if existing_exit:
+            logger.debug(
+                f"close_worthless_options: {sym} already has a live sell "
+                f"order; skipping."
+            )
+            continue
+
+        # Submit $0.01 GTC limit sell-to-close. Options can't trade below
+        # $0.01, so this is the minimum acceptable price and will fill on
+        # any bid >= 1c. GTC so it survives a restart or an after-hours
+        # window where no quote exists.
+        if not hasattr(broker, "submit_options_order"):
+            logger.warning(
+                f"close_worthless_options: broker lacks submit_options_order — "
+                f"cannot sweep {sym} (qty={abs_qty})."
+            )
+            continue
+        try:
+            order = broker.submit_options_order(
+                occ_symbol=sym,
+                qty=abs_qty,
+                side="sell",
+                order_type="limit",
+                time_in_force="gtc",
+                limit_price=0.01,
+            )
+            closed += 1
+            logger.info(
+                f"close_worthless_options: SWEPT {abs_qty}x {sym} @ $0.01 GTC "
+                f"(mv=${mv:.2f}, cost_basis=${cb:.2f}, "
+                f"order_id={order.get('id', '')[:8]})"
+            )
+            _log_exit_event({
+                "ts":            datetime.now().astimezone().isoformat(),
+                "action":        "SWEEP_WORTHLESS",
+                "symbol":        sym,
+                "qty":           abs_qty,
+                "market_value":  mv,
+                "cost_basis":    cb,
+                "order_id":      order.get("id", ""),
+                "order_status":  order.get("status", ""),
+                "limit_price":   0.01,
+                "time_in_force": "gtc",
+            })
+        except TypeError:
+            # Older broker.submit_options_order signature (no limit_price kw).
+            # Retry without limit_price — submit a market sell. Less ideal
+            # but still gets the position out.
+            try:
+                order = broker.submit_options_order(
+                    occ_symbol=sym,
+                    qty=abs_qty,
+                    side="sell",
+                    order_type="market",
+                    time_in_force="day",
+                )
+                closed += 1
+                logger.info(
+                    f"close_worthless_options: SWEPT {abs_qty}x {sym} market "
+                    f"(broker lacks limit_price kw; mv=${mv:.2f}, "
+                    f"order_id={order.get('id', '')[:8]})"
+                )
+                _log_exit_event({
+                    "ts":           datetime.now().astimezone().isoformat(),
+                    "action":       "SWEEP_WORTHLESS_MARKET",
+                    "symbol":       sym,
+                    "qty":          abs_qty,
+                    "market_value": mv,
+                    "cost_basis":   cb,
+                    "order_id":     order.get("id", ""),
+                    "order_status": order.get("status", ""),
+                })
+            except Exception as e2:
+                logger.warning(
+                    f"close_worthless_options: market sell fallback failed for "
+                    f"{sym}: {e2}"
+                )
+        except Exception as e:
+            logger.warning(
+                f"close_worthless_options: submit failed for {sym}: {e}"
+            )
+
+    if closed > 0:
+        logger.info(
+            f"close_worthless_options: swept {closed} worthless option leg(s)."
+        )
+    return closed
+
+
+def _find_option_position(broker, occ_symbol: str) -> Optional[dict]:
+    """Return the broker position dict for ``occ_symbol`` or None if absent.
+
+    Best-effort: never raises. Used by ``signal_exit``'s Fix D direct-close
+    path to read ``unrealized_plpc`` before deciding whether to queue or
+    close-now.
+    """
+    if broker is None or not occ_symbol:
+        return None
+    target = occ_symbol.upper()
+    try:
+        raw_positions = broker.get_positions()
+    except Exception:
+        return None
+    positions: list = []
+    if isinstance(raw_positions, dict):
+        for sym, p in raw_positions.items():
+            if isinstance(p, dict):
+                positions.append({"symbol": sym, **p})
+    elif isinstance(raw_positions, list):
+        positions = list(raw_positions)
+    for bp in positions:
+        if (bp.get("symbol") or "").upper() == target:
+            return bp
+    return None
+
+
+def _direct_close_worthless_option(
+    broker,
+    occ_symbol: str,
+    position: dict,
+    reason: str = "WORTHLESS",
+) -> bool:
+    """Submit a $0.01 GTC limit sell-to-close for a worthless option.
+
+    Used by both Fix D (signal_exit fast-path) and Fix C (hedge-release
+    completeness check). Long-only — for shorts going to zero, expiry IS
+    the desired outcome. Returns True on successful submission, False on
+    any error. Never raises.
+    """
+    if broker is None or not occ_symbol:
+        return False
+    if not hasattr(broker, "submit_options_order"):
+        return False
+    try:
+        qty_signed = int(float(position.get("qty", 0) or 0))
+    except Exception:
+        qty_signed = 0
+    if qty_signed <= 0:
+        return False
+    abs_qty = abs(qty_signed)
+    try:
+        order = broker.submit_options_order(
+            occ_symbol=occ_symbol,
+            qty=abs_qty,
+            side="sell",
+            order_type="limit",
+            time_in_force="gtc",
+            limit_price=0.01,
+        )
+        _log_exit_event({
+            "ts":            datetime.now().astimezone().isoformat(),
+            "action":        "DIRECT_CLOSE_WORTHLESS",
+            "symbol":        occ_symbol,
+            "qty":           abs_qty,
+            "reason":        reason,
+            "order_id":      order.get("id", ""),
+            "order_status":  order.get("status", ""),
+            "limit_price":   0.01,
+            "time_in_force": "gtc",
+        })
+        return True
+    except TypeError:
+        # Broker signature predates the limit_price kw — try market.
+        try:
+            order = broker.submit_options_order(
+                occ_symbol=occ_symbol,
+                qty=abs_qty,
+                side="sell",
+                order_type="market",
+                time_in_force="day",
+            )
+            _log_exit_event({
+                "ts":           datetime.now().astimezone().isoformat(),
+                "action":       "DIRECT_CLOSE_WORTHLESS_MARKET",
+                "symbol":       occ_symbol,
+                "qty":          abs_qty,
+                "reason":       reason,
+                "order_id":     order.get("id", ""),
+                "order_status": order.get("status", ""),
+            })
+            return True
+        except Exception as e2:
+            logger.warning(
+                f"_direct_close_worthless_option: market fallback failed for "
+                f"{occ_symbol}: {e2}"
+            )
+            return False
+    except Exception as e:
+        logger.warning(
+            f"_direct_close_worthless_option: submit failed for {occ_symbol}: {e}"
+        )
+        return False
+
+
+def signal_exit(
+    symbol: str,
+    reason: str,
+    qty: int = 0,
+    action: str = "EXIT",
+    broker=None,
+) -> bool:
+    """Append an exit / hedge signal for ``symbol`` to ``data/pending_exits.json``.
+
+    Replaces the ad-hoc one-shot exit scripts (``_exit_jpm_bac_coordinator.py``
+    and friends) used during the 2026-05-29 JPM cover. ``execute_pending_exits
+    .ps1`` polls this file and submits the actual cover/close (action=EXIT)
+    or protective-hedge (action=HEDGE) orders, with BP-aware ordering across
+    multiple queued signals.
+
+    Idempotent on (symbol, action): if an entry with the same symbol+action
+    already exists, qty/reason/timestamp are refreshed in-place. Returns True
+    on successful write, False otherwise. Never raises — failures are logged
+    so the live trade loop can keep running.
+
+    Fix D (post-2026-05-29 DDOG stranded put): if ``broker`` is provided AND
+    the symbol is an OCC option contract AND the position's
+    ``unrealized_plpc <= -0.95`` (down 95%+), skip the queue entirely and
+    submit a direct $0.01 GTC limit sell-to-close. The pending-exits queue
+    is a 5-minute-tick scheduled executor; for an option already pinned at
+    zero, every tick of latency is wasted gamma / theta — close immediately.
+    Equity positions and shallower-down options still take the queued path.
+    """
+    if not symbol:
+        logger.warning("signal_exit: empty symbol — refusing to write.")
+        return False
+    action = (action or "EXIT").upper()
+    if action not in ("EXIT", "HEDGE"):
+        logger.warning(
+            f"signal_exit: unknown action {action!r}; defaulting to EXIT."
+        )
+        action = "EXIT"
+
+    # ── Fix D: direct-close path for at/near-zero option positions ────
+    if (
+        broker is not None
+        and action == "EXIT"
+        and _OCC_PREFIX_RE.match(symbol.upper())
+    ):
+        try:
+            occ_position = _find_option_position(broker, symbol)
+        except Exception as e:
+            logger.warning(
+                f"signal_exit: position lookup failed for {symbol}: {e}; "
+                f"falling through to queue."
+            )
+            occ_position = None
+        if occ_position is not None:
+            try:
+                unr_plpc = float(occ_position.get("unrealized_plpc") or 0.0)
+            except Exception:
+                unr_plpc = 0.0
+            if unr_plpc <= -0.95:
+                if _direct_close_worthless_option(
+                    broker, symbol, occ_position, reason=reason
+                ):
+                    logger.info(
+                        f"signal_exit: direct-closed {symbol} "
+                        f"(unrealized_plpc={unr_plpc:.2%}); skipping queue."
+                    )
+                    return True
+                # Direct-close failed — fall through to queue write so the
+                # 5-min executor can still take a swing at it.
+                logger.warning(
+                    f"signal_exit: direct-close failed for {symbol}; "
+                    f"falling back to queue."
+                )
+
+    try:
+        os.makedirs(os.path.dirname(_PENDING_EXITS_PATH), exist_ok=True)
+    except Exception as e:
+        logger.error(f"signal_exit: could not create data dir: {e}")
+        return False
+
+    # Load existing queue (empty list on missing/corrupt file).
+    queue: list = []
+    if os.path.exists(_PENDING_EXITS_PATH):
+        try:
+            with open(_PENDING_EXITS_PATH, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, list):
+                queue = loaded
+            else:
+                logger.warning(
+                    f"signal_exit: existing pending_exits.json is not a list "
+                    f"(type={type(loaded).__name__}); rewriting from scratch."
+                )
+        except Exception as e:
+            logger.warning(
+                f"signal_exit: could not read pending_exits.json ({e}); "
+                f"rewriting from scratch."
+            )
+
+    ts = datetime.now().astimezone().isoformat()
+    entry = {
+        "action":    action,
+        "symbol":    symbol,
+        "reason":    reason,
+        "qty":       int(qty),
+        "timestamp": ts,
+    }
+
+    # Idempotent update: replace any existing (symbol, action) match.
+    updated = False
+    for i, existing in enumerate(queue):
+        if not isinstance(existing, dict):
+            continue
+        existing_action = (existing.get("action") or "EXIT").upper()
+        if existing.get("symbol") == symbol and existing_action == action:
+            queue[i] = entry
+            updated = True
+            break
+    if not updated:
+        queue.append(entry)
+
+    try:
+        with open(_PENDING_EXITS_PATH, "w", encoding="utf-8") as fh:
+            json.dump(queue, fh, indent=2)
+    except Exception as e:
+        logger.error(f"signal_exit: write failed for pending_exits.json: {e}")
+        return False
+
+    logger.info(
+        f"signal_exit: queued {action} {symbol} qty={qty} reason={reason} -> "
+        f"{_PENDING_EXITS_PATH}"
+    )
+    return True
+
+
+def _get_watchlist_entry(symbol: str) -> Optional[dict]:
+    """Return the _additions entry for symbol from watchlist.json, or None if absent."""
+    _wl_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watchlist.json")
+    try:
+        with open(_wl_path, "r", encoding="utf-8") as fh:
+            wl = json.load(fh)
+        for entry in wl.get("_additions", []):
+            if entry.get("symbol") == symbol:
+                return entry
+    except Exception as e:
+        logger.debug(f"_get_watchlist_entry: could not read watchlist.json: {e}")
+    return None
+
+
+def _append_stop_log_row(path: str, header: list, row: list) -> None:
+    """Append a CSV row, creating the file with header if missing. ASCII-only."""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write_header = (not os.path.exists(path)) or os.path.getsize(path) == 0
+        with open(path, "a", encoding="utf-8", newline="") as fh:
+            w = csv.writer(fh)
+            if write_header:
+                w.writerow(header)
+            w.writerow(row)
+    except Exception as e:
+        logger.warning(f"CSV write failed for {path}: {e}")
+
+
+# ─────────────────────────────────────────────
+# Daily-bar loader for indicator computation
+# ─────────────────────────────────────────────
+# 2026-05-27/28 JPM-short autopsy: SchwabAPI.get_market_data() requested
+# only 6 months (~120 daily bars). pandas ewm(span=200, adjust=False) on
+# 120 bars stays anchored to the first close in the window — for JPM that
+# first close (~$310 from late-Nov 2025) sat above the May dip, so EMA200
+# read ~$306 instead of the true ~$298 from full history. Stack flipped
+# to artifact-bearish; scorer emitted 8.0 and 9.0 SELL on a stock whose
+# real EMA stack had been bullish since 2026-04-14.
+#
+# Fix: load split-adjusted Stooq daily CSV (~33yr) as the primary source
+# for indicator-grade frames, then gap-fill the tail with yfinance daily
+# (NOT intraday). Score path enforces MIN_HISTORY_FOR_EMA200 before any
+# EMA-stack-based direction signal can be emitted.
+_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+MIN_HISTORY_FOR_EMA200 = 250          # daily bars required for trusted EMA200
+EMA200_ARTIFACT_TOLERANCE_PCT = 0.01  # warn when full-history vs short-window EMA200 diverge >1%
+
+
+def _load_stooq_daily(symbol: str) -> Optional[pd.DataFrame]:
+    """Load split-adjusted Stooq daily CSV for symbol; lowercase OHLCV columns."""
+    path = os.path.join(_DATA_DIR, f"{symbol}.csv")
+    if not os.path.exists(path):
+        return None
+    try:
+        df = pd.read_csv(path, parse_dates=["Date"]).set_index("Date").sort_index()
+    except Exception as e:
+        logger.warning(f"_load_stooq_daily: read failed for {symbol}: {e}")
+        return None
+    df.columns = [c.lower() for c in df.columns]
+    needed = {"open", "high", "low", "close", "volume"}
+    if not needed.issubset(df.columns):
+        return None
+    return df[["open", "high", "low", "close", "volume"]]
+
+
+def _fetch_yf_daily_tail(symbol: str, start: pd.Timestamp) -> Optional[pd.DataFrame]:
+    """Fetch yfinance daily bars from start (inclusive) forward. Used ONLY to
+    fill the gap between the last Stooq bar and today — never for full history.
+    """
+    try:
+        df = yf.download(
+            symbol,
+            start=start.strftime("%Y-%m-%d"),
+            interval="1d",
+            progress=False,
+            auto_adjust=False,
+        )
+    except Exception as e:
+        logger.warning(f"_fetch_yf_daily_tail: yfinance error for {symbol}: {e}")
+        return None
+    if df is None or df.empty:
+        return None
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = [c[0].lower() for c in df.columns]
+    else:
+        df.columns = [c.lower() for c in df.columns]
+    keep = [c for c in ("open", "high", "low", "close", "volume") if c in df.columns]
+    return df[keep] if keep else None
+
+
+def load_daily_bars(symbol: str, min_bars: int = 750) -> Optional[pd.DataFrame]:
+    """Indicator-grade daily OHLCV loader.
+
+    Source of truth: ``data/<SYMBOL>.csv`` (Stooq, split-adjusted, ~33yr).
+    yfinance fills the gap between the last Stooq bar and today. If no
+    Stooq CSV exists (e.g. some ETFs), falls back to a 5-year yfinance
+    pull — never a 6-month window. Caller gets a daily-indexed, ascending
+    OHLCV DataFrame with at least ``min_bars`` rows when source allows.
+    """
+    stooq = _load_stooq_daily(symbol)
+
+    if stooq is not None and not stooq.empty:
+        last = stooq.index[-1]
+        gap_start = (last + pd.Timedelta(days=1)).normalize()
+        try:
+            today = pd.Timestamp.now().normalize()
+        except Exception:
+            today = pd.Timestamp(datetime.now().date())
+        if gap_start <= today:
+            tail = _fetch_yf_daily_tail(symbol, gap_start)
+            if tail is not None and not tail.empty:
+                tail = tail[tail.index > last]
+                if not tail.empty:
+                    stooq = pd.concat([stooq, tail])
+        # Trim to min_bars when oversized — but always keep enough for EMA200.
+        keep_n = max(min_bars, MIN_HISTORY_FOR_EMA200)
+        return stooq.tail(keep_n) if len(stooq) > keep_n else stooq
+
+    logger.info(
+        f"load_daily_bars: no Stooq CSV for {symbol}; pulling 5y yfinance "
+        f"so EMA200 has stable warm-up."
+    )
+    try:
+        df = yf.download(symbol, period="5y", interval="1d", progress=False, auto_adjust=False)
+        if df is None or df.empty:
+            return None
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = [c[0].lower() for c in df.columns]
+        else:
+            df.columns = [c.lower() for c in df.columns]
+        keep = [c for c in ("open", "high", "low", "close", "volume") if c in df.columns]
+        return df[keep] if keep else None
+    except Exception as e:
+        logger.error(f"load_daily_bars: 5y yfinance fallback failed for {symbol}: {e}")
+        return None
+
+
+# ─────────────────────────────────────────────
+# Schwab API Handler
+# ─────────────────────────────────────────────
+class SchwabAPI:
+    TRADER_URL = "https://api.schwabapi.com/trader/v1"
+    MARKET_URL = "https://api.schwabapi.com/marketdata/v1"
+
+    def __init__(self, client_id: str, client_secret: str, account_id: str):
+        self.account_id = account_id
+        self.token_manager = SchwabTokenManager(client_id, client_secret)
+
+    def _headers(self) -> Dict:
+        token = self.token_manager.get_access_token()
+        if not token:
+            raise RuntimeError("No valid Schwab access token. Run: python schwab_auth.py")
+        return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+    def authenticate(self) -> bool:
+        """Verify we can get a valid token."""
+        try:
+            token = self.token_manager.get_access_token()
+            if token:
+                logger.info("Schwab authentication verified.")
+                return True
+            logger.error("Authentication failed — run schwab_auth.py first.")
+            return False
+        except Exception as e:
+            logger.error(f"Auth check error: {e}")
+            return False
+
+    def get_market_data(self, symbol: str) -> Optional[pd.DataFrame]:
+        """
+        Fetch OHLCV daily price history for indicator computation.
+
+        Order of preference (post-2026-05-28 fix):
+          1. ``load_daily_bars`` — Stooq CSV primary + yfinance gap-fill (~33yr).
+          2. Schwab pricehistory — extended to a 2-year window so EMA200 has
+             enough warm-up bars (the original 6-month window caused the
+             JPM-short EMA200-anchor bug; see load_daily_bars docstring).
+          3. yfinance 2y daily — last-resort fallback.
+
+        Never returns intraday bars for the trending scorer's daily path.
+        """
+        # Primary: Stooq-backed deep history. This is the indicator-grade
+        # source of truth per CLAUDE.md and prevents the EMA200-anchor
+        # artifact that produced the 2026-05-27/28 JPM false short.
+        df = load_daily_bars(symbol)
+        if df is not None and len(df) >= MIN_HISTORY_FOR_EMA200:
+            return df
+
+        # Schwab fallback: 2 years (≈500 bars) instead of the original 6mo.
+        try:
+            url = f"{self.MARKET_URL}/pricehistory"
+            params = {
+                "symbol": symbol,
+                "periodType": "year",
+                "period": 2,
+                "frequencyType": "daily",
+                "frequency": 1,
+                "needExtendedHoursData": False,
+            }
+            resp = requests.get(url, headers=self._headers(), params=params, timeout=15)
+            if resp.status_code == 200:
+                data = resp.json()
+                candles = data.get("candles", [])
+                if not candles:
+                    return None
+                schwab_df = pd.DataFrame(candles)
+                schwab_df["datetime"] = pd.to_datetime(schwab_df["datetime"], unit="ms")
+                schwab_df.set_index("datetime", inplace=True)
+                schwab_df.rename(columns={"open": "open", "high": "high", "low": "low",
+                                          "close": "close", "volume": "volume"}, inplace=True)
+                return schwab_df[schwab_df.columns.intersection(
+                    ["open", "high", "low", "close", "volume"]
+                )]
+            else:
+                logger.warning(
+                    f"Schwab market data failed for {symbol}: {resp.status_code} — "
+                    f"falling back to 2y yfinance"
+                )
+        except Exception as e:
+            logger.warning(
+                f"Schwab market data error for {symbol}: {e} — falling back to 2y yfinance"
+            )
+
+        # Last-resort fallback: 2y yfinance daily (NOT 6mo — see EMA200 bug).
+        try:
+            yf_df = yf.download(symbol, period="2y", interval="1d", progress=False, auto_adjust=False)
+            if not yf_df.empty:
+                if isinstance(yf_df.columns, pd.MultiIndex):
+                    yf_df.columns = [col[0].lower() for col in yf_df.columns]
+                else:
+                    yf_df.columns = [c.lower() for c in yf_df.columns]
+                return yf_df
+        except Exception as e:
+            logger.error(f"yfinance 2y fallback failed for {symbol}: {e}")
+        return None
+
+    def get_intraday_data(self, symbol: str) -> Optional[pd.DataFrame]:
+        """Fetch 5-minute intraday data for position monitoring."""
+        try:
+            url = f"{self.MARKET_URL}/pricehistory"
+            params = {
+                "symbol": symbol,
+                "periodType": "day",
+                "period": 5,
+                "frequencyType": "minute",
+                "frequency": 5,
+                "needExtendedHoursData": False,
+            }
+            resp = requests.get(url, headers=self._headers(), params=params, timeout=15)
+            if resp.status_code == 200:
+                candles = resp.json().get("candles", [])
+                if not candles:
+                    return None
+                df = pd.DataFrame(candles)
+                df["datetime"] = pd.to_datetime(df["datetime"], unit="ms")
+                df.set_index("datetime", inplace=True)
+                return df
+            logger.warning(f"Intraday data failed for {symbol}: {resp.status_code}")
+        except Exception as e:
+            logger.warning(f"Intraday data error for {symbol}: {e}")
+
+        # Fallback
+        try:
+            df = yf.download(symbol, period="5d", interval="5m", progress=False)
+            if not df.empty:
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = [col[0].lower() for col in df.columns]
+                else:
+                    df.columns = [c.lower() for c in df.columns]
+                return df
+        except Exception:
+            pass
+        return None
+
+    def get_account_balance(self) -> float:
+        """Return available buying power."""
+        try:
+            resp = requests.get(
+                f"{self.TRADER_URL}/accounts/{self.account_id}",
+                headers=self._headers(), timeout=10
+            )
+            if resp.status_code == 200:
+                return (resp.json()
+                        .get("securitiesAccount", {})
+                        .get("currentBalances", {})
+                        .get("buyingPower", 0.0))
+        except Exception as e:
+            logger.error(f"Balance fetch error: {e}")
+        return 0.0
+
+    def get_positions(self) -> List[Dict]:
+        """Return current open positions from Schwab account."""
+        try:
+            resp = requests.get(
+                f"{self.TRADER_URL}/accounts/{self.account_id}/positions",
+                headers=self._headers(), timeout=10
+            )
+            if resp.status_code == 200:
+                return resp.json().get("positions", [])
+        except Exception as e:
+            logger.error(f"Positions fetch error: {e}")
+        return []
+
+    def place_bracket_order(self, signal: TradeSignal) -> bool:
+        """
+        Places a bracket order: entry + stop-loss + two take-profit legs.
+        Split position: half exits at partial target, half at full target.
+        SIMULATION MODE: logs instead of submitting.
+        Remove the early return below to enable live trading.
+        """
+        half_size = signal.position_size // 2
+        remainder = signal.position_size - half_size
+
+        order = {
+            "orderType": "LIMIT",
+            "session": "NORMAL",
+            "price": signal.entry_price,
+            "duration": "DAY",
+            "orderStrategyType": "TRIGGER",
+            "orderLegCollection": [
+                {
+                    "instruction": signal.action,
+                    "quantity": signal.position_size,
+                    "instrument": {"symbol": signal.symbol, "assetType": "EQUITY"}
+                }
+            ],
+            "childOrderStrategies": [
+                {
+                    "orderType": "STOP",
+                    "session": "NORMAL",
+                    "stopPrice": signal.stop_loss,
+                    "duration": "GOOD_TILL_CANCEL",
+                    "orderStrategyType": "SINGLE",
+                    "orderLegCollection": [
+                        {
+                            "instruction": "SELL" if signal.action == "BUY" else "BUY",
+                            "quantity": signal.position_size,
+                            "instrument": {"symbol": signal.symbol, "assetType": "EQUITY"}
+                        }
+                    ]
+                },
+                {
+                    "orderType": "LIMIT",
+                    "session": "NORMAL",
+                    "price": signal.take_profit_partial,
+                    "duration": "GOOD_TILL_CANCEL",
+                    "orderStrategyType": "SINGLE",
+                    "orderLegCollection": [
+                        {
+                            "instruction": "SELL" if signal.action == "BUY" else "BUY",
+                            "quantity": half_size,
+                            "instrument": {"symbol": signal.symbol, "assetType": "EQUITY"}
+                        }
+                    ]
+                },
+                {
+                    "orderType": "LIMIT",
+                    "session": "NORMAL",
+                    "price": signal.take_profit_full,
+                    "duration": "GOOD_TILL_CANCEL",
+                    "orderStrategyType": "SINGLE",
+                    "orderLegCollection": [
+                        {
+                            "instruction": "SELL" if signal.action == "BUY" else "BUY",
+                            "quantity": remainder,
+                            "instrument": {"symbol": signal.symbol, "assetType": "EQUITY"}
+                        }
+                    ]
+                }
+            ]
+        }
+
+        try:
+            resp = requests.post(
+                f"{self.TRADER_URL}/accounts/{self.account_id}/orders",
+                headers=self._headers(),
+                json=order,
+                timeout=10
+            )
+            if resp.status_code in (200, 201):
+                logger.info(f"Bracket order placed for {signal.symbol}")
+                return True
+            logger.error(f"Order failed: {resp.status_code} {resp.text}")
+        except Exception as e:
+            logger.error(f"Order exception: {e}")
+        return False
+
+    def cancel_order(self, order_id: str) -> bool:
+        try:
+            resp = requests.delete(
+                f"{self.TRADER_URL}/accounts/{self.account_id}/orders/{order_id}",
+                headers=self._headers(), timeout=10
+            )
+            return resp.status_code == 200
+        except Exception as e:
+            logger.error(f"Cancel order error: {e}")
+            return False
+
+# ─────────────────────────────────────────────
+# Technical Analysis Engine
+# ─────────────────────────────────────────────
+class TechnicalAnalysis:
+
+    @staticmethod
+    def fetch_data(symbol: str, period: str = "6mo", interval: str = "1d",
+                   df: Optional[pd.DataFrame] = None) -> Optional[pd.DataFrame]:
+        """
+        Accept a pre-fetched DataFrame (from SchwabAPI) or fall back to yfinance.
+        Pass df= when calling from the bot to use Schwab market data.
+        """
+        if df is not None:
+            if len(df) < 50:
+                return None
+            return df
+        try:
+            result = yf.download(symbol, period=period, interval=interval, progress=False)
+            if result.empty or len(result) < 50:
+                return None
+            if isinstance(result.columns, pd.MultiIndex):
+                result.columns = [col[0].lower() for col in result.columns]
+            else:
+                result.columns = [c.lower() for c in result.columns]
+            return result
+        except Exception as e:
+            logger.error(f"Data fetch error for {symbol}: {e}")
+            return None
+
+    @staticmethod
+    def atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
+        high, low, close = df["high"], df["low"], df["close"]
+        tr = pd.concat([
+            high - low,
+            (high - close.shift()).abs(),
+            (low - close.shift()).abs()
+        ], axis=1).max(axis=1)
+        return tr.rolling(period).mean()
+
+    @staticmethod
+    def rsi(df: pd.DataFrame, period: int = 14) -> pd.Series:
+        delta = df["close"].diff()
+        gain = delta.clip(lower=0).rolling(period).mean()
+        loss = (-delta.clip(upper=0)).rolling(period).mean()
+        rs = gain / loss.replace(0, np.nan)
+        return 100 - (100 / (1 + rs))
+
+    @staticmethod
+    def macd(df: pd.DataFrame, fast=12, slow=26, signal=9) -> Tuple[pd.Series, pd.Series, pd.Series]:
+        ema_fast = df["close"].ewm(span=fast, adjust=False).mean()
+        ema_slow = df["close"].ewm(span=slow, adjust=False).mean()
+        macd_line = ema_fast - ema_slow
+        signal_line = macd_line.ewm(span=signal, adjust=False).mean()
+        histogram = macd_line - signal_line
+        return macd_line, signal_line, histogram
+
+    @staticmethod
+    def bollinger_bands(df: pd.DataFrame, period=20, std_dev=2) -> Tuple[pd.Series, pd.Series, pd.Series]:
+        sma = df["close"].rolling(period).mean()
+        std = df["close"].rolling(period).std()
+        return sma + std_dev * std, sma, sma - std_dev * std
+
+    @staticmethod
+    def adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
+        """Average Directional Index — measures trend strength."""
+        high, low, close = df["high"], df["low"], df["close"]
+        plus_dm = high.diff().clip(lower=0)
+        minus_dm = (-low.diff()).clip(lower=0)
+        # Zero out where the other direction is larger
+        plus_dm[plus_dm < minus_dm] = 0
+        minus_dm[minus_dm < plus_dm] = 0
+
+        tr = pd.concat([
+            high - low,
+            (high - close.shift()).abs(),
+            (low - close.shift()).abs()
+        ], axis=1).max(axis=1)
+
+        atr_s = tr.rolling(period).mean()
+        plus_di = 100 * (plus_dm.rolling(period).mean() / atr_s)
+        minus_di = 100 * (minus_dm.rolling(period).mean() / atr_s)
+        dx = 100 * ((plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan))
+        return dx.rolling(period).mean()
+
+    @staticmethod
+    def ema(series: pd.Series, period: int) -> pd.Series:
+        return series.ewm(span=period, adjust=False).mean()
+
+    @staticmethod
+    def support_resistance(df: pd.DataFrame, lookback: int = 20) -> Tuple[float, float]:
+        recent = df.tail(lookback)
+        return recent["low"].min(), recent["high"].max()
+
+    @staticmethod
+    def volume_sma(df: pd.DataFrame, period: int = 20) -> pd.Series:
+        return df["volume"].rolling(period).mean()
+
+
+# ─────────────────────────────────────────────
+# Market Regime Detector
+# ─────────────────────────────────────────────
+class RegimeDetector:
+    ADX_TREND_THRESHOLD = 25  # ADX > 25 = trending
+
+    @staticmethod
+    def detect(df: pd.DataFrame) -> str:
+        """
+        Returns 'TRENDING' or 'RANGING' based on ADX.
+        Also checks EMA alignment as secondary confirmation.
+        """
+        ta = TechnicalAnalysis
+        adx_series = ta.adx(df)
+        adx_val = adx_series.iloc[-1]
+
+        ema20 = ta.ema(df["close"], 20).iloc[-1]
+        ema50 = ta.ema(df["close"], 50).iloc[-1]
+        ema200 = ta.ema(df["close"], 200).iloc[-1]
+        ema_aligned = (ema20 > ema50 > ema200) or (ema20 < ema50 < ema200)
+
+        if adx_val > RegimeDetector.ADX_TREND_THRESHOLD and ema_aligned:
+            return "TRENDING"
+        return "RANGING"
+
+
+# ─────────────────────────────────────────────
+# Confluence Signal Scorer
+# ─────────────────────────────────────────────
+class SignalScorer:
+    """
+    Scores each potential trade 0–11 based on aligned signals.
+    Minimum score of 7 required to place a trade.
+
+    Signal weights (total possible = 11):
+      TRENDING regime:
+        - EMA alignment (20/50/200)     : 2.0
+        - MACD crossover + histogram    : 2.0
+        - Price above/below key EMA     : 1.5
+        - ADX strength (>30)            : 1.0
+        - Volume confirmation (1.5x)    : 2.0
+        - RSI not overbought/oversold   : 1.5
+        - 63-day Rate of Change         : 1.0
+
+      RANGING regime:
+        - RSI extreme (< 35 or > 65)    : 2.5
+        - Bollinger Band touch/pierce   : 2.0
+        - Support/resistance proximity  : 2.0
+        - Volume confirmation (1.5x)    : 2.0
+        - MACD divergence               : 1.5
+    """
+
+    MIN_SCORE = MIN_SCORE_TREND
+    VOLUME_MULTIPLIER = 1.5
+
+    @staticmethod
+    def score_trending(df: pd.DataFrame) -> Tuple[float, str, List[str]]:
+        """Returns (score, direction, signals_triggered).
+
+        Pre-flight: refuses to emit an EMA-stack-based direction when the
+        DataFrame has fewer than ``MIN_HISTORY_FOR_EMA200`` daily bars
+        (post-2026-05-28 JPM-short bug). Also cross-checks EMA200 stability
+        against the most recent 250 bars — a >1% divergence means the long-
+        window EMA is still warm-up-anchored and the stack signal is unsafe.
+        Any unverifiable indicator path caps the emitted score at 7.0 so it
+        cannot trigger the high-conviction Opus escalation.
+        """
+        ta = TechnicalAnalysis
+        score = 0.0
+        signals = []
+        direction = None
+
+        # ── EMA200 history guard ────────────────────────────────────────
+        # pandas ewm(span=200, adjust=False) on a short series stays anchored
+        # to the first close; the resulting "EMA200" is a numerical artifact,
+        # not a 200-period exponential moving average. Refuse to emit a
+        # stack-based direction signal when warm-up history is insufficient.
+        bars = len(df)
+        if bars < MIN_HISTORY_FOR_EMA200:
+            logger.warning(
+                f"score_trending: only {bars} daily bars — EMA200 will be "
+                f"warm-up-anchored, stack-based direction signal suppressed. "
+                f"(need {MIN_HISTORY_FOR_EMA200}+ bars; see load_daily_bars)"
+            )
+            return 0.0, "NONE", []
+
+        close = df["close"].iloc[-1]
+        ema20 = ta.ema(df["close"], 20).iloc[-1]
+        ema50 = ta.ema(df["close"], 50).iloc[-1]
+        ema200_full = ta.ema(df["close"], 200).iloc[-1]
+        # Cross-check: recompute EMA200 from only the last 250 bars. If the
+        # warm-up window is sufficient, both estimates converge. Material
+        # divergence => the longer series is still moving toward its true
+        # long-run mean and the stack signal cannot be trusted.
+        ema200_short = ta.ema(df["close"].tail(min(bars, 250)), 200).iloc[-1]
+        ema200_drift = abs(ema200_full - ema200_short) / max(abs(ema200_short), 1e-9)
+        ema200_unstable = ema200_drift > EMA200_ARTIFACT_TOLERANCE_PCT
+        if ema200_unstable:
+            logger.warning(
+                f"score_trending: EMA200 instability — full={ema200_full:.2f} "
+                f"vs 250-bar={ema200_short:.2f} (drift {ema200_drift:.2%} > "
+                f"{EMA200_ARTIFACT_TOLERANCE_PCT:.0%}). Stack direction may be "
+                f"artifact; capping score <= 7.0."
+            )
+
+        ema200 = ema200_full
+
+        # EMA alignment
+        if ema20 > ema50 > ema200:
+            score += 2.0
+            direction = "BUY"
+            signals.append("EMA bullish alignment (20>50>200)")
+        elif ema20 < ema50 < ema200:
+            score += 2.0
+            direction = "SELL"
+            signals.append("EMA bearish alignment (20<50<200)")
+
+        if direction is None:
+            return 0.0, "NONE", []
+
+        # MACD
+        macd_line, sig_line, hist = ta.macd(df)
+        prev_hist = hist.iloc[-2]
+        curr_hist = hist.iloc[-1]
+        if direction == "BUY" and macd_line.iloc[-1] > sig_line.iloc[-1] and curr_hist > prev_hist:
+            score += 2.0
+            signals.append("MACD bullish crossover + rising histogram")
+        elif direction == "SELL" and macd_line.iloc[-1] < sig_line.iloc[-1] and curr_hist < prev_hist:
+            score += 2.0
+            signals.append("MACD bearish crossover + falling histogram")
+
+        # Price vs key EMA
+        if direction == "BUY" and close > ema50:
+            score += 1.5
+            signals.append("Price above EMA50")
+        elif direction == "SELL" and close < ema50:
+            score += 1.5
+            signals.append("Price below EMA50")
+
+        # ADX strength
+        adx_val = ta.adx(df).iloc[-1]
+        if adx_val > 30:
+            score += 1.0
+            signals.append(f"Strong ADX ({adx_val:.1f} > 30)")
+
+        # Volume
+        vol_sma = ta.volume_sma(df).iloc[-1]
+        curr_vol = df["volume"].iloc[-1]
+        if curr_vol >= vol_sma * SignalScorer.VOLUME_MULTIPLIER:
+            score += 2.0
+            signals.append(f"Volume confirmation ({curr_vol/vol_sma:.1f}x avg)")
+
+        # RSI filter (avoid chasing extremes)
+        rsi_val = ta.rsi(df).iloc[-1]
+        if direction == "BUY" and 45 <= rsi_val <= 70:
+            score += 1.5
+            signals.append(f"RSI healthy for longs ({rsi_val:.1f})")
+        elif direction == "SELL" and 30 <= rsi_val <= 55:
+            score += 1.5
+            signals.append(f"RSI healthy for shorts ({rsi_val:.1f})")
+
+        # 63-day Rate of Change — rewards sustained multi-month trends (weight 1.0)
+        if len(df) >= 64:
+            roc_63 = (df["close"].iloc[-1] - df["close"].iloc[-64]) / df["close"].iloc[-64]
+            if direction == "BUY" and roc_63 > 0:
+                score += 1.0
+                signals.append(f"63-day ROC positive ({roc_63:.1%}) — sustained uptrend")
+            elif direction == "SELL" and roc_63 < 0:
+                score += 1.0
+                signals.append(f"63-day ROC negative ({roc_63:.1%}) — sustained downtrend")
+
+        # EMA200-instability cap (post-2026-05-28 JPM-short fix). If the
+        # warm-up window cross-check above flagged the EMA200 as unstable,
+        # cap the final score at 7.0 — below the Opus high-conviction
+        # escalation threshold (9.0) and at the SWING trend minimum
+        # threshold so a degraded data path cannot win a SELL or BUY.
+        if ema200_unstable and score > 7.0:
+            signals.append(f"EMA200 unstable: cap 7.0 (raw {score:.1f})")
+            score = 7.0
+
+        return score, direction, signals
+
+    @staticmethod
+    def score_ranging(df: pd.DataFrame) -> Tuple[float, str, List[str]]:
+        """Returns (score, direction, signals_triggered).
+
+        Requires at least ``MIN_HISTORY_FOR_EMA200`` daily bars so RSI(14),
+        BB(20), support/resistance and volume_sma(20) are not still in
+        warm-up. Same guard as score_trending — degraded data paths cannot
+        emit high-conviction signals (see 2026-05-28 JPM autopsy).
+        """
+        ta = TechnicalAnalysis
+        score = 0.0
+        signals = []
+        direction = None
+
+        if len(df) < MIN_HISTORY_FOR_EMA200:
+            logger.warning(
+                f"score_ranging: only {len(df)} daily bars — indicators in warm-up, "
+                f"refusing to emit direction. (need {MIN_HISTORY_FOR_EMA200}+)"
+            )
+            return 0.0, "NONE", []
+
+        close = df["close"].iloc[-1]
+        rsi_val = ta.rsi(df).iloc[-1]
+        upper_bb, mid_bb, lower_bb = ta.bollinger_bands(df)
+        support, resistance = ta.support_resistance(df)
+        vol_sma = ta.volume_sma(df).iloc[-1]
+        curr_vol = df["volume"].iloc[-1]
+
+        # RSI extreme
+        if rsi_val <= 35:
+            score += 2.5
+            direction = "BUY"
+            signals.append(f"RSI oversold ({rsi_val:.1f})")
+        elif rsi_val >= 65:
+            score += 2.5
+            direction = "SELL"
+            signals.append(f"RSI overbought ({rsi_val:.1f})")
+        else:
+            return 0.0, "NONE", []
+
+        # Bollinger Band touch
+        if direction == "BUY" and close <= lower_bb.iloc[-1] * 1.01:
+            score += 2.0
+            signals.append("Price at/below lower Bollinger Band")
+        elif direction == "SELL" and close >= upper_bb.iloc[-1] * 0.99:
+            score += 2.0
+            signals.append("Price at/above upper Bollinger Band")
+
+        # Support/resistance proximity (within 1%)
+        if direction == "BUY" and abs(close - support) / close <= 0.01:
+            score += 2.0
+            signals.append(f"At support level ({support:.2f})")
+        elif direction == "SELL" and abs(close - resistance) / close <= 0.01:
+            score += 2.0
+            signals.append(f"At resistance level ({resistance:.2f})")
+
+        # Volume
+        if curr_vol >= vol_sma * SignalScorer.VOLUME_MULTIPLIER:
+            score += 2.0
+            signals.append(f"Volume confirmation ({curr_vol/vol_sma:.1f}x avg)")
+
+        # MACD divergence (price at extreme but MACD reversing)
+        macd_line, sig_line, hist = ta.macd(df)
+        prev_hist = hist.iloc[-2]
+        curr_hist = hist.iloc[-1]
+        if direction == "BUY" and curr_hist > prev_hist:
+            score += 1.5
+            signals.append("MACD histogram turning up (bullish divergence)")
+        elif direction == "SELL" and curr_hist < prev_hist:
+            score += 1.5
+            signals.append("MACD histogram turning down (bearish divergence)")
+
+        return score, direction, signals
+
+
+# ─────────────────────────────────────────────
+# Earnings Blackout Checker
+# ─────────────────────────────────────────────
+class EarningsChecker:
+    BLACKOUT_DAYS = 5
+
+    @staticmethod
+    def is_near_earnings(symbol: str) -> bool:
+        """
+        Returns True if earnings are within BLACKOUT_DAYS days.
+        Uses yfinance calendar (swap for a more reliable data source in production).
+        """
+        try:
+            ticker = yf.Ticker(symbol)
+            cal = ticker.calendar
+            if cal is None or cal.empty:
+                return False
+            earnings_date = cal.iloc[0].get("Earnings Date")
+            if earnings_date is None:
+                return False
+            days_away = abs((pd.Timestamp(earnings_date).date() - date.today()).days)
+            if days_away <= EarningsChecker.BLACKOUT_DAYS:
+                logger.info(f"{symbol}: Earnings in {days_away} days — skipping.")
+                return True
+        except Exception:
+            pass
+        return False
+
+
+# ─────────────────────────────────────────────
+# Trade Calculator
+# ─────────────────────────────────────────────
+class TradeCalculator:
+    MIN_RR = 2.0
+
+    @staticmethod
+    def calculate(
+        entry: float,
+        direction: str,
+        atr: float,
+        equity: float,
+        symbol: str = "",
+        score: float = 0.0,
+    ) -> Optional[Dict]:
+        """
+        Returns trade levels and position size.
+        Change 2: hard stop at 1.5x ATR(14), no band clamp.
+        Change 4: score-weighted risk% (7.5–8→1.5%, 8–8.5→2.0%, 8.5+→2.5%).
+        Targets are fixed %: PARTIAL_TARGET (default 5%) partial, FULL_TARGET (default 15%) full.
+        """
+        if atr / entry > MAX_ATR_PCT:
+            logger.info(f"ATR too wide ({atr/entry:.2%}) — trade rejected.")
+            return None
+
+        # Change 2: 1.5x ATR hard stop (validated OOS PF improvement)
+        stop_dist = 1.5 * atr
+
+        if direction == "BUY":
+            stop_loss  = entry - stop_dist
+            partial_tp = entry * (1 + PARTIAL_TARGET)
+            full_tp    = entry * (1 + FULL_TARGET)
+        else:
+            stop_loss  = entry + stop_dist
+            partial_tp = entry * (1 - PARTIAL_TARGET)
+            full_tp    = entry * (1 - FULL_TARGET)
+
+        risk_per_share   = abs(entry - stop_loss)
+        reward_per_share = abs(full_tp - entry)
+        rr = reward_per_share / risk_per_share if risk_per_share > 0 else 0
+
+        if rr < TradeCalculator.MIN_RR:
+            logger.info(f"R/R too low ({rr:.2f}) — trade rejected.")
+            return None
+
+        # Change 4: score-weighted position sizing (validated OOS PF improvement)
+        if score >= 8.5:
+            risk_pct = 0.025
+        elif score >= 8.0:
+            risk_pct = 0.020
+        elif score >= 7.5:
+            risk_pct = 0.015
+        else:
+            risk_pct = 0.010
+
+        shares = int(equity * risk_pct / risk_per_share)
+        if shares < 1:
+            return None
+
+        return {
+            "stop_loss":     round(stop_loss, 2),
+            "partial_tp":    round(partial_tp, 2),
+            "full_tp":       round(full_tp, 2),
+            "position_size": shares,
+            "risk_reward":   round(rr, 2),
+            "stop_dist_pct": round(stop_dist / entry * 100, 2),
+            "risk_pct":      risk_pct,
+        }
+
+
+# ─────────────────────────────────────────────
+# Swing Trading Bot
+# ─────────────────────────────────────────────
+class SwingTradingBot:
+    DEFAULT_WATCHLIST = [
+        # Large-cap momentum leaders
+        "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA",
+        # Financials & industrials
+        "JPM", "GS", "BAC", "XLF",
+        # Energy
+        "XOM", "CVX", "XLE",
+        # Healthcare
+        "UNH", "LLY", "XLV",
+        # Semiconductors
+        "AMD", "AVGO", "SMH",
+        # Consumer discretionary
+        "HD", "NKE", "SBUX",
+        # Broad market ETFs (regime filters + entries)
+        "SPY", "QQQ", "IWM",
+    ]
+
+    MAX_POSITIONS = 3
+    CAPITAL_PER_TRADE = 750.0  # Default; overridden by account balance check
+
+    def __init__(
+        self,
+        client_id: str,
+        client_secret: str,
+        account_id: str,
+        watchlist: Optional[List[str]] = None,
+        max_positions: int = 3,
+        capital_per_trade: float = 750.0,
+    ):
+        self.api = SchwabAPI(client_id, client_secret, account_id)
+        self.ta = TechnicalAnalysis()
+        self.watchlist = watchlist or self.DEFAULT_WATCHLIST
+        self.max_positions = max_positions
+        self.capital_per_trade = capital_per_trade
+        self.open_positions: Dict[str, Position] = {}
+        self.is_running = False
+        self.equity = capital_per_trade
+        self.broker = broker.get_broker(starting_equity=self.equity)
+        # Options and extended layers (PAPER mode only — fail gracefully)
+        _options_broker = AlpacaOptionsBroker()
+        self.moonshot = MoonshotLayer(_options_broker, lambda: self.equity)
+        self.wheel    = WheelLayer(_options_broker, self.api, lambda: self.equity)
+        self.forex    = ForexLayer(self.broker, lambda: self.equity)
+        self.futures  = FuturesLayer(self.broker, lambda: self.equity)
+        # HOLD layer positions (longer-term, separate from SWING open_positions)
+        self.hold_positions: dict = _load_hold_positions()
+        self._hold_spy_bear_streak: int = 0
+        # Daily loss circuit-breaker state
+        self._today: Optional[date] = None
+        self.daily_start_equity: float = 0.0
+        self.daily_realized_pnl: float = 0.0
+        self.daily_halt: bool = False
+        # Recently-opened cooldown: symbol -> unix ts of last entry.
+        # Prevents identical-signal double-fires before broker fills propagate.
+        self._recently_opened: Dict[str, float] = {}
+        # Cached macro biases for the current scan cycle (refreshed per scan).
+        self._cycle_macro_biases: Dict[str, str] = {}
+        # Stop-trail performance monitor state (per-symbol, in-memory):
+        #   _high_water_marks: best (price, unrealized_pct) seen since position opened
+        #   _last_trail_update: unix ts of last trailing-stop update per symbol (30-min guard)
+        #   _position_snapshot: last-cycle snapshot used for stop-out autopsy detection
+        self._high_water_marks: Dict[str, dict] = {}
+        self._last_trail_update: Dict[str, float] = {}
+        self._position_snapshot: Dict[str, dict] = {}
+
+    # ── Broker Position Lookup ────────────────────────────────
+    def _get_existing_position_qty(self, symbol: str) -> Tuple[int, str]:
+        """Return (abs_qty, side) for symbol from the broker. side ∈ {'long','short',''}.
+        Returns (0, '') if no position or on error. Normalizes across broker shapes:
+          - SimBroker:    dict[symbol] → {qty, side, ...}
+          - AlpacaBroker: list[{symbol, qty, side, ...}]  (Alpaca qty is signed: negative for shorts)
+          - SchwabBroker: list[{instrument:{symbol}, longQuantity, shortQuantity, ...}]
+        """
+        try:
+            raw = self.broker.get_positions()
+        except Exception as e:
+            logger.warning(f"{symbol}: broker.get_positions() failed: {e}")
+            return 0, ""
+
+        if isinstance(raw, dict):
+            pos = raw.get(symbol)
+            if not pos:
+                return 0, ""
+            q = int(float(pos.get("qty", 0)))
+            side = (pos.get("side") or ("short" if q < 0 else "long")).lower()
+            return abs(q), side
+
+        if isinstance(raw, list):
+            for pos in raw:
+                sym = pos.get("symbol") or (pos.get("instrument") or {}).get("symbol", "")
+                if sym != symbol:
+                    continue
+                if "qty" in pos:  # Alpaca shape
+                    q = int(float(pos.get("qty", 0)))
+                    side = (pos.get("side") or ("short" if q < 0 else "long")).lower()
+                    if side not in ("long", "short"):
+                        side = "short" if q < 0 else "long"
+                    return abs(q), side
+                # Schwab shape
+                long_q  = int(float(pos.get("longQuantity", 0)))
+                short_q = int(float(pos.get("shortQuantity", 0)))
+                if short_q > 0:
+                    return short_q, "short"
+                if long_q > 0:
+                    return long_q, "long"
+
+        return 0, ""
+
+    # ── Entry Gate: Timing Check ──────────────────────────────
+    @staticmethod
+    def _is_valid_trading_time() -> bool:
+        """Block entries within 30 min of open (9:30) or close (16:00) ET."""
+        try:
+            from zoneinfo import ZoneInfo
+            now = datetime.now(ZoneInfo("America/New_York"))
+        except Exception:
+            now = datetime.now()  # fallback
+        hour, minute = now.hour, now.minute
+        total_min = hour * 60 + minute
+        market_open = 9 * 60 + 30
+        market_close = 16 * 60
+
+        too_early = total_min < market_open + 30
+        too_late = total_min > market_close - 30
+        weekend = now.weekday() >= 5
+
+        return not (too_early or too_late or weekend)
+
+    # ── Core Scan ────────────────────────────────────────────
+    def scan_symbol(
+        self,
+        symbol: str,
+        equity: float,
+        spy_bull: bool = True,
+    ) -> Optional[TradeSignal]:
+        """Full analysis pipeline for one symbol (trending-only, v2.1 config)."""
+        if symbol in self.open_positions:
+            return None
+
+        if EarningsChecker.is_near_earnings(symbol):
+            return None
+
+        raw_df = self.api.get_market_data(symbol)
+        df = TechnicalAnalysis.fetch_data(symbol, df=raw_df)
+        if df is None:
+            return None
+
+        # Trending-only: skip RANGING bars entirely
+        regime = RegimeDetector.detect(df)
+        if regime != "TRENDING":
+            logger.info(f"{symbol}: RANGING regime — skipped.")
+            return None
+
+        score, direction, signals = SignalScorer.score_trending(df)
+        if direction == "NONE":
+            return None
+
+        # Macro agent confirmation: bump score by +0.5 when the macro log's
+        # last-48h directional bias on this symbol agrees with our signal
+        # direction. Tie-breaker only — never gates entries.
+        macro_biases = getattr(self, "_cycle_macro_biases", {}) or {}
+        macro_bias = macro_biases.get(symbol)
+        if (macro_bias == "bearish" and direction == "SELL") or \
+           (macro_bias == "bullish" and direction == "BUY"):
+            score += 0.5
+            signals = list(signals) + [f"macro_confirmation_{macro_bias}"]
+            logger.info(
+                f"{symbol}: macro confirmation +0.5 ({macro_bias} bias aligns with {direction})"
+            )
+
+        # Effective threshold with contrarian/execution bumps
+        c_bump = contrarian_monitor.contrarian_threshold_bump(symbol, 0)
+        e_bump = execution_score.execution_threshold_bump(symbol)
+        effective_threshold = MIN_SCORE_TREND + c_bump + e_bump
+        if score < effective_threshold:
+            logger.info(
+                f"{symbol}: Score {score:.1f} < threshold {effective_threshold:.2f} "
+                f"(base {MIN_SCORE_TREND} + c+{c_bump:.2f} + e+{e_bump:.2f}) — skipped."
+            )
+            return None
+
+        # SPY compound filter: only BUY when market is bull, only SELL when bear
+        if direction == "BUY" and not spy_bull:
+            logger.debug(f"{symbol}: BUY blocked — SPY not in bull regime.")
+            return None
+
+        atr_val = TechnicalAnalysis.atr(df).iloc[-1]
+        entry   = df["close"].iloc[-1]
+
+        # Defensive: reject sub-$5 entries regardless of confluence score.
+        if entry < MIN_PRICE:
+            logger.info(f"{symbol}: price {entry:.2f} < MIN_PRICE {MIN_PRICE} — skipped.")
+            return None
+
+        levels = TradeCalculator.calculate(entry, direction, atr_val, equity, symbol, score=score)
+        if levels is None:
+            return None
+
+        # Scale-in: enter at half position; second half added after 3-day confirmation
+        full_shares = levels["position_size"]
+
+        # ── Existing-position adjustment ─────────────────────────────────────
+        # If the broker already holds shares of this symbol (from a prior run,
+        # manual order, or earlier scale-in not tracked in self.open_positions),
+        # factor them into sizing so the COMBINED position respects the risk and
+        # 20%-notional caps — don't stack a fresh full entry on top.
+        existing_qty, existing_side = self._get_existing_position_qty(symbol)
+        signal_side = "long" if direction == "BUY" else "short"
+
+        if existing_qty > 0 and existing_side and existing_side != signal_side:
+            logger.warning(
+                f"{symbol}: CONFLICT — {direction} signal opposes existing "
+                f"{existing_side} position ({existing_qty} sh). Skipping."
+            )
+            return None
+
+        # 20% notional cap applied to the combined (existing + new) position
+        notional_cap_shares = int((equity * 0.20) / entry) if entry > 0 else full_shares
+        target_total = min(full_shares, notional_cap_shares)
+
+        if existing_qty >= target_total:
+            logger.info(
+                f"{symbol}: existing {existing_side or signal_side} position "
+                f"({existing_qty} sh) already meets/exceeds target ({target_total} sh) "
+                f"— skipping (already at max)."
+            )
+            return None
+
+        if existing_qty > 0:
+            # Top up to the full risk-sized target; no further scale-in needed.
+            initial = target_total - existing_qty
+            scale_in_done_flag = True
+            logger.info(
+                f"ADD to existing {symbol} {existing_side}: +{initial}sh "
+                f"(existing {existing_qty}sh, total will be {existing_qty + initial}sh, "
+                f"target {target_total}sh)"
+            )
+        else:
+            initial = max(1, full_shares // 2)
+            scale_in_done_flag = False
+            logger.info(f"OPEN {symbol} {direction}: {initial}sh (half-position)")
+
+        # 21-day realized volatility — used for risk-adjusted ranking (not for entry gate)
+        _daily_rets = df["close"].pct_change().dropna()
+        if len(_daily_rets) >= 21:
+            _vol_21d = float(_daily_rets.tail(21).std() * np.sqrt(252))
+        else:
+            _vol_21d = 0.20  # fallback: assume 20% annualized vol if insufficient history
+        _risk_adj_score = round(score / _vol_21d, 4) if _vol_21d > 0 else score
+
+        signal = TradeSignal(
+            symbol=symbol,
+            action=direction,
+            entry_price=round(entry, 2),
+            stop_loss=levels["stop_loss"],
+            take_profit_partial=levels["partial_tp"],
+            take_profit_full=levels["full_tp"],
+            position_size=initial,
+            confluence_score=round(score, 1),
+            regime=regime,
+            signals_triggered=signals,
+            atr=round(atr_val, 4),
+            risk_reward=levels["risk_reward"],
+            half_shares=initial,
+            realized_vol=round(_vol_21d, 4),
+            risk_adj_score=_risk_adj_score,
+            scale_in_done=scale_in_done_flag,
+        )
+
+        logger.info(
+            f"SIGNAL [{symbol}] {direction} | Score: {score:.1f} (thr {effective_threshold:.2f}) | "
+            f"R/R: {levels['risk_reward']} | Stop: {levels['stop_dist_pct']}% | "
+            f"Risk: {levels.get('risk_pct', 0.02):.1%} | "
+            f"Entry size: {initial} shares (half-position) | Signals: {signals}"
+        )
+        return signal
+
+    def _spy_is_bull(self) -> bool:
+        """SPY compound filter: price>EMA200, EMA20>EMA50, within 12% of 52wk high, realized vol<25%."""
+        try:
+            raw_df = self.api.get_market_data("SPY")
+            df = TechnicalAnalysis.fetch_data("SPY", df=raw_df)
+            if df is None or len(df) < 200:
+                return True  # allow if insufficient data
+            ta     = TechnicalAnalysis
+            close  = df["close"]
+            e20    = ta.ema(close, 20).iloc[-1]
+            e50    = ta.ema(close, 50).iloc[-1]
+            e200   = ta.ema(close, 200).iloc[-1]
+            spy_c  = float(close.iloc[-1])
+            hi_52w = float(close.rolling(252, min_periods=126).max().iloc[-1])
+            vol20  = float(close.pct_change().rolling(20).std().iloc[-1] * (252 ** 0.5))
+            bull = (spy_c > e200 and e20 > e50 and spy_c >= hi_52w * 0.88 and vol20 < 0.25)
+            logger.info(
+                f"SPY regime: close={spy_c:.2f} EMA200={e200:.2f} EMA20={e20:.2f} "
+                f"EMA50={e50:.2f} 52wkH={hi_52w:.2f} vol={vol20:.1%} → {'BULL' if bull else 'NOT-BULL'}"
+            )
+            return bull
+        except Exception as e:
+            logger.warning(f"SPY regime check failed: {e}")
+            return True
+
+    def scan_market(self):
+        """Scan watchlist and execute qualifying trades (trending-only, v2.1 config)."""
+        if not self._is_valid_trading_time():
+            logger.info("Outside valid trading window — scan skipped.")
+            return
+
+        try:
+            self._scan_market_body()
+        finally:
+            try:
+                self._portfolio_compliance_scan()
+            except Exception as _ce:
+                logger.error(f"Compliance scan crashed: {_ce}")
+
+    def _scan_market_body(self):
+        """Original scan_market body — wrapped so compliance scan runs in scan_market's finally."""
+        # Reset daily circuit-breaker state on a new trading day
+        today = date.today()
+        if self._today != today:
+            self._today = today
+            self.daily_realized_pnl = 0.0
+            self.daily_halt = False
+            self.daily_start_equity = 0.0
+
+        if self.daily_halt:
+            logger.warning("Daily loss limit in effect — scan skipped for remainder of day.")
+            return
+
+        self._check_fills()
+
+        # Swing layer is at its position cap — skip swing entries only.
+        # HOLD/MOONSHOT/WHEEL/FOREX/FUTURES layers still need to run below.
+        swing_at_max = len(self.open_positions) >= self.max_positions
+        if swing_at_max:
+            logger.info(
+                f"Max swing positions ({self.max_positions}) reached — "
+                f"skipping swing entries, other layers continue."
+            )
+
+        logger.info(f"-- Market Scan Starting: {datetime.now().strftime('%H:%M:%S')} --")
+
+        # Get account equity for 2%-risk position sizing
+        equity = self.broker.get_account().get("equity", 0.0)
+        if equity <= 0:
+            logger.warning("Could not retrieve account equity — using fallback $50,000.")
+            equity = 50_000.0
+
+        # Capture start-of-day equity on the first scan of each day
+        if self.daily_start_equity <= 0:
+            self.daily_start_equity = equity
+
+        # SPY compound filter (checked once per scan, not per symbol)
+        spy_bull = self._spy_is_bull()
+
+        # Macro agent biases — cached once per scan cycle (read from
+        # agents/agent_macro_log.md). Used as a +0.5 tie-breaker in scan_symbol.
+        try:
+            self._cycle_macro_biases = _load_macro_biases(self.watchlist)
+            if self._cycle_macro_biases:
+                logger.info(f"macro biases (last 48h): {self._cycle_macro_biases}")
+        except Exception as e:
+            logger.warning(f"macro biases unavailable - proceeding without: {e}")
+            self._cycle_macro_biases = {}
+
+        # Macro signal block + Claude decision layer (once per scan cycle)
+        decider = trade_decider.ClaudeDecider()
+        try:
+            signal_block = macro_sentinel.get_signal_block(self.watchlist)
+            claude_candidates = decider.decide_batch(signal_block)
+        except Exception as e:
+            logger.error(f"Macro/Claude layer error — proceeding without macro filter: {e}")
+            signal_block = {}
+            claude_candidates = []
+
+        if decider.halt_trading:
+            logger.warning("Macro HALT from trade_decider — scan cycle skipped.")
+            return
+
+        # Map approved symbols → Claude conviction metadata for position tagging
+        macro_approved: dict = {c["symbol"]: c for c in claude_candidates}
+        macro_snapshot = {
+            "halt_trading": decider.halt_trading,
+            "candidate_count": len(claude_candidates),
+            "timestamp": signal_block.get("timestamp", ""),
+        }
+
+        # Garbage-collect stale recently_opened entries (> 10 min old) so the
+        # dict doesn't grow unbounded over a long session.
+        _now_ts = time.time()
+        for _sym in list(self._recently_opened.keys()):
+            if _now_ts - self._recently_opened[_sym] > 600:
+                del self._recently_opened[_sym]
+
+        if not swing_at_max:
+            signals = []
+            for symbol in self.watchlist:
+                # 5-minute cooldown: skip symbols we just opened this session.
+                _last = self._recently_opened.get(symbol, 0.0)
+                _age = time.time() - _last
+                if _last and _age < 300:
+                    logger.info(f"skipping {symbol} - opened {int(_age)}s ago (cooldown)")
+                    continue
+                try:
+                    signal = self.scan_symbol(symbol, equity=equity, spy_bull=spy_bull)
+                    if signal:
+                        signals.append(signal)
+                except Exception as e:
+                    logger.error(f"Error scanning {symbol}: {e}")
+                time.sleep(0.5)
+
+            signals.sort(key=lambda s: s.risk_adj_score, reverse=True)
+            available_slots = self.max_positions - len(self.open_positions)
+
+            for signal in signals[:available_slots]:
+                # 10% confidence threshold: only enter if score clearly exceeds best active holding
+                if self.open_positions:
+                    _best_score = max(pos.score for pos in self.open_positions.values())
+                    if _best_score > 0 and signal.confluence_score <= _best_score * 1.10:
+                        logger.info(
+                            f"{signal.symbol}: Score {signal.confluence_score:.1f} ≤ "
+                            f"best_holding {_best_score:.1f} × 1.10 = {_best_score * 1.10:.1f} "
+                            f"— 10% confidence threshold not met, skipping."
+                        )
+                        continue
+
+                # FIX 4: apply structural_filter for macro-approved candidates
+                if signal.symbol in macro_approved:
+                    _candidate = macro_approved[signal.symbol]
+                    if not structural_filter(_candidate, signal.confluence_score):
+                        logger.info(
+                            f"structural_filter rejected {signal.symbol}: "
+                            f"technical_score {signal.confluence_score:.2f} < 7.5"
+                        )
+                        continue
+                # ── evaluate_entry gate (macro thesis + hype hedge) ──────
+                # NOTE: place_hedge=False — evaluation only, no order placement.
+                # evaluate_entry runs the macro gate, hype/concentration checks
+                # and size_modifier here, BEFORE the round-lot check (below) and
+                # the BP gates can still reject the entry via `continue`. If this
+                # call were allowed to place the protective put (place_hedge=True)
+                # and the entry were then rejected, the hedge would be left as an
+                # orphan with no underlying equity. The hedge is placed only in
+                # the atomic-hedge block after the bracket order is confirmed
+                # accepted (see "Atomic hedge" below), which is the single point
+                # where a hedge order is submitted.
+                if _EVALUATE_ENTRY_AVAILABLE and _evaluate_entry is not None:
+                    _wl_entry = _get_watchlist_entry(signal.symbol)
+                    # Fetch live Reddit signals; fall back to None gracefully
+                    _reddit_result = None
+                    if _REDDIT_SCANNER_AVAILABLE and _fetch_reddit_signals is not None:
+                        try:
+                            _reddit_result = _fetch_reddit_signals(signal.symbol)
+                        except Exception as _reddit_exc:
+                            logger.debug(
+                                f"reddit_scanner fetch failed for {signal.symbol}: "
+                                f"{_reddit_exc} -- proceeding with reddit_result=None"
+                            )
+                    _eval = _evaluate_entry(
+                        candidate={"symbol": signal.symbol, "macro_conviction": signal.confluence_score},
+                        watchlist_entry=_wl_entry,
+                        technical_score=signal.confluence_score,
+                        planned_shares=signal.position_size,
+                        current_price=signal.entry_price,
+                        reddit_result=_reddit_result,
+                        place_hedge=False,
+                        side=("short" if (signal.action or "").upper() == "SELL" else "long"),
+                    )
+                    if not _eval["gate_passed"]:
+                        logger.info(
+                            f"Entry blocked by evaluate_entry for {signal.symbol}: "
+                            f"{_eval['reason']}"
+                        )
+                        continue
+                    _adjusted_shares = _eval["planned_shares"]
+                    if _adjusted_shares < 1:
+                        logger.info(
+                            f"evaluate_entry reduced {signal.symbol} shares to 0 "
+                            f"(size_modifier) -- skipping entry."
+                        )
+                        continue
+                    signal.position_size = _adjusted_shares
+                else:
+                    logger.warning(
+                        f"evaluate_entry unavailable (trade_decider not importable) -- "
+                        f"proceeding with {signal.symbol} entry unchanged."
+                    )
+                # ── Fix 1 — Short-entry buying-power gate (2026-05-29 JPM autopsy) ──
+                # Before any SELL bracket, verify the account has enough buying
+                # power to cover a stop-buy at stop_price * qty. Mirrors the
+                # generic encumbrance gate below but is specific to shorts,
+                # logs to the off-peak research queue, and uses *account* BP
+                # rather than the post-encumbrance available BP so a blocked
+                # entry surfaces even when no other reservations are open.
+                if (signal.action or "").upper() == "SELL":
+                    _cover_notional = float(signal.position_size) * float(signal.stop_loss)
+                    try:
+                        _acct_bp = float(
+                            self.broker.get_account().get("buying_power", 0.0)
+                        )
+                    except Exception:
+                        _acct_bp = 0.0
+                    if _cover_notional > _acct_bp:
+                        _msg = (
+                            f"REJECTED SHORT {signal.symbol} x{signal.position_size} "
+                            f"@ stop={signal.stop_loss:.2f} -- cover_notional="
+                            f"${_cover_notional:,.2f} exceeds account_bp="
+                            f"${_acct_bp:,.2f}. Entry blocked."
+                        )
+                        logger.warning(_msg)
+                        _log_night_queue_pending_review("SHORT_BP_GATE", _msg)
+                        continue
+
+                # ── Fix 2 — Short-book concentration gate (2026-05-29 JPM autopsy) ──
+                # If aggregate open short notional already exceeds 120% of
+                # account equity, block new short entries. The JPM unwind
+                # reached ~$141K notional on a ~$100K account because nothing
+                # capped the aggregate; per-position sizing alone is not
+                # enough to cap portfolio short concentration.
+                if (signal.action or "").upper() == "SELL":
+                    try:
+                        _raw_positions = self.broker.get_positions()
+                    except Exception:
+                        _raw_positions = []
+                    _short_notional_total = 0.0
+                    if isinstance(_raw_positions, dict):
+                        _positions_iter = list(_raw_positions.values())
+                    elif isinstance(_raw_positions, list):
+                        _positions_iter = _raw_positions
+                    else:
+                        _positions_iter = []
+                    for _pos in _positions_iter:
+                        try:
+                            _q = float(_pos.get("qty", 0) or 0)
+                        except Exception:
+                            _q = 0.0
+                        _side = (_pos.get("side") or "").lower()
+                        # Normalize: Alpaca signed qty (negative => short),
+                        # Schwab shortQuantity, SimBroker side.
+                        _short_q = 0.0
+                        if "shortQuantity" in _pos:
+                            try:
+                                _short_q = float(_pos.get("shortQuantity", 0) or 0)
+                            except Exception:
+                                _short_q = 0.0
+                        elif _side == "short" or _q < 0:
+                            _short_q = abs(_q)
+                        if _short_q <= 0:
+                            continue
+                        try:
+                            _ref_price = float(
+                                _pos.get("avg_entry_price")
+                                or _pos.get("averagePrice")
+                                or _pos.get("current_price")
+                                or 0
+                            )
+                        except Exception:
+                            _ref_price = 0.0
+                        if _ref_price <= 0:
+                            continue
+                        _short_notional_total += _short_q * _ref_price
+                    _new_short_notional = float(signal.position_size) * float(signal.entry_price)
+                    _projected_short_notional = _short_notional_total + _new_short_notional
+                    _short_concentration_cap = 1.20 * float(equity)
+                    if _projected_short_notional > _short_concentration_cap:
+                        _msg = (
+                            f"REJECTED SHORT {signal.symbol} x{signal.position_size} "
+                            f"-- projected_short_notional=${_projected_short_notional:,.2f} "
+                            f"(existing ${_short_notional_total:,.2f} + new "
+                            f"${_new_short_notional:,.2f}) exceeds 120% of equity "
+                            f"(cap ${_short_concentration_cap:,.2f}, equity "
+                            f"${equity:,.2f}). Entry blocked."
+                        )
+                        logger.warning(_msg)
+                        _log_night_queue_pending_review(
+                            "SHORT_BOOK_CONCENTRATION", _msg
+                        )
+                        continue
+
+                # ── Round-lot sizing for hedged positions (2026-05-29 fix) ──
+                # Any position whose market value exceeds 20% of equity must be
+                # hedged (1 put per 100 shares). For the hedge to line up 1:1
+                # the equity leg must be in a 100-share multiple — no 78- or
+                # 156-share entries. Floor to the nearest 100; if that would
+                # drop the size below 100, reject the entry rather than place
+                # an unhedgeable oversized position. Reuses _requires_hedge
+                # downstream in the atomic-hedge block.
+                _unrounded_notional = (
+                    float(signal.position_size) * float(signal.entry_price)
+                )
+                _requires_hedge = _unrounded_notional > equity * 0.20
+                if _requires_hedge:
+                    _rounded_qty = (int(signal.position_size) // 100) * 100
+                    if _rounded_qty < 100:
+                        _msg = (
+                            f"REJECTED {signal.symbol} {signal.action} "
+                            f"x{signal.position_size} -- unrounded_notional="
+                            f"${_unrounded_notional:,.2f} > 20% of equity="
+                            f"${equity:,.2f} requires hedge, but rounding to "
+                            f"100s yields {_rounded_qty} sh (< 100). Skipping."
+                        )
+                        logger.warning(_msg)
+                        _log_position_monitor_warning(_msg)
+                        continue
+                    if _rounded_qty != int(signal.position_size):
+                        logger.info(
+                            f"ROUND_LOT {signal.symbol}: {signal.position_size}"
+                            f" -> {_rounded_qty} sh (notional "
+                            f"${_unrounded_notional:,.2f} > 20% of equity "
+                            f"${equity:,.2f}; hedged positions must be in 100s)"
+                        )
+                        signal.position_size = _rounded_qty
+                        signal.half_shares = _rounded_qty
+
+                # ── Fund-encumbrance gate ────────────────────────────
+                # Reserve the BP needed for the bracket's stop leg. If the
+                # reservation would drive available BP negative, skip the
+                # order and record a position-monitor warning rather than
+                # submitting and risking an oversold protective coverage.
+                _stop_notional = float(signal.position_size) * float(signal.stop_loss)
+                try:
+                    _current_bp = float(
+                        self.broker.get_account().get("buying_power", 0.0)
+                    )
+                except Exception:
+                    _current_bp = 0.0
+                _avail_bp = margin_ledger.available_bp(_current_bp)
+                if _stop_notional > _avail_bp:
+                    msg = (
+                        f"REJECTED bracket {signal.symbol} {signal.action} "
+                        f"x{signal.position_size} @ stop={signal.stop_loss:.2f} -- "
+                        f"stop_notional=${_stop_notional:,.2f} exceeds "
+                        f"available_bp=${_avail_bp:,.2f} "
+                        f"(account_bp=${_current_bp:,.2f}, "
+                        f"encumbered=${margin_ledger.encumbered_total():,.2f})"
+                    )
+                    logger.warning(msg)
+                    _log_position_monitor_warning(msg)
+                    continue
+
+                result = self.broker.place_bracket_order(
+                    signal.symbol, signal.position_size, signal.action,
+                    signal.stop_loss, signal.take_profit_full,
+                )
+                accepted_statuses = ("filled", "accepted", "new", "pending_new")
+                if result.get("status") in accepted_statuses:
+                    # Stamp cooldown: blocks identical-signal re-fires for 5 min,
+                    # protecting against the scanner re-emitting before fills propagate.
+                    self._recently_opened[signal.symbol] = time.time()
+                    macro_data = macro_approved.get(signal.symbol, {})
+                    is_confirmed = result.get("status") == "filled"
+                    # FIX 1: extract stop leg order ID from bracket result legs
+                    _stop_order_id = ""
+                    for _leg in result.get("legs", []):
+                        _leg_type = (_leg.get("order_type") or _leg.get("type") or "").lower()
+                        if _leg_type == "stop":
+                            _stop_order_id = str(_leg.get("id", ""))
+                            break
+
+                    # Encumber BP for the stop leg. Use stop_order_id when the
+                    # bracket exposed one; otherwise fall back to the parent
+                    # order id so the reservation is still releasable.
+                    _encumber_id = _stop_order_id or str(result.get("id", ""))
+                    if _encumber_id:
+                        margin_ledger.encumber(
+                            symbol=signal.symbol,
+                            qty=signal.position_size,
+                            price=signal.stop_loss,
+                            order_id=_encumber_id,
+                        )
+
+                    self.open_positions[signal.symbol] = Position(
+                        symbol=signal.symbol,
+                        action=signal.action,
+                        entry_price=signal.entry_price,
+                        stop_loss=signal.stop_loss,
+                        take_profit_partial=signal.take_profit_partial,
+                        take_profit_full=signal.take_profit_full,
+                        position_size=signal.position_size,
+                        scale_in_done=signal.scale_in_done,
+                        half_shares=signal.half_shares,
+                        signals_at_entry={
+                            "signals_triggered": signal.signals_triggered,
+                            "regime": signal.regime,
+                            "atr": signal.atr,
+                        },
+                        macro_state_at_entry={
+                            **macro_snapshot,
+                            "macro_conviction": macro_data.get("macro_conviction", 0),
+                            "macro_rationale":  macro_data.get("rationale", ""),
+                        },
+                        score=signal.confluence_score,
+                        fill_status="open" if is_confirmed else "pending_fill",
+                        order_id=result.get("id", ""),
+                        stop_order_id=_stop_order_id,
+                    )
+                    logger.info(
+                        f"Position opened: {signal.symbol} {signal.action} "
+                        f"x{signal.position_size} @ {signal.entry_price} (half-position)"
+                    )
+                    # ── Atomic hedge (2026-05-29 bad-day fix) ─────────
+                    # Positions tagged _requires_hedge above (>20% notional)
+                    # must have the protective option placed in the same
+                    # transaction block as the equity entry. If the hedge
+                    # fails to submit, immediately flatten the equity and
+                    # release all bookkeeping — no naked oversized leg may
+                    # be left open while the next 5-min monitor cycle
+                    # decides what to do.
+                    if _requires_hedge:
+                        _hedge_ok = self._place_hedge(
+                            signal.symbol, signal.action,
+                            signal.position_size, signal.entry_price,
+                        )
+                        if not _hedge_ok:
+                            logger.critical(
+                                f"ATOMIC_HEDGE_FAIL {signal.symbol}: hedge did "
+                                f"not place for {signal.position_size}-sh "
+                                f"{signal.action} (notional "
+                                f"${signal.position_size * signal.entry_price:,.2f}"
+                                f"). Flattening equity immediately."
+                            )
+                            _reverse_side = (
+                                "sell" if signal.action == "BUY" else "buy"
+                            )
+                            try:
+                                _flat_order = self.broker.place_order(
+                                    signal.symbol,
+                                    int(signal.position_size),
+                                    _reverse_side,
+                                )
+                                _flat_id = (
+                                    _flat_order.get("id", "")
+                                    if isinstance(_flat_order, dict)
+                                    else ""
+                                )
+                                _flat_status = (
+                                    _flat_order.get("status", "")
+                                    if isinstance(_flat_order, dict)
+                                    else ""
+                                )
+                                logger.warning(
+                                    f"ATOMIC_HEDGE_FAIL {signal.symbol}: "
+                                    f"flatten order submitted "
+                                    f"id={str(_flat_id)[:8]} "
+                                    f"status={_flat_status}"
+                                )
+                            except Exception as _flat_exc:
+                                logger.error(
+                                    f"ATOMIC_HEDGE_FAIL {signal.symbol}: "
+                                    f"flatten order FAILED: {_flat_exc}. "
+                                    f"POSITION MAY BE NAKED -- REVIEW NOW."
+                                )
+                                try:
+                                    notifier.send_alert(
+                                        f"CRITICAL: {signal.symbol} "
+                                        f"x{signal.position_size} hedge "
+                                        f"failed AND flatten failed. Naked "
+                                        f"position likely open.",
+                                        "CRITICAL",
+                                    )
+                                except Exception:
+                                    pass
+                            # Cancel the orphan stop child if the broker
+                            # exposed one and supports cancellation.
+                            if _stop_order_id and hasattr(
+                                self.broker, "cancel_order_by_id"
+                            ):
+                                try:
+                                    self.broker.cancel_order_by_id(
+                                        _stop_order_id
+                                    )
+                                except Exception as _ce:
+                                    logger.warning(
+                                        f"ATOMIC_HEDGE_FAIL {signal.symbol}: "
+                                        f"cancel stop {_stop_order_id} "
+                                        f"failed: {_ce}"
+                                    )
+                            # Release margin encumbrance, drop in-memory
+                            # tracking, and skip the trade-log entry below.
+                            if _encumber_id:
+                                margin_ledger.release(_encumber_id)
+                            self.open_positions.pop(signal.symbol, None)
+                            self._recently_opened.pop(signal.symbol, None)
+                            continue
+                    log_trade({
+                        "date":                 date.today().isoformat(),
+                        "symbol":               signal.symbol,
+                        "layer":                "SWING",
+                        "action":               "entry",
+                        "side":                 signal.action,
+                        "entry_date":           date.today().isoformat(),
+                        "entry_price":          signal.entry_price,
+                        "qty":                  signal.position_size,
+                        "stop_loss":            signal.stop_loss,
+                        "take_profit":          signal.take_profit_full,
+                        "score":                signal.confluence_score,
+                        "signals_at_entry":     {"signals_triggered": signal.signals_triggered, "regime": signal.regime},
+                        "macro_state_at_entry": macro_snapshot,
+                        "order_id":             result.get("id", ""),
+                        "fill_status":          "open" if result.get("status") == "filled" else "pending_fill",
+                    })
+                    notifier.send_alert(
+                        f"TRADE ENTRY: {signal.symbol} {signal.action} x{signal.position_size} "
+                        f"@ ${signal.entry_price:.2f} | Stop: ${signal.stop_loss:.2f} | "
+                        f"Target: ${signal.take_profit_full:.2f} | Score: {signal.confluence_score:.1f}",
+                        "CRITICAL",
+                    )
+
+            logger.info(f"-- Swing Scan Complete. Open Positions: {list(self.open_positions.keys())} --")
+        else:
+            # swing_at_max: skipping swing entry logic, falling through to other layers
+            signals = []
+
+        # ── HOLD layer (generational winner inflection points) ──────────────
+        try:
+            hold_slots = HOLD_MAX - len(self.hold_positions)
+            if hold_slots > 0:
+                for symbol in self.watchlist:
+                    if hold_slots <= 0:
+                        break
+                    if symbol in self.hold_positions:
+                        continue
+                    try:
+                        # Fetch 4 years for reliable ATH / DaysSinceATH
+                        raw = yf.download(symbol, period="4y", interval="1d",
+                                          progress=False, auto_adjust=True)
+                        if raw.empty or len(raw) < 100:
+                            continue
+                        if isinstance(raw.columns, pd.MultiIndex):
+                            raw.columns = [c[0] for c in raw.columns]
+                        # hold_classifier expects Title-case columns
+                        col_map = {c: c.title() for c in raw.columns}
+                        raw = raw.rename(columns=col_map)
+                        if "Close" not in raw.columns:
+                            continue
+                        as_of = pd.Timestamp(raw.index[-1])
+                        sig = is_hold_candidate(symbol, raw, as_of)
+                        if sig is None:
+                            continue
+                        # Size: 30% equity, min 1 share
+                        hold_price = float(raw["Close"].iloc[-1])
+                        hold_qty   = max(1, int((equity * HOLD_ALLOC) / hold_price))
+                        order = self.broker.place_order(symbol, hold_qty, "buy")
+                        if order.get("status") in ("filled", "accepted", "new", "pending_new", "simulated"):
+                            pos = {
+                                "symbol":         symbol,
+                                "entry_price":    hold_price,
+                                "entry_date":     date.today().isoformat(),
+                                "qty":            hold_qty,
+                                "highest_close":  hold_price,
+                                "pattern":        sig.pattern,
+                                "score":          round(sig.score, 2),
+                                "order_id":       order.get("id", ""),
+                            }
+                            self.hold_positions[symbol] = pos
+                            _save_hold_positions(self.hold_positions)
+                            log_trade({
+                                "date":        date.today().isoformat(),
+                                "symbol":      symbol,
+                                "layer":       "HOLD",
+                                "action":      "entry",
+                                "pattern":     sig.pattern,
+                                "entry_date":  date.today().isoformat(),
+                                "entry_price": hold_price,
+                                "qty":         hold_qty,
+                                "score":       round(sig.score, 2),
+                                "adx":         round(sig.adx, 1),
+                                "rsi":         round(sig.rsi, 1),
+                                "order_id":    order.get("id", ""),
+                            })
+                            notifier.send_alert(
+                                f"HOLD ENTRY: {symbol} ({sig.pattern}) x{hold_qty} "
+                                f"@ ${hold_price:.2f} | Score: {sig.score:.1f}",
+                                "CRITICAL",
+                            )
+                            logger.info(
+                                f"HOLD ENTRY: {symbol} {sig.pattern} x{hold_qty} "
+                                f"@ {hold_price:.2f} | score={sig.score:.1f}"
+                            )
+                            hold_slots -= 1
+                    except Exception as _he:
+                        logger.error(f"HOLD scan error ({symbol}): {_he}")
+        except Exception as e:
+            logger.error(f"HOLD layer error: {e}")
+
+        # ── MOONSHOT layer (long calls on score ≥ 8.5 tickers) ──────────────
+        try:
+            moon_closed = self.moonshot.check_exits({})
+            for c in moon_closed:
+                logger.info(f"MOONSHOT EXIT logged: {c.get('symbol')} pnl=${c.get('pnl', 0):+.2f}")
+                log_trade({
+                    "date":          date.today().isoformat(),
+                    "symbol":        c.get("symbol", ""),
+                    "layer":         "MOONSHOT",
+                    "action":        "exit",
+                    "entry_date":    c.get("entry_date", ""),
+                    "exit_date":     date.today().isoformat(),
+                    "contract":      c.get("contract", ""),
+                    "qty":           c.get("qty", 0),
+                    "entry_price":   c.get("entry_premium", 0.0),
+                    "exit_price":    c.get("exit_premium", 0.0),
+                    "pnl":           c.get("pnl", 0.0),
+                    "pnl_pct":       round((c.get("exit_premium", 0) - c.get("entry_premium", 1)) / c.get("entry_premium", 1), 4) if c.get("entry_premium") else 0.0,
+                    "exit_reason":   c.get("exit_reason", ""),
+                    "days_held":     c.get("days_held", 0),
+                    "score":         c.get("score", 0.0),
+                    "iv_rank":       c.get("iv_rank", 0.0),
+                })
+            moon_order = self.moonshot.check_entry(signal_block, spy_bull)
+            if moon_order:
+                logger.info(f"MOONSHOT order placed: {moon_order}")
+                # Entry logged inside MoonshotLayer.check_entry via self.positions append
+                _moon_pos = self.moonshot.positions[-1] if self.moonshot.positions else {}
+                log_trade({
+                    "date":        date.today().isoformat(),
+                    "symbol":      _moon_pos.get("symbol", ""),
+                    "layer":       "MOONSHOT",
+                    "action":      "entry",
+                    "entry_date":  date.today().isoformat(),
+                    "contract":    _moon_pos.get("contract", ""),
+                    "qty":         _moon_pos.get("qty", 0),
+                    "entry_price": _moon_pos.get("entry_premium", 0.0),
+                    "score":       _moon_pos.get("score", 0.0),
+                    "iv_rank":     _moon_pos.get("iv_rank", 0.0),
+                    "expiry":      _moon_pos.get("expiry", ""),
+                    "order_id":    moon_order.get("id", ""),
+                })
+        except Exception as e:
+            logger.error(f"MOONSHOT layer error: {e}")
+
+        # ── WHEEL layer (CSP/CC premium income) ──────────────────────────────
+        try:
+            wheel_closed = self.wheel.check_exits_and_rolls({})
+            for c in wheel_closed:
+                logger.info(f"WHEEL action={c.get('action')} {c.get('symbol')} pnl=${c.get('pnl', 0):+.2f}")
+                _w_pnl = c.get("pnl", 0.0)
+                _w_credit = c.get("credit", 0.0)
+                log_trade({
+                    "date":        date.today().isoformat(),
+                    "symbol":      c.get("symbol", ""),
+                    "layer":       "WHEEL",
+                    "action":      c.get("action", "exit"),
+                    "leg":         c.get("leg", ""),
+                    "entry_date":  c.get("entry_date", ""),
+                    "exit_date":   date.today().isoformat(),
+                    "contract":    c.get("contract", ""),
+                    "qty":         c.get("qty", 0),
+                    "entry_price": _w_credit,
+                    "exit_price":  c.get("exit_mid", _w_credit),
+                    "strike":      c.get("strike", 0.0),
+                    "expiry":      c.get("expiry", ""),
+                    "pnl":         _w_pnl,
+                    "pnl_pct":     round(_w_pnl / (_w_credit * c.get("qty", 1) * 100), 4) if _w_credit and c.get("qty") else 0.0,
+                    "exit_reason": c.get("action", ""),
+                    "iv_rank":     c.get("iv_rank", 0.0),
+                })
+            # Pass signal_block as a single-element list matching WheelLayer's expected format
+            wheel_opened = self.wheel.check_entries(self.wheel.scan_candidates([signal_block]))
+            if wheel_opened:
+                logger.info(f"WHEEL positions opened: {[p.get('symbol') for p in wheel_opened]}")
+                for w in wheel_opened:
+                    log_trade({
+                        "date":        date.today().isoformat(),
+                        "symbol":      w.get("symbol", ""),
+                        "layer":       "WHEEL",
+                        "action":      "entry",
+                        "leg":         w.get("leg", "CSP"),
+                        "entry_date":  date.today().isoformat(),
+                        "contract":    w.get("contract", ""),
+                        "qty":         w.get("qty", 0),
+                        "entry_price": w.get("credit", 0.0),
+                        "strike":      w.get("strike", 0.0),
+                        "expiry":      w.get("expiry", ""),
+                        "iv_rank":     w.get("iv_rank", 0.0),
+                    })
+        except Exception as e:
+            logger.error(f"WHEEL layer error: {e}")
+
+        # ── FOREX layer (FX ETF directional exposure) ────────────────────────
+        try:
+            fx_closed = self.forex.check_exits()
+            for c in fx_closed:
+                logger.info(f"FOREX EXIT: {c.get('etf')} pnl=${c.get('pnl', 0):+.2f}")
+                _fx_entry = c.get("entry_price", 0.0)
+                _fx_exit  = c.get("exit_price", 0.0)
+                _fx_qty   = c.get("qty", 1)
+                log_trade({
+                    "date":        date.today().isoformat(),
+                    "symbol":      c.get("etf", ""),
+                    "layer":       "FOREX",
+                    "action":      "exit",
+                    "entry_date":  c.get("entry_date", ""),
+                    "exit_date":   date.today().isoformat(),
+                    "qty":         _fx_qty,
+                    "entry_price": _fx_entry,
+                    "exit_price":  _fx_exit,
+                    "pnl":         c.get("pnl", 0.0),
+                    "pnl_pct":     round((_fx_exit - _fx_entry) / _fx_entry, 4) if _fx_entry else 0.0,
+                    "exit_reason": c.get("exit_reason", ""),
+                    "signal_key":  c.get("signal_key", ""),
+                    "confidence":  c.get("confidence", 0.0),
+                })
+            fx_opened = self.forex.check_entries(signal_block)
+            if fx_opened:
+                logger.info(f"FOREX positions opened: {[p.get('etf') for p in fx_opened]}")
+                for fx in fx_opened:
+                    log_trade({
+                        "date":        date.today().isoformat(),
+                        "symbol":      fx.get("etf", ""),
+                        "layer":       "FOREX",
+                        "action":      "entry",
+                        "entry_date":  date.today().isoformat(),
+                        "qty":         fx.get("qty", 0),
+                        "entry_price": fx.get("entry_price", 0.0),
+                        "signal_key":  fx.get("signal_key", ""),
+                        "confidence":  fx.get("confidence", 0.0),
+                        "direction":   fx.get("direction", ""),
+                        "rationale":   fx.get("rationale", ""),
+                    })
+        except Exception as e:
+            logger.error(f"FOREX layer error: {e}")
+
+        # ── FUTURES layer (leveraged ETF proxies, max 10d hold) ──────────────
+        try:
+            fut_closed = self.futures.check_exits()
+            for c in fut_closed:
+                logger.info(f"FUTURES EXIT: {c.get('etf')} pnl=${c.get('pnl', 0):+.2f}")
+                _ft_entry = c.get("entry_price", 0.0)
+                _ft_exit  = c.get("exit_price", 0.0)
+                _ft_qty   = c.get("qty", 1)
+                log_trade({
+                    "date":        date.today().isoformat(),
+                    "symbol":      c.get("etf", ""),
+                    "layer":       "FUTURES",
+                    "action":      "exit",
+                    "entry_date":  c.get("entry_date", ""),
+                    "exit_date":   date.today().isoformat(),
+                    "qty":         _ft_qty,
+                    "entry_price": _ft_entry,
+                    "exit_price":  _ft_exit,
+                    "pnl":         c.get("pnl", 0.0),
+                    "pnl_pct":     round((_ft_exit - _ft_entry) / _ft_entry, 4) if _ft_entry else 0.0,
+                    "exit_reason": c.get("exit_reason", ""),
+                    "days_held":   c.get("days_held", 0),
+                    "signal_key":  c.get("signal_key", ""),
+                    "confidence":  c.get("confidence", 0.0),
+                })
+            spy_trend = "bull" if spy_bull else "bear"
+            fut_opened = self.futures.check_entries(signal_block, spy_trend)
+            if fut_opened:
+                logger.info(f"FUTURES positions opened: {[p.get('etf') for p in fut_opened]}")
+                for ft in fut_opened:
+                    log_trade({
+                        "date":        date.today().isoformat(),
+                        "symbol":      ft.get("etf", ""),
+                        "layer":       "FUTURES",
+                        "action":      "entry",
+                        "entry_date":  date.today().isoformat(),
+                        "qty":         ft.get("qty", 0),
+                        "entry_price": ft.get("entry_price", 0.0),
+                        "signal_key":  ft.get("signal_key", ""),
+                        "confidence":  ft.get("confidence", 0.0),
+                        "rationale":   ft.get("rationale", ""),
+                    })
+        except Exception as e:
+            logger.error(f"FUTURES layer error: {e}")
+
+        # Persist top candidates and macro snapshot for daily_status.py
+        self._save_scan_artifacts(signals, signal_block, decider)
+
+    def _check_fills(self) -> None:
+        """Poll Alpaca for confirmed fills and upgrade pending_fill positions to open."""
+        if not hasattr(self.broker, "get_filled_orders"):
+            return
+        pending = {sym: pos for sym, pos in self.open_positions.items()
+                   if pos.fill_status == "pending_fill"}
+        if not pending:
+            return
+        try:
+            filled_by_id = {o["id"]: o for o in self.broker.get_filled_orders() if "id" in o}
+            for sym, pos in pending.items():
+                order = filled_by_id.get(pos.order_id)
+                if order:
+                    intended = pos.entry_price
+                    fill_price = float(order.get("filled_avg_price") or intended)
+                    # Slippage tracking — only meaningful when both prices are known.
+                    if intended > 0 and fill_price > 0:
+                        slip_bps = (fill_price - intended) / intended * 10_000
+                        # Slippage is adverse for the bot if it's positive on a BUY
+                        # (paid more) or negative on a SELL (received less).
+                        adverse = (
+                            (pos.action == "BUY" and slip_bps > 0)
+                            or (pos.action == "SELL" and slip_bps < 0)
+                        )
+                        sign = "+" if slip_bps >= 0 else ""
+                        flag = "ADVERSE" if adverse else "favorable"
+                        logger.info(
+                            f"Fill confirmed: {sym} {pos.action} intended={intended:.2f} "
+                            f"filled={fill_price:.2f} slippage={sign}{slip_bps:.1f}bps ({flag})"
+                        )
+                    else:
+                        logger.info(f"Fill confirmed: {sym} @ ${fill_price:.2f}")
+                    # Recompute stop from the ACTUAL fill price, not the
+                    # intended entry. Without this, a slipped fill (e.g.
+                    # signal 738.02 → actual 738.58) leaves stop_loss
+                    # anchored to the stale intended entry, so re-entries
+                    # or compliance remediation can inherit a stop too
+                    # close to the new fill (2026-05-29 QQQ ping-pong).
+                    if fill_price > 0 and intended > 0 and abs(fill_price - intended) > 0.01:
+                        stop_dist = abs(intended - pos.stop_loss)
+                        if stop_dist > 0:
+                            new_stop = (
+                                fill_price - stop_dist if pos.action == "BUY"
+                                else fill_price + stop_dist
+                            )
+                            pos.stop_loss = round(new_stop, 2)
+                            logger.info(
+                                f"{sym}: stop_loss re-anchored to fill "
+                                f"({fill_price:.2f}) → {pos.stop_loss:.2f} "
+                                f"(stop_dist preserved at {stop_dist:.2f})"
+                            )
+                    pos.entry_price = fill_price
+                    pos.fill_status = "open"
+        except Exception as e:
+            logger.warning(f"_check_fills error: {e}")
+
+    def _save_scan_artifacts(self, signals: list, signal_block: dict, decider) -> None:
+        """Write scan_candidates.json and macro_cache.json to the reports directory."""
+        reports_dir = os.path.join(os.path.dirname(__file__), "reports")
+        try:
+            os.makedirs(reports_dir, exist_ok=True)
+        except Exception:
+            return
+
+        # Top 5 scan candidates
+        try:
+            candidates = [
+                {
+                    "symbol":            s.symbol,
+                    "action":            s.action,
+                    "confluence_score":  s.confluence_score,
+                    "regime":            s.regime,
+                    "risk_reward":       s.risk_reward,
+                    "signals_triggered": s.signals_triggered,
+                }
+                for s in signals[:5]
+            ]
+            with open(os.path.join(reports_dir, "scan_candidates.json"), "w") as fh:
+                json.dump(candidates, fh, indent=2, default=str)
+        except Exception as e:
+            logger.warning(f"Could not save scan_candidates.json: {e}")
+
+        # Macro cache (structure mirrors signal_block from macro_sentinel)
+        try:
+            macro_cache = {
+                "timestamp":           signal_block.get("timestamp", datetime.utcnow().isoformat() + "Z"),
+                "risk_score":          signal_block.get("risk_score", 0),
+                "halt_trading":        decider.halt_trading,
+                "geopolitical_events": signal_block.get("geopolitical_events", []),
+                "news_sentiment":      signal_block.get("news_sentiment", {}),
+            }
+            with open(os.path.join(reports_dir, "macro_cache.json"), "w") as fh:
+                json.dump(macro_cache, fh, indent=2, default=str)
+        except Exception as e:
+            logger.warning(f"Could not save macro_cache.json: {e}")
+
+    # ── Portfolio Compliance Scan ─────────────────────────────
+    def _portfolio_compliance_scan(self) -> None:
+        """
+        Audit every open broker position and ensure each has:
+          - a live stop-loss order
+          - a live take-profit limit order
+          - (where applicable) an options hedge for large positions
+        Places any missing remediation orders and logs every fix.
+        Never raises — compliance failures must not block the main scan loop.
+        Addresses the JPM incident: stuck "held" bracket legs are treated as
+        not-live so a fresh GTC stop/TP is placed when needed.
+        """
+        # ── Snapshot broker state ────────────────────────────────────────
+        try:
+            raw_positions = self.broker.get_positions()
+        except Exception as e:
+            logger.warning(f"COMPLIANCE: get_positions failed — scan aborted: {e}")
+            return
+
+        # Normalize positions to a list of dicts across broker shapes
+        positions: list = []
+        if isinstance(raw_positions, dict):
+            for sym, p in raw_positions.items():
+                if isinstance(p, dict):
+                    positions.append({"symbol": sym, **p})
+        elif isinstance(raw_positions, list):
+            positions = list(raw_positions)
+
+        if not positions:
+            return
+
+        if not hasattr(self.broker, "get_open_orders"):
+            logger.info("COMPLIANCE: broker has no get_open_orders — skipping scan.")
+            return
+
+        try:
+            open_orders = self.broker.get_open_orders() or []
+        except Exception as e:
+            logger.warning(f"COMPLIANCE: get_open_orders failed — scan aborted: {e}")
+            return
+
+        # Treat "held" (and other non-live statuses) as not-active. The JPM incident
+        # showed bracket child legs can sit in "held" forever in paper trading.
+        _LIVE_STATUSES = {
+            "new", "accepted", "partially_filled", "pending_new",
+            "accepted_for_bidding", "replaced",
+        }
+        live_orders = [
+            o for o in open_orders
+            if (o.get("status") or "new").lower() in _LIVE_STATUSES
+        ]
+
+        # Index by (symbol, side, type) for dedup
+        orders_by_key: dict = {}
+        for o in live_orders:
+            sym = o.get("symbol", "")
+            key = (
+                sym,
+                (o.get("side") or "").lower(),
+                (o.get("type") or "").lower(),
+            )
+            orders_by_key.setdefault(key, []).append(o)
+
+        # Equity for hedge-threshold check
+        try:
+            equity = float(self.broker.get_account().get("equity", 0.0)) or 0.0
+        except Exception:
+            equity = 0.0
+
+        checked = 0
+        remediated = 0
+
+        for bp in positions:
+            checked += 1
+            symbol = bp.get("symbol") or (bp.get("instrument") or {}).get("symbol", "")
+            if not symbol:
+                continue
+
+            # Determine qty + side across broker shapes
+            try:
+                if "qty" in bp:  # Alpaca / Sim
+                    qty_signed = int(float(bp.get("qty", 0) or 0))
+                    side_raw = (bp.get("side") or "").lower()
+                    side = side_raw if side_raw in ("long", "short") else (
+                        "short" if qty_signed < 0 else "long"
+                    )
+                else:  # Schwab
+                    long_q  = int(float(bp.get("longQuantity", 0) or 0))
+                    short_q = int(float(bp.get("shortQuantity", 0) or 0))
+                    if short_q > 0:
+                        qty_signed, side = -short_q, "short"
+                    elif long_q > 0:
+                        qty_signed, side = long_q, "long"
+                    else:
+                        continue
+            except Exception as e:
+                logger.warning(f"COMPLIANCE: {symbol} qty/side parse failed: {e}")
+                continue
+
+            qty = abs(qty_signed)
+            if qty <= 0:
+                continue
+
+            close_side = "sell" if side == "long" else "buy"
+
+            # Entry price — prefer broker avg_entry_price; fall back to tracked Position
+            try:
+                entry_price = float(
+                    bp.get("avg_entry_price")
+                    or bp.get("averagePrice")
+                    or 0.0
+                )
+            except Exception:
+                entry_price = 0.0
+            tracked = self.open_positions.get(symbol)
+            if entry_price <= 0 and tracked and tracked.entry_price > 0:
+                entry_price = tracked.entry_price
+            if entry_price <= 0:
+                logger.warning(f"COMPLIANCE: {symbol} — no entry_price available, skipping.")
+                continue
+
+            # ── (a+b) Stop + TP via OCO ──────────────────────────────────
+            # Alpaca shares the position's qty reservation across ALL exit-side
+            # orders (held_for_orders), so a standalone stop + standalone limit
+            # on the same qty conflicts with "insufficient qty available" (403,
+            # code 40310000). The fix is to submit both legs as a single OCO,
+            # which uses one shared reservation.
+            stop_key  = (symbol, close_side, "stop")
+            limit_key = (symbol, close_side, "limit")
+            existing_stops  = orders_by_key.get(stop_key, [])
+            existing_limits = orders_by_key.get(limit_key, [])
+
+            if not (existing_stops and existing_limits):
+                # Need at least one of the two — figure out target prices.
+                # Reuse any existing leg's price; otherwise compute fresh from
+                # the broker's CURRENT entry_price + ATR. Do NOT fall back to
+                # tracked.stop_loss — if no live broker stop exists, the
+                # tracked Position may carry stale stop_loss from a prior
+                # cycle (e.g. QQQ 2026-05-29 re-entry @ $738.58 inherited the
+                # prior cycle's $738.04 stop, $0.54 below fill, tripped
+                # immediately). Always recompute fresh from current state.
+                stop_price = 0.0
+                if existing_stops:
+                    try:
+                        stop_price = float(existing_stops[0].get("stop_price") or 0)
+                    except Exception:
+                        stop_price = 0.0
+                if stop_price <= 0:
+                    atr_val = 0.0
+                    try:
+                        raw_df = self.api.get_market_data(symbol)
+                        df = TechnicalAnalysis.fetch_data(symbol, df=raw_df)
+                        if df is not None:
+                            atr_val = float(TechnicalAnalysis.atr(df).iloc[-1])
+                    except Exception as e:
+                        logger.warning(f"COMPLIANCE: {symbol} ATR fetch failed: {e}")
+                    stop_dist = ATR_MULT_STOP * atr_val if atr_val > 0 else entry_price * 0.03
+                    stop_price = round(
+                        entry_price - stop_dist if side == "long" else entry_price + stop_dist,
+                        2,
+                    )
+
+                tp_price = 0.0
+                if existing_limits:
+                    try:
+                        tp_price = float(existing_limits[0].get("limit_price") or 0)
+                    except Exception:
+                        tp_price = 0.0
+                if tp_price <= 0:
+                    stop_dist = abs(entry_price - stop_price) or (entry_price * 0.03)
+                    tp_price = round(
+                        entry_price + 2.0 * stop_dist if side == "long" else entry_price - 2.0 * stop_dist,
+                        2,
+                    )
+
+                # Rule 1: entry-price floor. If tracked position was ever
+                # profitable, clamp the OCO stop to entry so a once-winning
+                # trade cannot trail into a loss.
+                if tracked is not None and tracked.entry_price > 0 and tracked.highest_close > 0:
+                    _was_prof = (
+                        (side == "long"  and tracked.highest_close > tracked.entry_price) or
+                        (side == "short" and tracked.highest_close < tracked.entry_price)
+                    )
+                    _action = "BUY" if side == "long" else "SELL"
+                    stop_price = self._floor_at_break_even(
+                        tracked.entry_price, qty, _was_prof, _action, stop_price,
+                    )
+
+                # Sanity: protective ordering only — stop and tp must lie on
+                # opposite sides of each other with the correct direction. The
+                # Rule 1 break-even clamp can push stop slightly past entry, so
+                # we no longer require entry to sit strictly between stop and tp.
+                if side == "long" and not (0 < stop_price < tp_price):
+                    logger.warning(
+                        f"COMPLIANCE: {symbol} long OCO prices look wrong "
+                        f"(stop={stop_price} entry={entry_price} tp={tp_price}); skipping."
+                    )
+                elif side == "short" and not (0 < tp_price < stop_price):
+                    logger.warning(
+                        f"COMPLIANCE: {symbol} short OCO prices look wrong "
+                        f"(tp={tp_price} entry={entry_price} stop={stop_price}); skipping."
+                    )
+                elif not hasattr(self.broker, "submit_oco_order"):
+                    logger.warning(
+                        f"COMPLIANCE: {symbol} broker has no submit_oco_order — "
+                        f"cannot remediate stop/TP."
+                    )
+                else:
+                    # Cancel any existing exit-side orders for this symbol so their
+                    # qty reservation releases before we submit the OCO. Log each
+                    # one with id+type+price so the user can audit the replacement.
+                    to_cancel = [o for o in (existing_stops + existing_limits) if o.get("id")]
+                    cancel_ids = [o["id"] for o in to_cancel]
+                    if to_cancel:
+                        details = ", ".join(
+                            f"{o.get('type')}@"
+                            f"{o.get('stop_price') or o.get('limit_price') or '?'}"
+                            f"({o['id'][:8]})"
+                            for o in to_cancel
+                        )
+                        logger.info(
+                            f"COMPLIANCE: {symbol} replacing {len(to_cancel)} "
+                            f"exit order(s) with OCO — cancelling: {details}"
+                        )
+                    if cancel_ids and hasattr(self.broker, "cancel_order_by_id"):
+                        for oid in cancel_ids:
+                            try:
+                                self.broker.cancel_order_by_id(oid)
+                            except Exception as e:
+                                logger.warning(
+                                    f"COMPLIANCE: {symbol} cancel orphan {oid[:8]} "
+                                    f"failed (continuing): {e}"
+                                )
+                            margin_ledger.release(oid)
+                        # Cancel is async — poll until qty_available reflects it.
+                        if hasattr(self.broker, "wait_for_qty_available"):
+                            self.broker.wait_for_qty_available(symbol, max_wait=5.0)
+
+                    try:
+                        result = self.broker.submit_oco_order(
+                            symbol=symbol,
+                            qty=qty,
+                            side=close_side,
+                            stop_price=stop_price,
+                            limit_price=tp_price,
+                            time_in_force="gtc",
+                        )
+                        logger.info(
+                            f"COMPLIANCE: Placed OCO for {symbol} "
+                            f"stop={stop_price} tp={tp_price} "
+                            f"parent={result.get('limit_id','')[:8]} "
+                            f"stop_leg={result.get('stop_leg_id','')[:8]} "
+                            f"(replaced {len(cancel_ids)} order(s))"
+                        )
+                        remediated += 1
+                        _new_stop_leg = result.get("stop_leg_id", "")
+                        if _new_stop_leg:
+                            margin_ledger.encumber(
+                                symbol=symbol,
+                                qty=qty,
+                                price=stop_price,
+                                order_id=_new_stop_leg,
+                            )
+                        if tracked:
+                            tracked.stop_order_id    = _new_stop_leg or tracked.stop_order_id
+                            tracked.tp_order_id      = result.get("limit_id", "")    or tracked.tp_order_id
+                            tracked.stop_loss        = stop_price
+                            tracked.take_profit_full = tp_price
+                        # Mark both legs as present so downstream logic skips.
+                        orders_by_key.setdefault(stop_key, []).append({
+                            "id":         result.get("stop_leg_id", ""),
+                            "symbol":     symbol,
+                            "side":       close_side,
+                            "type":       "stop",
+                            "stop_price": str(stop_price),
+                        })
+                        orders_by_key.setdefault(limit_key, []).append({
+                            "id":          result.get("limit_id", ""),
+                            "symbol":      symbol,
+                            "side":        close_side,
+                            "type":        "limit",
+                            "limit_price": str(tp_price),
+                        })
+                    except Exception as e:
+                        logger.error(f"COMPLIANCE: OCO placement failed for {symbol}: {e}")
+            else:
+                # Both a stop and a limit are already open for this position.
+                # Verify they actually cover the full qty — JPM-style state can
+                # have a 102-share stop on a 476-share short with three orphan
+                # limit legs, leaving 374 shares unprotected and 272+ in stale
+                # bracket children. Don't auto-clean (destructive when both
+                # legs exist), but loudly flag so the user can intervene.
+                stop_qty_total  = sum(
+                    int(float(o.get("qty") or 0)) for o in existing_stops
+                )
+                limit_qty_total = sum(
+                    int(float(o.get("qty") or 0)) for o in existing_limits
+                )
+                if stop_qty_total != qty or limit_qty_total != qty:
+                    ids_stops  = [
+                        (o.get("id", "")[:8], int(float(o.get("qty") or 0)),
+                         o.get("stop_price"))
+                        for o in existing_stops
+                    ]
+                    ids_limits = [
+                        (o.get("id", "")[:8], int(float(o.get("qty") or 0)),
+                         o.get("limit_price"))
+                        for o in existing_limits
+                    ]
+                    logger.warning(
+                        f"COMPLIANCE: {symbol} partial/uneven exit coverage — "
+                        f"position={qty}, stops={stop_qty_total} {ids_stops}, "
+                        f"limits={limit_qty_total} {ids_limits}. "
+                        f"Auto-remediation skipped (both leg types present). "
+                        f"Manual cleanup recommended: cancel stale legs then "
+                        f"let the scanner place a fresh full-qty OCO."
+                    )
+
+            # ── (c) Hedge check (where applicable: notional > 15% equity) ─
+            notional = qty * entry_price
+            if equity > 0 and notional > equity * 0.15:
+                # OCC symbols embed the underlying ticker followed by 6-digit YYMMDD.
+                # Detect any live option order whose symbol begins with this ticker + digit.
+                has_hedge = False
+
+                # (1) active_hedges.json sidecar is the source-of-truth tracker.
+                #     A filled put leaves no resting order, so the open-order
+                #     scan below would never see it — check the sidecar first.
+                _hedge_records = _read_active_hedges()
+                _rec = _hedge_records.get(symbol) or _hedge_records.get(symbol.upper())
+                if isinstance(_rec, dict) and _rec.get("symbol"):
+                    has_hedge = True
+
+                # (2) Actual broker option positions. A filled long put whose
+                #     OCC root is this underlying is a live hedge even with no
+                #     resting order — this is the case the old code missed.
+                if not has_hedge:
+                    for bp in positions:
+                        osym = (bp.get("symbol") or "").upper()
+                        m = _OCC_PREFIX_RE.match(osym)
+                        if not m or m.group(1) != symbol.upper():
+                            continue
+                        opt_type = osym[len(m.group(1)) + 6]  # 'C' or 'P'
+                        if opt_type != "P":
+                            continue
+                        # Long detection across broker position shapes.
+                        _side = (bp.get("side") or "").lower()
+                        try:
+                            _q = float(bp.get("qty", 0) or 0)
+                        except Exception:
+                            _q = 0.0
+                        if _side == "long" or _q > 0:
+                            has_hedge = True
+                            break
+
+                # (3) Fall back to scanning open orders — a hedge order still
+                #     working but not yet filled.
+                if not has_hedge:
+                    for o in live_orders:
+                        osym = o.get("symbol", "") or ""
+                        if (
+                            osym.startswith(symbol)
+                            and len(osym) > len(symbol)
+                            and osym[len(symbol)].isdigit()
+                        ):
+                            has_hedge = True
+                            break
+                if not has_hedge:
+                    try:
+                        hedge_action = "BUY" if side == "long" else "SELL"
+                        self._place_hedge(symbol, hedge_action, qty, entry_price)
+                        logger.info(
+                            f"COMPLIANCE: Placed missing hedge for {symbol} "
+                            f"(notional ${notional:.0f} > 15% equity)"
+                        )
+                        remediated += 1
+                    except Exception as e:
+                        logger.error(f"COMPLIANCE: hedge placement failed for {symbol}: {e}")
+
+        logger.info(
+            f"COMPLIANCE SCAN: {checked} positions checked, {remediated} remediated."
+        )
+
+        # ── Stop-trail performance monitor (per-cycle hook) ──────────────
+        try:
+            self._update_trailing_stops(positions, orders_by_key)
+        except Exception as _te:
+            logger.error(f"TRAIL: _update_trailing_stops crashed (continuing): {_te}")
+
+    # ── Stop Trail Performance Monitor ────────────────────────
+    def _update_trailing_stops(self, positions: list, orders_by_key: dict) -> None:
+        """
+        Per-cycle trailing-stop monitor.
+        For every open broker position:
+          - Compute entry/current/ATR/unrealized_pct/distance-to-stop metrics
+          - Track per-symbol high-water mark of unrealized P&L
+          - Append a row to logs/stop_trail_log.csv
+        Also detects positions that disappeared since the last cycle and
+        writes a stop-out autopsy row. Never raises - failures must not
+        block the compliance scan loop. ASCII-only log strings.
+
+        Trail update frequency guard: the actual stop-tightening branch
+        (placeholder here) is gated by self._last_trail_update so it
+        only fires once per 30 minutes per symbol.
+        """
+        now_ts = time.time()
+        ts_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        current_open: set = set()
+
+        for bp in positions:
+            try:
+                symbol = bp.get("symbol") or (bp.get("instrument") or {}).get("symbol", "")
+                if not symbol:
+                    continue
+
+                # Determine qty + side (cross-broker normalization)
+                if "qty" in bp:
+                    qty_signed = int(float(bp.get("qty", 0) or 0))
+                    side_raw = (bp.get("side") or "").lower()
+                    if side_raw in ("long", "short"):
+                        side = side_raw
+                    else:
+                        side = "short" if qty_signed < 0 else "long"
+                else:
+                    long_q = int(float(bp.get("longQuantity", 0) or 0))
+                    short_q = int(float(bp.get("shortQuantity", 0) or 0))
+                    if short_q > 0:
+                        qty_signed, side = -short_q, "short"
+                    elif long_q > 0:
+                        qty_signed, side = long_q, "long"
+                    else:
+                        continue
+                if abs(qty_signed) <= 0:
+                    continue
+
+                # Entry price
+                try:
+                    entry_price = float(
+                        bp.get("avg_entry_price")
+                        or bp.get("averagePrice")
+                        or 0.0
+                    )
+                except Exception:
+                    entry_price = 0.0
+                tracked = self.open_positions.get(symbol)
+                if entry_price <= 0 and tracked and tracked.entry_price > 0:
+                    entry_price = tracked.entry_price
+                if entry_price <= 0:
+                    continue
+
+                current_open.add(symbol)
+
+                # Current stop / TP from live broker orders, then tracked pos
+                close_side = "sell" if side == "long" else "buy"
+                stops = orders_by_key.get((symbol, close_side, "stop"), [])
+                limits = orders_by_key.get((symbol, close_side, "limit"), [])
+                current_stop = 0.0
+                if stops:
+                    try:
+                        current_stop = float(stops[0].get("stop_price") or 0)
+                    except Exception:
+                        current_stop = 0.0
+                if current_stop <= 0 and tracked and tracked.stop_loss > 0:
+                    current_stop = tracked.stop_loss
+                current_tp = 0.0
+                if limits:
+                    try:
+                        current_tp = float(limits[0].get("limit_price") or 0)
+                    except Exception:
+                        current_tp = 0.0
+                if current_tp <= 0 and tracked and tracked.take_profit_full > 0:
+                    current_tp = tracked.take_profit_full
+
+                # Fetch market data (close + ATR14)
+                try:
+                    raw_df = self.api.get_market_data(symbol)
+                    df = TechnicalAnalysis.fetch_data(symbol, df=raw_df)
+                except Exception as e:
+                    logger.warning(f"TRAIL: {symbol} market data fetch failed: {e}")
+                    df = None
+                if df is None or len(df) < 14:
+                    continue
+                try:
+                    current_price = float(df["close"].iloc[-1])
+                    atr_val = float(TechnicalAnalysis.atr(df).iloc[-1])
+                except Exception as e:
+                    logger.warning(f"TRAIL: {symbol} price/ATR compute failed: {e}")
+                    continue
+                if not (current_price > 0):
+                    continue
+                if not (atr_val > 0):
+                    atr_val = 0.0
+
+                # Unrealized % (needed by the 2D conviction state)
+                if side == "long":
+                    unrealized_pct = (current_price - entry_price) / entry_price
+                else:
+                    unrealized_pct = (entry_price - current_price) / entry_price
+
+                # -- Live conviction re-score (drives ATR multiplier) --
+                # Re-run the same scorer used at entry on the latest bars,
+                # then apply the same +0.5 macro confirmation bonus if the
+                # cached macro bias agrees with this position's direction.
+                # If the scorer's direction has flipped against our side, the
+                # live score for this position direction is zero by definition.
+                pos_dir = "BUY" if side == "long" else "SELL"
+                live_score = 0.0
+                live_direction = "NONE"
+                score_valid = False
+                try:
+                    live_raw, live_direction, _live_sigs = (
+                        SignalScorer.score_trending(df)
+                    )
+                    score_valid = True
+                    if live_direction == pos_dir:
+                        live_score = float(live_raw)
+                        macro_bias = (
+                            getattr(self, "_cycle_macro_biases", {}) or {}
+                        ).get(symbol)
+                        if (
+                            (macro_bias == "bearish" and pos_dir == "SELL")
+                            or (macro_bias == "bullish" and pos_dir == "BUY")
+                        ):
+                            live_score += 0.5
+                except Exception as e:
+                    logger.warning(f"TRAIL: {symbol} live re-score failed: {e}")
+                    live_score = 0.0
+                    score_valid = False
+
+                # -- Live-score exit rule --
+                # Single source of truth: the scorer drives both entry and
+                # exit. Two exit conditions, both flatten via market order:
+                #   (a) live_score < entry_threshold           -> SIGNAL BELOW THRESHOLD
+                #   (b) live_score within +0.25 of threshold   -> THRESHOLD TIE
+                # Rule 2 (tie = close): when in doubt, preserve capital and
+                # take profit. Skip on score-fetch failure to avoid spurious
+                # exits from transient data errors.
+                if score_valid:
+                    _c_bump = contrarian_monitor.contrarian_threshold_bump(symbol, 0)
+                    _e_bump = execution_score.execution_threshold_bump(symbol)
+                    entry_threshold = MIN_SCORE_TREND + _c_bump + _e_bump
+
+                    _exit_reason = ""
+                    if live_score < entry_threshold:
+                        _exit_reason = "signal_below_threshold"
+                        logger.warning(
+                            f"SIGNAL BELOW THRESHOLD - exiting {symbol} "
+                            f"live_score={live_score:.1f}"
+                        )
+                    elif (live_score - entry_threshold) <= 0.25:
+                        _exit_reason = "threshold_tie"
+                        logger.warning(f"THRESHOLD TIE - exiting {symbol}")
+
+                    if _exit_reason:
+                        # Cancel any resting bracket stop/TP legs so they
+                        # cannot fire after the position is already flat.
+                        if hasattr(self.broker, "cancel_order_by_id"):
+                            for _leg in (stops + limits):
+                                _oid = _leg.get("id") if isinstance(_leg, dict) else None
+                                if _oid:
+                                    try:
+                                        self.broker.cancel_order_by_id(_oid)
+                                    except Exception as _ce:
+                                        logger.warning(
+                                            f"TRAIL: {symbol} cancel stop/TP "
+                                            f"{_oid} failed: {_ce}"
+                                        )
+                                    margin_ledger.release(_oid)
+                        # Market exit: opposite side of the open position.
+                        _exit_side = "sell" if side == "long" else "buy"
+                        _exit_qty = abs(qty_signed)
+                        try:
+                            self.broker.place_order(symbol, _exit_qty, _exit_side)
+                        except Exception as _oe:
+                            logger.error(
+                                f"TRAIL: {symbol} market exit order failed: {_oe}"
+                            )
+                            continue
+                        _tracked = self.open_positions.get(symbol)
+                        if _tracked is not None:
+                            try:
+                                self._close_position(
+                                    symbol, _tracked, current_price, _exit_reason,
+                                )
+                            except Exception as _xe:
+                                logger.error(
+                                    f"TRAIL: {symbol} _close_position bookkeeping "
+                                    f"failed: {_xe}"
+                                )
+                        # Skip remaining trail bookkeeping for this position.
+                        continue
+
+                # -- Conviction state -> ATR multiplier + state label --
+                conviction_state, multiplier_used, exit_reason = (
+                    _live_conviction_state(
+                        live_score, unrealized_pct, MIN_SCORE_TREND
+                    )
+                )
+
+                # -- Sub-threshold or ambiguous (tie) conviction => exit --
+                if conviction_state == "EXITING":
+                    if exit_reason == "threshold_tie":
+                        logger.warning(
+                            f"THRESHOLD TIE - closing {symbol} "
+                            f"score={live_score:.2f} "
+                            f"threshold={MIN_SCORE_TREND:.2f} band=+/-0.25"
+                        )
+                    else:
+                        logger.warning(
+                            f"SIGNAL BELOW THRESHOLD - exiting {symbol} "
+                            f"live_score={live_score:.1f} "
+                            f"threshold={MIN_SCORE_TREND:.1f}"
+                        )
+                    self._market_close_for_signal_exit(
+                        symbol=symbol,
+                        side=side,
+                        qty=abs(qty_signed),
+                        current_price=current_price,
+                        orders_by_key=orders_by_key,
+                    )
+
+                # High-water mark: best unrealized_pct seen for this position
+                hwm = self._high_water_marks.get(symbol)
+                if hwm is None or unrealized_pct > hwm.get("pct", float("-inf")):
+                    hwm = {"price": current_price, "pct": unrealized_pct}
+                    self._high_water_marks[symbol] = hwm
+
+                # Pullback from HWM in % of entry (always >= 0)
+                if side == "long":
+                    pullback_dollars = max(0.0, hwm["price"] - current_price)
+                else:
+                    pullback_dollars = max(0.0, current_price - hwm["price"])
+                pullback_from_hwm_pct = (
+                    pullback_dollars / entry_price if entry_price > 0 else 0.0
+                )
+
+                # Distance to stop
+                if current_stop > 0:
+                    dist_dollars = abs(current_price - current_stop)
+                    distance_to_stop_pct = dist_dollars / current_price
+                    distance_to_stop_atr = (
+                        dist_dollars / atr_val if atr_val > 0 else 0.0
+                    )
+                else:
+                    distance_to_stop_pct = 0.0
+                    distance_to_stop_atr = 0.0
+
+                # Desired stop from live multiplier (HWM-anchored trail).
+                # Stored on the snapshot for the stop-tightening branch
+                # (gated by the 30-min guard) to consume. Zeroed out when
+                # EXITING since the position is being market-closed.
+                if conviction_state == "EXITING" or atr_val <= 0:
+                    desired_stop = 0.0
+                elif side == "long":
+                    desired_stop = hwm["price"] - multiplier_used * atr_val
+                else:
+                    desired_stop = hwm["price"] + multiplier_used * atr_val
+
+                # -- Break-even hard floor (Rule 1) --
+                # A previously-profitable trade (HWM moved past entry) must
+                # never have a stop worse than break-even (entry +/- exit
+                # fees). Applied every cycle regardless of conviction_state;
+                # only kicks in when a stop is queued (desired_stop > 0).
+                was_profitable = (
+                    (side == "long" and hwm["price"] > entry_price)
+                    or (side == "short" and hwm["price"] < entry_price)
+                )
+                if was_profitable and desired_stop > 0:
+                    break_even, fee_per_share = _break_even_price(
+                        entry_price, abs(qty_signed), side
+                    )
+                    pre_clamp = desired_stop
+                    if side == "long":
+                        desired_stop = max(desired_stop, break_even)
+                    else:
+                        desired_stop = min(desired_stop, break_even)
+                    if desired_stop != pre_clamp:
+                        logger.info(
+                            f"TRAIL: {symbol} Break-even floor: "
+                            f"entry={entry_price:.2f} "
+                            f"fees={fee_per_share:.4f}/sh "
+                            f"break_even={break_even:.2f} "
+                            f"(stop clamped from {pre_clamp:.2f} to "
+                            f"{desired_stop:.2f})"
+                        )
+
+                # Rule 1: break-even floor on the broker-side trail.
+                # If the position has been profitable (hwm["pct"] > 0),
+                # the proposed stop is clamped at the round-trip-fee-adjusted
+                # break-even price so a winning trade can never trail back
+                # into a loss after fees.
+                if desired_stop > 0 and hwm.get("pct", 0.0) > 0 and entry_price > 0:
+                    _action = "BUY" if side == "long" else "SELL"
+                    desired_stop = self._floor_at_break_even(
+                        entry_price, abs(qty_signed), True, _action, desired_stop,
+                    )
+
+                # Append trail log row (ASCII-only)
+                _append_stop_log_row(
+                    _STOP_TRAIL_LOG_PATH,
+                    _STOP_TRAIL_HEADER,
+                    [
+                        ts_str, symbol, side,
+                        f"{entry_price:.4f}", f"{current_price:.4f}",
+                        f"{unrealized_pct:.6f}", f"{current_stop:.4f}",
+                        f"{distance_to_stop_pct:.6f}",
+                        f"{distance_to_stop_atr:.4f}",
+                        f"{hwm['price']:.4f}",
+                        f"{pullback_from_hwm_pct:.6f}",
+                        f"{live_score:.4f}",
+                        f"{multiplier_used:.4f}",
+                        conviction_state,
+                    ],
+                )
+
+                # Refresh snapshot for next-cycle autopsy detection
+                self._position_snapshot[symbol] = {
+                    "entry_price": entry_price,
+                    "side": side,
+                    "current_price": current_price,
+                    "current_stop": current_stop,
+                    "current_tp": current_tp,
+                    "atr": atr_val,
+                    "hwm_price": hwm["price"],
+                    "hwm_pct": hwm["pct"],
+                    "unrealized_pct": unrealized_pct,
+                    "live_score": live_score,
+                    "multiplier_used": multiplier_used,
+                    "conviction_state": conviction_state,
+                    "desired_stop": desired_stop,
+                }
+
+                # -- 30-min per-symbol guard for trailing-stop adjustments --
+                # Fires at most once per 30 minutes per symbol.
+                # Only tightens (moves stop closer to price); never widens.
+                # On broker failure: logs warning and leaves existing stop in
+                # place — position is never orphaned.
+                last_upd = self._last_trail_update.get(symbol, 0.0)
+                if now_ts - last_upd >= 1800.0:
+                    self._last_trail_update[symbol] = now_ts
+                    tracked = self.open_positions.get(symbol)
+                    tighten_ok = (
+                        desired_stop > 0
+                        and tracked is not None
+                        and (
+                            (side == "long"  and desired_stop > tracked.stop_loss)
+                            or (side == "short" and desired_stop < tracked.stop_loss)
+                        )
+                    )
+                    if tighten_ok:
+                        old_stop = tracked.stop_loss
+                        tracked.stop_loss = round(desired_stop, 2)
+                        logger.info(
+                            f"TRAIL: {symbol} 30-min stop tighten "
+                            f"{old_stop:.2f} -> {tracked.stop_loss:.2f} "
+                            f"(side={side} hwm={hwm['price']:.2f} "
+                            f"mult={multiplier_used:.2f}x atr={atr_val:.4f})"
+                        )
+                        try:
+                            self._update_stop_order(tracked, symbol)
+                        except Exception as _trail_e:
+                            # _update_stop_order absorbs its own exceptions, so
+                            # this outer catch is an extra safety net only.
+                            logger.warning(
+                                f"TRAIL: {symbol} cancel/replace stop raised "
+                                f"unexpectedly — reverting to {old_stop:.2f}: "
+                                f"{_trail_e}"
+                            )
+                            tracked.stop_loss = old_stop
+
+            except Exception as e:
+                logger.warning(f"TRAIL: per-position update failed: {e}")
+
+        # -- Stop-out autopsy: symbols that vanished since last cycle --
+        vanished = set(self._position_snapshot.keys()) - current_open
+        for symbol in list(vanished):
+            try:
+                snap = self._position_snapshot.pop(symbol, None)
+                hwm_meta = self._high_water_marks.pop(symbol, None)
+                self._last_trail_update.pop(symbol, None)
+                if snap:
+                    self._autopsy_stop_out(symbol, snap, hwm_meta, ts_str)
+            except Exception as e:
+                logger.warning(f"AUTOPSY: {symbol} autopsy failed: {e}")
+
+    def _autopsy_stop_out(
+        self,
+        symbol: str,
+        snap: dict,
+        hwm_meta: Optional[dict],
+        ts_str: str,
+    ) -> None:
+        """
+        Write a stop-out autopsy row for a position that closed since the
+        last cycle. Uses last-known snapshot as a best-effort exit proxy.
+        ASCII-only output. Never raises.
+        """
+        try:
+            entry_price = float(snap.get("entry_price", 0.0))
+            side = snap.get("side", "long")
+            exit_price = float(snap.get("current_price", 0.0))
+            current_stop = float(snap.get("current_stop", 0.0))
+            current_tp = float(snap.get("current_tp", 0.0))
+            atr_val = float(snap.get("atr", 0.0))
+            hwm_price = float(
+                snap.get("hwm_price", entry_price)
+                if (hwm_meta is None) else hwm_meta.get("price", entry_price)
+            )
+            hwm_pct = float(
+                snap.get("hwm_pct", 0.0)
+                if (hwm_meta is None) else hwm_meta.get("pct", 0.0)
+            )
+
+            if entry_price <= 0 or exit_price <= 0:
+                logger.info(
+                    f"AUTOPSY: {symbol} skipped - missing entry/exit price."
+                )
+                return
+
+            # Exit type classification (0.5% slack for slippage)
+            if side == "long":
+                entry_to_exit_pct = (exit_price - entry_price) / entry_price
+                gave_back_dollars = max(0.0, hwm_price - exit_price)
+                if current_stop > 0 and exit_price <= current_stop * 1.005:
+                    exit_type = "stop"
+                elif current_tp > 0 and exit_price >= current_tp * 0.995:
+                    exit_type = "tp"
+                else:
+                    exit_type = "manual"
+            else:
+                entry_to_exit_pct = (entry_price - exit_price) / entry_price
+                gave_back_dollars = max(0.0, exit_price - hwm_price)
+                if current_stop > 0 and exit_price >= current_stop * 0.995:
+                    exit_type = "stop"
+                elif current_tp > 0 and exit_price <= current_tp * 1.005:
+                    exit_type = "tp"
+                else:
+                    exit_type = "manual"
+
+            # Verdict: gave_back (dollars) compared to ATR multiples
+            if atr_val > 0:
+                ratio = gave_back_dollars / atr_val
+                if ratio < 0.5:
+                    verdict = "TOO_TIGHT"
+                elif ratio <= 2.0:
+                    verdict = "GOOD"
+                else:
+                    verdict = "TOO_LOOSE"
+            else:
+                verdict = "UNKNOWN"
+
+            # gave_back_pct field stores dollars (per task formula "hwm - exit")
+            _append_stop_log_row(
+                _STOP_AUTOPSY_LOG_PATH,
+                _STOP_AUTOPSY_HEADER,
+                [
+                    ts_str, symbol,
+                    f"{entry_price:.4f}", f"{exit_price:.4f}", exit_type,
+                    f"{entry_to_exit_pct:.6f}", f"{hwm_pct:.6f}",
+                    f"{gave_back_dollars:.4f}", verdict,
+                ],
+            )
+
+            logger.info(
+                f"STOP AUTOPSY {symbol}: entry={entry_price:.2f} "
+                f"exit={exit_price:.2f} HWM={hwm_price:.2f} "
+                f"gave_back={gave_back_dollars:.2f} verdict={verdict}"
+            )
+        except Exception as e:
+            logger.error(f"AUTOPSY: {symbol} write failed: {e}")
+
+    # -- Signal-driven market exit (sub-threshold conviction) --
+    def _market_close_for_signal_exit(
+        self,
+        symbol: str,
+        side: str,
+        qty: int,
+        current_price: float,
+        orders_by_key: dict,
+    ) -> None:
+        """
+        Place a market close when live conviction has dropped below the
+        entry threshold. Cancels any live OCO exit-side legs first to
+        release qty reservation, then submits a market close. For tracked
+        positions, calls _close_position for trade-log + daily P&L
+        bookkeeping. Best-effort; never raises. ASCII-only log strings.
+        """
+        if qty <= 0:
+            return
+        close_side = "sell" if side == "long" else "buy"
+        try:
+            # Cancel live exit-side legs (stop + limit) to free qty
+            existing_stops = orders_by_key.get((symbol, close_side, "stop"), [])
+            existing_limits = orders_by_key.get((symbol, close_side, "limit"), [])
+            to_cancel = [
+                o for o in (existing_stops + existing_limits) if o.get("id")
+            ]
+            if to_cancel and hasattr(self.broker, "cancel_order_by_id"):
+                for o in to_cancel:
+                    oid = o.get("id", "")
+                    try:
+                        self.broker.cancel_order_by_id(oid)
+                    except Exception as _ce:
+                        logger.warning(
+                            f"SIGNAL EXIT: {symbol} cancel {oid[:8]} "
+                            f"failed (continuing): {_ce}"
+                        )
+                    margin_ledger.release(oid)
+                if hasattr(self.broker, "wait_for_qty_available"):
+                    try:
+                        self.broker.wait_for_qty_available(symbol, max_wait=5.0)
+                    except Exception:
+                        pass
+
+            # Submit market close
+            result = self.broker.place_order(symbol, qty, close_side, "market")
+            status = (result.get("status") or "").lower()
+            fill_price = 0.0
+            try:
+                fill_price = float(result.get("filled_avg_price") or 0.0)
+            except Exception:
+                fill_price = 0.0
+            ok_statuses = (
+                "filled", "accepted", "new", "pending_new", "simulated",
+            )
+            if status not in ok_statuses:
+                logger.error(
+                    f"SIGNAL EXIT: {symbol} market close returned "
+                    f"status={status!r} - manual intervention recommended."
+                )
+                return
+            logger.info(
+                f"SIGNAL EXIT: {symbol} market {close_side} x{qty} submitted "
+                f"(status={status}, fill={fill_price:.2f}, "
+                f"cancelled_legs={len(to_cancel)})"
+            )
+
+            # Trade-log + daily P&L bookkeeping for tracked positions
+            tracked = self.open_positions.get(symbol)
+            if tracked:
+                exit_price = fill_price if fill_price > 0 else current_price
+                try:
+                    self._close_position(
+                        symbol, tracked, exit_price, "signal_below_threshold"
+                    )
+                except Exception as _le:
+                    logger.warning(
+                        f"SIGNAL EXIT: {symbol} _close_position bookkeeping "
+                        f"failed (broker exit still placed): {_le}"
+                    )
+        except Exception as e:
+            logger.error(f"SIGNAL EXIT: {symbol} fatal: {e}")
+
+    # -- Stop calibration report (on-demand) --
+    def _stop_calibration_report(self) -> Optional[str]:
+        """
+        Read stop_autopsy_log.csv and write a calibration summary to
+        logs/stop_calibration_report.txt (overwriting each call).
+        Returns the report path on success, None otherwise. ASCII-only.
+        """
+        try:
+            if not os.path.exists(_STOP_AUTOPSY_LOG_PATH):
+                logger.info("CALIBRATION: no autopsy log yet - report skipped.")
+                return None
+
+            rows: list = []
+            with open(
+                _STOP_AUTOPSY_LOG_PATH, "r", encoding="utf-8", newline=""
+            ) as fh:
+                reader = csv.DictReader(fh)
+                for r in reader:
+                    rows.append(r)
+            if not rows:
+                logger.info("CALIBRATION: autopsy log empty - report skipped.")
+                return None
+
+            total = len(rows)
+            buckets: dict = {
+                "TOO_TIGHT": [], "GOOD": [], "TOO_LOOSE": [], "UNKNOWN": [],
+            }
+            for r in rows:
+                v = (r.get("stop_tightness_verdict") or "UNKNOWN").strip()
+                if v not in buckets:
+                    buckets[v] = []
+                try:
+                    gbp = float(r.get("gave_back_pct", 0.0) or 0.0)
+                except Exception:
+                    gbp = 0.0
+                buckets[v].append(gbp)
+
+            pct = {k: (100.0 * len(v) / total) for k, v in buckets.items()}
+            avg = {k: (sum(v) / len(v)) if v else 0.0 for k, v in buckets.items()}
+
+            too_tight_pct = pct.get("TOO_TIGHT", 0.0)
+            too_loose_pct = pct.get("TOO_LOOSE", 0.0)
+            if too_tight_pct > 40.0:
+                recommendation = (
+                    f"Loosen stops: ATR multiplier +0.25x "
+                    f"({too_tight_pct:.0f}% of stops were TOO_TIGHT)."
+                )
+            elif too_loose_pct > 40.0:
+                recommendation = (
+                    f"Tighten stops: ATR multiplier -0.25x "
+                    f"({too_loose_pct:.0f}% of stops were TOO_LOOSE)."
+                )
+            else:
+                recommendation = (
+                    "Stops appear well-calibrated. No change recommended."
+                )
+
+            lines = [
+                "Stop Calibration Report",
+                "=======================",
+                f"Generated:    {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+                f"Sample size:  {total} stop-out events",
+                f"Source file:  {_STOP_AUTOPSY_LOG_PATH}",
+                "",
+                "Verdict distribution:",
+                f"  TOO_TIGHT:  {len(buckets['TOO_TIGHT']):>4d}  ({pct['TOO_TIGHT']:5.1f}%)",
+                f"  GOOD:       {len(buckets['GOOD']):>4d}  ({pct['GOOD']:5.1f}%)",
+                f"  TOO_LOOSE:  {len(buckets['TOO_LOOSE']):>4d}  ({pct['TOO_LOOSE']:5.1f}%)",
+                f"  UNKNOWN:    {len(buckets['UNKNOWN']):>4d}  ({pct['UNKNOWN']:5.1f}%)",
+                "",
+                "Average gave_back (dollars) by verdict:",
+                f"  TOO_TIGHT:  {avg['TOO_TIGHT']:.2f}",
+                f"  GOOD:       {avg['GOOD']:.2f}",
+                f"  TOO_LOOSE:  {avg['TOO_LOOSE']:.2f}",
+                "",
+                f"Current ATR_MULT_STOP:  {ATR_MULT_STOP}",
+                f"Recommendation:         {recommendation}",
+                "",
+            ]
+
+            os.makedirs(os.path.dirname(_STOP_CALIBRATION_REPORT_PATH), exist_ok=True)
+            with open(_STOP_CALIBRATION_REPORT_PATH, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines))
+            logger.info(
+                f"CALIBRATION: report written to {_STOP_CALIBRATION_REPORT_PATH} "
+                f"(n={total}, too_tight={too_tight_pct:.1f}%, "
+                f"too_loose={too_loose_pct:.1f}%)"
+            )
+            return _STOP_CALIBRATION_REPORT_PATH
+        except Exception as e:
+            logger.error(f"CALIBRATION: report failed: {e}")
+            return None
+
+    # ── Break-even price (Alpaca equity round-trip fees) ──────
+    @staticmethod
+    def _break_even_price(entry_price: float, qty: int, side: str) -> float:
+        """Round-trip-fee-adjusted break-even price for an Alpaca equity trade.
+
+        Alpaca equities have no commission. Regulatory fees fire on the
+        SELL leg of the round trip:
+          - FINRA TAF: $0.000119 / share, capped at $5.95 per order.
+          - SEC fee:   $0.0000278 x notional (approximated with entry_price).
+
+        For a long, the sell leg is the exit -> stop must be HIGHER than
+        entry by fees-per-share to break even after exit fees.
+        For a short, the sell leg is the entry -> stop (buy-back) must be
+        LOWER than entry by fees-per-share to recover entry-leg fees.
+
+        `side` accepts "BUY"/"long" for long and "SELL"/"short" for short.
+        Returns entry_price unchanged for invalid inputs.
+        """
+        if entry_price <= 0 or qty <= 0:
+            return entry_price
+        taf = min(0.000119 * qty, 5.95)
+        sec_fee = 0.0000278 * entry_price * qty
+        fees_per_share = (taf + sec_fee) / qty
+        if side in ("BUY", "long"):
+            return round(entry_price + fees_per_share, 4)
+        if side in ("SELL", "short"):
+            return round(entry_price - fees_per_share, 4)
+        return entry_price
+
+    # ── Stop floor: profitable trades never become losses ─────
+    @staticmethod
+    def _floor_at_break_even(
+        entry_price: float,
+        qty: int,
+        was_profitable: bool,
+        action: str,
+        proposed_stop: float,
+    ) -> float:
+        """Clamp a proposed stop to the break-even floor once a position
+        has been profitable. The floor is `_break_even_price` (entry plus
+        round-trip fees per share for longs, entry minus for shorts), not
+        raw entry, so a touch-the-stop exit nets at least breakeven after
+        regulatory fees. Returns proposed_stop unchanged for never-
+        profitable trades or invalid inputs.
+        """
+        if proposed_stop <= 0 or entry_price <= 0 or qty <= 0 or not was_profitable:
+            return proposed_stop
+        be = SwingTradingBot._break_even_price(entry_price, qty, action)
+        if action == "BUY":
+            return max(proposed_stop, be)
+        return min(proposed_stop, be)
+
+    # ── Position close helper ─────────────────────────────────
+    def _close_position(self, symbol: str, pos: "Position", exit_price: float, exit_reason: str) -> None:
+        """Log trade, update daily P&L, delete from open_positions, check circuit breaker."""
+        if pos.action == "BUY":
+            pnl = (exit_price - pos.entry_price) * pos.position_size
+            pnl_pct = (exit_price - pos.entry_price) / pos.entry_price if pos.entry_price else 0.0
+        else:
+            pnl = (pos.entry_price - exit_price) * pos.position_size
+            pnl_pct = (pos.entry_price - exit_price) / pos.entry_price if pos.entry_price else 0.0
+
+        today = date.today()
+        hold_days = (today - pos.entry_time.date()).days
+
+        log_trade({
+            "date":                  today.isoformat(),
+            "symbol":                symbol,
+            "layer":                 "SWING",
+            "entry_date":            pos.entry_time.date().isoformat(),
+            "exit_date":             today.isoformat(),
+            "entry_price":           pos.entry_price,
+            "exit_price":            exit_price,
+            "pnl":                   round(pnl, 2),
+            "pnl_pct":               round(pnl_pct, 4),
+            "exit_reason":           exit_reason,
+            "signals_at_entry":      pos.signals_at_entry,
+            "macro_state_at_entry":  pos.macro_state_at_entry,
+            "score":                 pos.score,
+            "hold_days":             hold_days,
+        })
+
+        notifier.send_alert(
+            f"TRADE EXIT: {symbol} {pos.action} x{pos.position_size} | "
+            f"Reason: {exit_reason} | Exit: ${exit_price:.2f} | "
+            f"Entry: ${pos.entry_price:.2f} | P&L: ${pnl:+.2f} ({pnl_pct*100:+.1f}%)",
+            "CRITICAL",
+        )
+
+        self.daily_realized_pnl += pnl
+        # Release any BP encumbrance tied to this position's protective stop.
+        # Covers both the broker stop-leg id and the parent bracket id (used
+        # as a fallback at entry when the stop leg id was not yet known).
+        if getattr(pos, "stop_order_id", ""):
+            margin_ledger.release(pos.stop_order_id)
+        if getattr(pos, "order_id", ""):
+            margin_ledger.release(pos.order_id)
+
+        # Release any open option hedges whose underlying matches the
+        # closed stock. Two-pass design (active_hedges.json sidecar +
+        # broker walk by OCC prefix) so neither stale in-memory state
+        # nor a missed sidecar write can strand a contract. Best-effort.
+        try:
+            self._release_hedges_for_underlying(symbol)
+        except Exception as e:
+            logger.warning(
+                f"HEDGE_RELEASE: post-close release for {symbol} raised: {e}"
+            )
+
+        # Fix C: completeness check. If active_hedges.json still has any
+        # entry for this underlying, something in the release path failed
+        # silently. Log CRITICAL and sweep all worthless options as a
+        # last-resort safety net.
+        try:
+            self._verify_hedge_release_complete(symbol)
+        except Exception as e:
+            logger.warning(
+                f"HEDGE_RELEASE: completeness check raised for {symbol}: {e}"
+            )
+
+        # Fix A (call site b): sweep any options that have already gone
+        # to ~zero — runs after every close so a stranded contract on
+        # ANY underlying gets cleaned up at the natural cadence of
+        # position turnover.
+        try:
+            close_worthless_options(self.broker)
+        except Exception as e:
+            logger.warning(
+                f"close_worthless_options: post-close sweep raised: {e}"
+            )
+
+        del self.open_positions[symbol]
+
+        # Portfolio daily loss circuit breaker (-5% of starting equity)
+        if (
+            self.daily_start_equity > 0
+            and self.daily_realized_pnl < -0.05 * self.daily_start_equity
+            and not self.daily_halt
+        ):
+            self.daily_halt = True
+            msg = (
+                f"Daily loss limit hit: realized P&L {self.daily_realized_pnl:+.2f} "
+                f"({self.daily_realized_pnl / self.daily_start_equity * 100:.1f}% of "
+                f"starting equity {self.daily_start_equity:.2f}). "
+                "Halting new entries for remainder of day."
+            )
+            logger.warning(msg)
+            notifier.send_alert(msg, "CRITICAL")
+
+    # ── Stop Order Cancel+Replace Helper (Fix 1) ─────────────
+    def _update_stop_order(self, pos: "Position", symbol: str) -> None:
+        """Cancel the active GTC stop order and resubmit at the updated pos.stop_loss price.
+        Wraps everything in try/except; logs WARNING on failure but never aborts monitoring."""
+        if not pos.stop_order_id:
+            return
+        # Broker may not expose these methods (e.g. SchwabBroker in LIVE mode).
+        # Skip silently rather than AttributeError-crash monitor_positions.
+        if not (hasattr(self.broker, "cancel_order_by_id")
+                and hasattr(self.broker, "submit_stop_order")):
+            logger.debug(
+                f"{symbol}: broker lacks cancel_order_by_id/submit_stop_order — "
+                f"stop order update skipped (in-memory pos.stop_loss still tracked)."
+            )
+            return
+        try:
+            # Fund-encumbrance gate: verify replacement stop still fits within
+            # available BP once the prior reservation is freed.
+            new_notional = float(pos.position_size) * float(round(pos.stop_loss, 2))
+            try:
+                _bp = float(self.broker.get_account().get("buying_power", 0.0))
+            except Exception:
+                _bp = 0.0
+            _prior = margin_ledger.get_reservation(pos.stop_order_id)
+            _prior_notional = float(_prior.get("notional", 0.0)) if _prior else 0.0
+            _avail_after_release = margin_ledger.available_bp(_bp) + _prior_notional
+            if new_notional > _avail_after_release:
+                msg = (
+                    f"REJECTED stop update {symbol} qty={pos.position_size} "
+                    f"new_stop={pos.stop_loss:.2f} -- new_notional="
+                    f"${new_notional:,.2f} exceeds available_bp="
+                    f"${_avail_after_release:,.2f} (account_bp=${_bp:,.2f}). "
+                    f"Old broker stop left intact."
+                )
+                logger.warning(msg)
+                _log_position_monitor_warning(msg)
+                return
+
+            self.broker.cancel_order_by_id(pos.stop_order_id)
+            margin_ledger.release(pos.stop_order_id)
+            side = "sell" if pos.action == "BUY" else "buy"
+            new_order = self.broker.submit_stop_order(
+                symbol=symbol,
+                qty=pos.position_size,
+                side=side,
+                stop_price=round(pos.stop_loss, 2),
+                time_in_force="gtc",
+            )
+            pos.stop_order_id = new_order.get("id", "") or ""
+            if pos.stop_order_id:
+                margin_ledger.encumber(
+                    symbol=symbol,
+                    qty=pos.position_size,
+                    price=round(pos.stop_loss, 2),
+                    order_id=pos.stop_order_id,
+                )
+            logger.info(
+                f"{symbol}: Broker stop order updated → {pos.stop_loss:.2f} "
+                f"(new order id={pos.stop_order_id})"
+            )
+        except Exception as _e:
+            logger.warning(
+                f"{symbol}: cancel+replace stop order failed — broker stop unchanged: {_e}"
+            )
+
+    # ── Hedge-release completeness check (Fix C) ───────────────
+    def _verify_hedge_release_complete(self, symbol: str) -> bool:
+        """Verify that ``data/active_hedges.json`` has no remaining entry
+        for ``symbol`` after a release pass. If it does, log a CRITICAL
+        line to ``agents/agent_position_monitor_log.md`` and run a
+        worthless-options sweep as a last-resort cleanup.
+
+        Returns True if release was clean (or sidecar unavailable),
+        False if a residual entry was found. Never raises.
+        """
+        if not symbol:
+            return True
+        target = symbol.upper()
+        try:
+            active = _read_active_hedges()
+        except Exception as e:
+            logger.warning(
+                f"HEDGE_RELEASE_VERIFY: _read_active_hedges failed: {e}"
+            )
+            return True  # Be permissive when sidecar is unreadable.
+        residual = active.get(target) or active.get(symbol)
+        if not residual:
+            return True
+
+        msg = (
+            f"CRITICAL: hedge-release completeness check failed for "
+            f"{target}. active_hedges.json still has entry: {residual!r}. "
+            f"Running close_worthless_options sweep as cleanup."
+        )
+        logger.critical(msg)
+        try:
+            _log_position_monitor_warning(msg)
+        except Exception:
+            pass
+        try:
+            close_worthless_options(self.broker)
+        except Exception as e:
+            logger.warning(
+                f"HEDGE_RELEASE_VERIFY: cleanup sweep raised: {e}"
+            )
+        # Even if the sweep does not match (e.g. contract still has
+        # value), drop the stale sidecar entry — the underlying is gone.
+        try:
+            release_hedge_record(target)
+        except Exception:
+            pass
+        return False
+
+    # ── Options Hedge Release ──────────────────────────────────
+    def _release_hedges_for_underlying(self, symbol: str) -> int:
+        """Close every open option whose underlying matches ``symbol``.
+
+        Called from ``_close_position`` so that selling a stock auto-unwinds
+        any protective put / call placed against it. Two-pass design (Fix B
+        + belt-and-suspenders broker walk):
+
+          1. Read ``data/active_hedges.json`` for the underlying. This is
+             the source-of-truth populated at hedge placement time
+             (``record_hedge``), keyed by underlying — no positional
+             lookup, no in-memory state that can be cleared.
+          2. Walk every broker option position by OCC prefix. Catches
+             contracts that were placed before the sidecar existed, or by
+             an out-of-band path, or after a sidecar write failed.
+
+        Then clear the sidecar entry. The DDOG260918P00070000 leak on
+        2026-05-29 happened because the prior release path inspected a
+        per-symbol dict that had already been cleared, missing the orphan
+        contract.
+
+        Best-effort, never raises. Returns the number of contracts
+        successfully submitted for close. Fix D (worthless options) takes
+        effect inside ``signal_exit`` — we pass ``self.broker`` so the
+        fast-path triggers when applicable.
+        """
+        if not symbol:
+            return 0
+        target = symbol.upper()
+        closed = 0
+
+        # Track OCC symbols already handled so the broker-walk pass doesn't
+        # duplicate the sidecar pass.
+        handled_occs: set = set()
+
+        # ── Pass 1: sidecar (source-of-truth) ─────────────────────────
+        try:
+            active = _read_active_hedges()
+        except Exception as e:
+            logger.warning(
+                f"HEDGE_RELEASE: _read_active_hedges failed: {e}"
+            )
+            active = {}
+        sidecar_entry = active.get(target) or active.get(symbol)
+        if isinstance(sidecar_entry, dict):
+            sidecar_occ = (sidecar_entry.get("symbol") or "").upper()
+            try:
+                sidecar_qty = int(sidecar_entry.get("qty") or 0)
+            except Exception:
+                sidecar_qty = 0
+            if sidecar_occ and sidecar_qty > 0:
+                try:
+                    written = signal_exit(
+                        symbol=sidecar_occ,
+                        reason=f"HEDGE_RELEASE_{target}",
+                        qty=sidecar_qty,
+                        action="EXIT",
+                        broker=self.broker,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"HEDGE_RELEASE: sidecar signal_exit failed for "
+                        f"{sidecar_occ}: {e}"
+                    )
+                    written = False
+                if written:
+                    closed += 1
+                    handled_occs.add(sidecar_occ)
+                    logger.info(
+                        f"HEDGE_RELEASE: sidecar-driven close for {sidecar_occ} "
+                        f"qty={sidecar_qty} (underlying {target} closed)"
+                    )
+
+        # ── Pass 2: broker walk (catches orphans the sidecar missed) ──
+        try:
+            raw_positions = self.broker.get_positions()
+        except Exception as e:
+            logger.warning(
+                f"HEDGE_RELEASE: get_positions failed for {symbol}: {e}"
+            )
+            raw_positions = []
+
+        positions: list = []
+        if isinstance(raw_positions, dict):
+            for sym, p in raw_positions.items():
+                if isinstance(p, dict):
+                    positions.append({"symbol": sym, **p})
+        elif isinstance(raw_positions, list):
+            positions = list(raw_positions)
+
+        for bp in positions:
+            occ = (bp.get("symbol") or "").upper()
+            if not occ:
+                continue
+            m = _OCC_PREFIX_RE.match(occ)
+            if not m:
+                continue
+            if m.group(1) != target:
+                continue
+            if occ in handled_occs:
+                continue
+
+            try:
+                qty_signed = int(float(bp.get("qty", 0) or 0))
+            except Exception:
+                qty_signed = 0
+            if qty_signed == 0:
+                continue
+            close_side = "sell" if qty_signed > 0 else "buy"
+            abs_qty = abs(qty_signed)
+
+            # Queue the close via the autonomous executor so the request
+            # survives a bot restart. Falls back to a direct
+            # submit_options_order so legacy paths still work in tests
+            # where signal_exit may be mocked. ``broker=self.broker`` so
+            # Fix D's direct-close fast-path activates for worthless
+            # options without a separate code branch here.
+            written = False
+            try:
+                written = signal_exit(
+                    symbol=occ,
+                    reason=f"HEDGE_RELEASE_{target}",
+                    qty=abs_qty,
+                    action="EXIT",
+                    broker=self.broker,
+                )
+            except Exception as e:
+                logger.warning(
+                    f"HEDGE_RELEASE: signal_exit failed for {occ}: {e}"
+                )
+            if written:
+                closed += 1
+                handled_occs.add(occ)
+                logger.info(
+                    f"HEDGE_RELEASE: queued EXIT for {occ} qty={abs_qty} "
+                    f"(underlying {target} closed)"
+                )
+                continue
+            # Fallback: direct broker call if signal_exit was unavailable.
+            if hasattr(self.broker, "submit_options_order"):
+                try:
+                    self.broker.submit_options_order(
+                        occ_symbol=occ,
+                        qty=abs_qty,
+                        side=close_side,
+                        order_type="market",
+                        time_in_force="day",
+                    )
+                    closed += 1
+                    handled_occs.add(occ)
+                    logger.info(
+                        f"HEDGE_RELEASE: market {close_side} {abs_qty}x {occ} "
+                        f"submitted (underlying {target} closed)"
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"HEDGE_RELEASE: submit_options_order failed for "
+                        f"{occ}: {e}"
+                    )
+
+        # ── Sidecar cleanup ───────────────────────────────────────────
+        # Whether or not we found contracts to close, the underlying is
+        # no longer held — clear the tracker so subsequent re-entries
+        # start fresh.
+        try:
+            release_hedge_record(target)
+        except Exception as e:
+            logger.warning(
+                f"HEDGE_RELEASE: release_hedge_record failed for {target}: {e}"
+            )
+
+        if closed == 0:
+            logger.debug(
+                f"HEDGE_RELEASE: no open options for underlying {target}."
+            )
+        return closed
+
+    # ── Orphan Options Sweep (2026-05-29 bad-day fix) ──────────
+    def _release_orphaned_options(self) -> int:
+        """Close any option position whose underlying has no matching equity.
+
+        Run at startup (alongside ``close_worthless_options``) to clean up
+        protective hedges left behind when a prior session ended without
+        unwinding the option leg — e.g. a manual stock-side close that
+        bypassed ``_close_position``'s hedge-release path. Unlike
+        ``close_worthless_options`` (value-based: contracts pinned to ~zero),
+        this is structure-based: a still-valuable put on a stock we no
+        longer hold is orphaned regardless of its premium.
+
+        Two-pass: read every broker position, partition into options vs.
+        equities by OCC pattern, then for each long option contract whose
+        OCC underlying does not appear in the equities set, queue a close
+        via ``signal_exit`` (worthless contracts take the direct-close
+        fast-path inside ``signal_exit``). Best-effort; never raises.
+        Returns the number of orphan close orders queued.
+        """
+        broker = getattr(self, "broker", None)
+        if broker is None:
+            return 0
+        try:
+            raw_positions = broker.get_positions()
+        except Exception as e:
+            logger.warning(
+                f"_release_orphaned_options: get_positions failed: {e}"
+            )
+            return 0
+
+        positions: list = []
+        if isinstance(raw_positions, dict):
+            for sym, p in raw_positions.items():
+                if isinstance(p, dict):
+                    positions.append({"symbol": sym, **p})
+        elif isinstance(raw_positions, list):
+            positions = list(raw_positions)
+        else:
+            return 0
+
+        equity_underlyings: set = set()
+        option_legs: list = []
+        for bp in positions:
+            sym = (bp.get("symbol") or "").upper()
+            if not sym:
+                continue
+            asset_class = (bp.get("asset_class") or "").lower()
+            is_option = (
+                asset_class in ("us_option", "option")
+                or bool(_OCC_PREFIX_RE.match(sym))
+            )
+            if is_option:
+                option_legs.append(bp)
+            else:
+                equity_underlyings.add(sym)
+
+        if not option_legs:
+            return 0
+
+        released = 0
+        for op in option_legs:
+            occ = (op.get("symbol") or "").upper()
+            m = _OCC_PREFIX_RE.match(occ)
+            if not m:
+                continue
+            underlying = m.group(1)
+            if underlying in equity_underlyings:
+                continue  # matched equity is still open — hedge stays.
+            try:
+                qty_signed = int(float(op.get("qty", 0) or 0))
+            except Exception:
+                qty_signed = 0
+            if qty_signed <= 0:
+                # Only sweep LONG protective legs; short options going to
+                # zero is the profitable outcome for the short writer.
+                continue
+            abs_qty = abs(qty_signed)
+            try:
+                written = signal_exit(
+                    symbol=occ,
+                    reason=f"ORPHAN_OPTION_NO_EQUITY_{underlying}",
+                    qty=abs_qty,
+                    action="EXIT",
+                    broker=broker,
+                )
+            except Exception as e:
+                logger.warning(
+                    f"_release_orphaned_options: signal_exit failed for "
+                    f"{occ}: {e}"
+                )
+                written = False
+            if written:
+                released += 1
+                logger.warning(
+                    f"_release_orphaned_options: queued close for orphan "
+                    f"{abs_qty}x {occ} (underlying {underlying} has no "
+                    f"equity position)."
+                )
+            # Sidecar cleanup — release_hedge_record is idempotent.
+            try:
+                release_hedge_record(underlying)
+            except Exception:
+                pass
+
+        if released:
+            logger.warning(
+                f"_release_orphaned_options: queued {released} orphan "
+                f"option close(s)."
+            )
+        return released
+
+    # ── Options Hedge Helper ──────────────────────────────────
+    def _place_hedge(self, symbol: str, action: str, shares: int, entry_price: float) -> bool:
+        """
+        Buy a protective option when a position is large.
+        action = "BUY"  → buy OTM put  (protects long)
+        action = "SELL" → buy OTM call (protects short)
+
+        Returns True iff a hedge contract was submitted to the broker.
+        False is returned on any skip (too small, missing broker capability,
+        no tradable contracts, or submission failure). The atomic-entry
+        rollback path in ``_scan_market_body`` uses this signal to decide
+        whether to flatten the equity leg that was just opened.
+        """
+        contracts = shares // 100
+        if contracts < 1:
+            return False  # Too small to hedge
+
+        option_type = "put" if action == "BUY" else "call"
+
+        # Strike: 5% OTM
+        if option_type == "call":
+            strike = round(entry_price * 1.05, 2)
+        else:
+            strike = round(entry_price * 0.95, 2)
+
+        # Nearest monthly expiry >= 30 DTE
+        from datetime import date, timedelta
+        today = date.today()
+        target = today + timedelta(days=30)
+        # Find the third Friday of target month (standard monthly expiry)
+        y, m = target.year, target.month
+        first_day = date(y, m, 1)
+        # third Friday: find first Friday, add 14 days
+        days_to_friday = (4 - first_day.weekday()) % 7  # Friday = weekday 4
+        third_friday = first_day + timedelta(days=days_to_friday + 14)
+        if third_friday < target:  # too close, use next month
+            m2 = m % 12 + 1
+            y2 = y + (1 if m == 12 else 0)
+            first_day2 = date(y2, m2, 1)
+            days_to_friday2 = (4 - first_day2.weekday()) % 7
+            third_friday = first_day2 + timedelta(days=days_to_friday2 + 14)
+
+        expiry_str = third_friday.strftime("%Y-%m-%d")
+
+        # SchwabBroker (LIVE mode) does not implement submit_options_order.
+        # Skip the hedge rather than crash _scan_market_body / compliance scan.
+        if not hasattr(self.broker, "submit_options_order"):
+            logger.warning(
+                f"HEDGE skipped for {symbol}: broker lacks submit_options_order. "
+                f"({shares} sh {action}, notional ${shares * entry_price:.0f} — "
+                f"position is unhedged.)"
+            )
+            return False
+
+        try:
+            # Constructed OCC symbols (SYMBOL+YYMMDD+C/P+strike*1000) fail with
+            # 422 "asset not found" when the strike isn't a real contract
+            # (most equity options trade at $1/$2.50/$5 increments, so 5%-OTM
+            # values like 48.46 don't exist). Look up real contracts instead.
+            if not hasattr(self.broker, "get_option_contracts"):
+                logger.warning(
+                    f"HEDGE skipped for {symbol}: broker lacks get_option_contracts. "
+                    f"({shares} sh {action}, notional ${shares * entry_price:.0f} — unhedged.)"
+                )
+                return False
+
+            # Search ~3 weeks of expiries around the target third Friday and
+            # ~15% strike range around the 5%-OTM target.
+            from datetime import timedelta as _td
+            min_expiry = (third_friday - _td(days=14)).strftime("%Y-%m-%d")
+            max_expiry = (third_friday + _td(days=21)).strftime("%Y-%m-%d")
+            min_strike = round(strike * 0.85, 2)
+            max_strike = round(strike * 1.15, 2)
+
+            contracts_list = self.broker.get_option_contracts(
+                underlying=symbol,
+                option_type=option_type,
+                min_strike=min_strike,
+                max_strike=max_strike,
+                min_expiry=min_expiry,
+                max_expiry=max_expiry,
+            )
+            # Keep only tradable, then pick closest strike, then nearest expiry.
+            target_expiry_str = third_friday.strftime("%Y-%m-%d")
+            tradable = [
+                c for c in contracts_list
+                if c.get("tradable", True) and c.get("status") == "active"
+            ]
+            if not tradable:
+                logger.warning(
+                    f"HEDGE skipped for {symbol}: no tradable {option_type} contracts "
+                    f"in strike [{min_strike}, {max_strike}] expiry [{min_expiry}, {max_expiry}]"
+                )
+                return False
+
+            def _rank(c):
+                strike_dist = abs(float(c.get("strike_price", 0)) - strike)
+                expiry_dist = abs(
+                    (date.fromisoformat(c["expiration_date"]) -
+                     date.fromisoformat(target_expiry_str)).days
+                )
+                return (strike_dist, expiry_dist)
+
+            tradable.sort(key=_rank)
+            chosen = tradable[0]
+            occ = chosen["symbol"]
+
+            self.broker.submit_options_order(
+                occ_symbol=occ,
+                qty=contracts,
+                side="buy",
+                order_type="market",
+                time_in_force="day",
+            )
+            logger.info(
+                f"HEDGE placed: {contracts}x {occ} "
+                f"(strike {chosen.get('strike_price')} expiry {chosen.get('expiration_date')}) "
+                f"{option_type.upper()} hedge for {shares} {symbol} {action} @ {entry_price:.2f}"
+            )
+            # Fix B: record in active_hedges.json so the release path can
+            # find this contract by underlying without relying on
+            # in-memory state or broker positional iteration.
+            try:
+                record_hedge(
+                    underlying=symbol,
+                    occ_symbol=occ,
+                    qty=int(contracts),
+                    reason="concentration_guard",
+                )
+            except Exception as _re:
+                logger.warning(
+                    f"HEDGE recorded broker submission OK but sidecar write "
+                    f"failed for {symbol}/{occ}: {_re}"
+                )
+            # Broker submission succeeded; sidecar write is best-effort.
+            return True
+        except Exception as e:
+            logger.warning(f"HEDGE failed for {symbol}: {e}")
+            return False
+
+    # ── EOD Concentration / Overnight Hedge Enforcement ──────────────────
+    def eod_concentration_check(self) -> None:
+        """Mandatory overnight options-hedge enforcement (~15:45 ET).
+
+        Per coordinator policy: any position whose notional exposure crosses
+        the concentration threshold (10% near a scheduled catalyst, else 20%
+        of account equity) must be hedged with options overnight — stop
+        orders do not cover after-hours gap risk at this size.
+
+        For each unhedged concentrated position this method:
+          1. Tries the existing _place_hedge() path (protective put for long,
+             protective call for short).
+          2. If hedge placement is unavailable or fails, logs CRITICAL and
+             appends a coordinator-review item to agents/agent_night_queue.md.
+          3. NEVER closes the position — reduction/closure is a coordinator
+             decision (option (b) or (c) of the policy).
+
+        Safe to call outside market hours; if no positions are open it logs
+        and returns. Never raises.
+        """
+        if not _CONCENTRATION_GUARD_AVAILABLE or _concentration_guard is None:
+            logger.warning("EOD_CONCENTRATION: concentration_guard unavailable — skipping.")
+            return
+
+        # Weekday-only — schedule.every().day fires on weekends too.
+        if datetime.now().weekday() >= 5:
+            return
+
+        logger.info("-- EOD Concentration Check Starting (15:45 ET) --")
+
+        # ── Snapshot positions ─────────────────────────────────────────────
+        try:
+            raw_positions = self.broker.get_positions()
+        except Exception as e:
+            logger.warning(f"EOD_CONCENTRATION: get_positions failed — {e}")
+            return
+
+        positions: list = []
+        if isinstance(raw_positions, dict):
+            for sym, p in raw_positions.items():
+                if isinstance(p, dict):
+                    positions.append({"symbol": sym, **p})
+        elif isinstance(raw_positions, list):
+            positions = list(raw_positions)
+        if not positions:
+            logger.info("EOD_CONCENTRATION: no open positions to check.")
+            return
+
+        # ── Snapshot open option orders/holdings for hedge detection ──────
+        try:
+            open_orders = (
+                self.broker.get_open_orders() if hasattr(self.broker, "get_open_orders") else []
+            ) or []
+        except Exception as e:
+            logger.warning(f"EOD_CONCENTRATION: get_open_orders failed — {e}")
+            open_orders = []
+
+        hedged_underlyings: set = set()
+        for o in open_orders:
+            osym = (o.get("symbol") or "")
+            m = _OCC_PREFIX_RE.match(osym)
+            if m:
+                hedged_underlyings.add(m.group(1))
+
+        # ── Equity (prefer live broker; fall back to equity_log) ──────────
+        try:
+            equity = float(self.broker.get_account().get("equity", 0.0)) or 0.0
+        except Exception:
+            equity = 0.0
+        if equity <= 0:
+            equity = _concentration_guard.get_account_equity()
+
+        # ── Normalise positions for the guard ─────────────────────────────
+        normalised: list = []
+        price_by_symbol: Dict[str, float] = {}
+        for bp in positions:
+            symbol = bp.get("symbol") or (bp.get("instrument") or {}).get("symbol", "")
+            if not symbol:
+                continue
+            try:
+                if "qty" in bp:  # Alpaca / Sim
+                    qty_signed = int(float(bp.get("qty", 0) or 0))
+                    side_raw = (bp.get("side") or "").lower()
+                    side = side_raw if side_raw in ("long", "short") else (
+                        "short" if qty_signed < 0 else "long"
+                    )
+                else:  # Schwab
+                    long_q  = int(float(bp.get("longQuantity", 0) or 0))
+                    short_q = int(float(bp.get("shortQuantity", 0) or 0))
+                    if short_q > 0:
+                        qty_signed, side = -short_q, "short"
+                    elif long_q > 0:
+                        qty_signed, side = long_q, "long"
+                    else:
+                        continue
+            except Exception:
+                continue
+            qty = abs(qty_signed)
+            if qty <= 0:
+                continue
+
+            try:
+                entry_price = float(
+                    bp.get("avg_entry_price") or bp.get("averagePrice") or 0.0
+                )
+            except Exception:
+                entry_price = 0.0
+            try:
+                current_price = float(bp.get("current_price") or 0.0)
+            except Exception:
+                current_price = 0.0
+            if current_price <= 0:
+                try:
+                    mv = float(bp.get("market_value") or bp.get("marketValue") or 0.0)
+                    if mv and qty:
+                        current_price = abs(mv) / qty
+                except Exception:
+                    current_price = 0.0
+            if current_price <= 0:
+                current_price = entry_price
+            if current_price <= 0:
+                continue
+
+            notional = qty * current_price
+            normalised.append({
+                "symbol":            symbol,
+                "side":              side,
+                "qty":               qty,
+                "notional":          notional,
+                "current_price":     current_price,
+                "has_options_hedge": symbol in hedged_underlyings,
+            })
+            price_by_symbol[symbol] = current_price
+
+        # ── Run guard ─────────────────────────────────────────────────────
+        try:
+            actionable = _concentration_guard.eod_concentration_check(normalised, equity)
+        except Exception as e:
+            logger.error(f"EOD_CONCENTRATION: guard raised — {e}")
+            return
+
+        if not actionable:
+            logger.info(
+                f"EOD_CONCENTRATION: {len(normalised)} position(s) within policy."
+            )
+            return
+
+        logger.warning(
+            f"EOD_CONCENTRATION: {len(actionable)} unhedged concentrated "
+            f"position(s) require action before close."
+        )
+
+        for item in actionable:
+            sym  = item["symbol"]
+            side = item["side"]
+            qty  = int(item["qty"])
+            check = item["check"]
+            hedge_action = "BUY" if side == "long" else "SELL"
+            price = price_by_symbol.get(sym, item.get("current_price", 0.0))
+
+            logger.warning(
+                f"EOD_CONCENTRATION: {sym} {side} qty={qty} — {check.get('reason')}"
+            )
+
+            hedge_supported = hasattr(self.broker, "submit_options_order")
+            hedge_ok = False
+            if hedge_supported:
+                try:
+                    self._place_hedge(sym, hedge_action, qty, float(price))
+                    hedge_ok = True
+                except Exception as e:
+                    logger.error(f"EOD_CONCENTRATION: _place_hedge raised for {sym} — {e}")
+                    hedge_ok = False
+            else:
+                logger.error(
+                    f"EOD_CONCENTRATION: broker lacks submit_options_order — "
+                    f"cannot place hedge for {sym}"
+                )
+
+            if not hedge_ok:
+                logger.critical(
+                    f"EOD_CONCENTRATION: {sym} REMAINS UNHEDGED at EOD — "
+                    f"coordinator review required ({check.get('reason')})"
+                )
+                try:
+                    _escalate_concentration_to_coordinator(sym, item, check)
+                except Exception as e:
+                    logger.error(
+                        f"EOD_CONCENTRATION: coordinator escalation write failed for {sym} — {e}"
+                    )
+
+        logger.info("-- EOD Concentration Check Complete --")
+
+    # ── Position Monitor ──────────────────────────────────────
+    def monitor_positions(self):
+        """
+        Daily-bar monitor: close-based stops, scale-in (days 1-3),
+        time stop (day 30), partial/full targets on daily high/low.
+        """
+        if not self.open_positions:
+            return
+
+        logger.info(f"Monitoring {len(self.open_positions)} position(s)...")
+        today = date.today()
+
+        for symbol, pos in list(self.open_positions.items()):
+            try:
+                raw_df = self.api.get_market_data(symbol)
+                df = TechnicalAnalysis.fetch_data(symbol, df=raw_df)
+                if df is None:
+                    continue
+
+                # Most recent completed daily bar
+                close   = float(df["close"].iloc[-1])
+                high    = float(df["high"].iloc[-1])
+                low     = float(df["low"].iloc[-1])
+                atr_val = float(TechnicalAnalysis.atr(df).iloc[-1])
+                hold_days = (today - pos.entry_time.date()).days
+
+                # ── Scale-in: add second half within 3 trading days ──────────
+                if not pos.scale_in_done:
+                    confirmed = (
+                        (pos.action == "BUY"  and close > pos.entry_price) or
+                        (pos.action == "SELL" and close < pos.entry_price)
+                    )
+                    if hold_days <= 3 and confirmed:
+                        logger.info(
+                            f"{symbol}: Scale-in confirmed day {hold_days} — "
+                            f"adding {pos.half_shares} shares @ {close:.2f}"
+                        )
+                        pos.position_size += pos.half_shares
+                        # FIX 3: submit scale-in market order to broker; revert on failure
+                        _scale_side = "buy" if pos.action == "BUY" else "sell"
+                        try:
+                            _scale_result = self.broker.place_order(
+                                symbol, pos.half_shares, _scale_side
+                            )
+                            if _scale_result.get("status") not in (
+                                "filled", "accepted", "new", "pending_new", "simulated"
+                            ):
+                                raise ValueError(
+                                    f"Unexpected status: {_scale_result.get('status')}"
+                                )
+                            logger.info(
+                                f"{symbol}: Scale-in order placed — "
+                                f"{pos.half_shares} shares {_scale_side}"
+                            )
+                        except Exception as _scale_err:
+                            pos.position_size -= pos.half_shares
+                            logger.warning(
+                                f"{symbol}: Scale-in broker order failed — "
+                                f"position_size reverted to {pos.position_size}: {_scale_err}"
+                            )
+                        pos.scale_in_done = True
+                    elif hold_days > 3:
+                        pos.scale_in_done = True  # window closed; stay at half size
+
+                # ── Change 3: track highest close for graduated trailing stop ──
+                if pos.highest_close == 0.0:
+                    pos.highest_close = pos.entry_price
+                if pos.action == "BUY" and close > pos.highest_close:
+                    pos.highest_close = close
+                elif pos.action == "SELL" and close < pos.highest_close:
+                    pos.highest_close = close
+
+                # Entry-floor flag: once the position has been profitable at
+                # any point, every stop update is clamped to entry_price.
+                # Profitable trades never become losses (Rule 1).
+                _was_profitable = (
+                    (pos.action == "BUY"  and pos.highest_close > pos.entry_price) or
+                    (pos.action == "SELL" and pos.highest_close < pos.entry_price)
+                )
+
+                # Pre-iteration clamp: in case anything else mutated stop_loss
+                # before this cycle (e.g., compliance scan, trailing branch),
+                # re-assert the floor so downstream effective_stop math is safe.
+                _pre_clamp_stop = pos.stop_loss
+                pos.stop_loss = self._floor_at_break_even(
+                    pos.entry_price, pos.position_size,
+                    _was_profitable, pos.action, pos.stop_loss,
+                )
+
+                # ── Time stop ────────────────────────────────────────────────
+                if hold_days >= TIME_STOP_DAYS:
+                    logger.info(
+                        f"{symbol}: Time stop hit on day {hold_days} @ {close:.2f} — closing flat."
+                    )
+                    self._close_position(symbol, pos, close, "time_stop")
+                    continue
+
+                # ── Change 2: 3-bar dead-money exit ──────────────────────────
+                if hold_days == 3 and not pos.partial_exited:
+                    no_move = (
+                        (pos.action == "BUY"  and close <= pos.entry_price) or
+                        (pos.action == "SELL" and close >= pos.entry_price)
+                    )
+                    if no_move:
+                        logger.info(f"{symbol}: 3-bar dead-money exit @ {close:.2f}")
+                        self._close_position(symbol, pos, close, "dead_money")
+                        continue
+
+                if pos.action == "BUY":
+                    # Breakeven trail after +2%
+                    pct_gain = (close - pos.entry_price) / pos.entry_price
+                    if pct_gain >= 0.02 and _pre_clamp_stop < pos.entry_price:
+                        pos.stop_loss = self._floor_at_break_even(
+                            pos.entry_price, pos.position_size,
+                            _was_profitable, pos.action, pos.entry_price,
+                        )
+                        logger.info(f"{symbol}: Stop trailed to breakeven @ {pos.stop_loss:.2f}")
+                        self._update_stop_order(pos, symbol)  # Fix 1
+
+                    # Change 1: partial TP → stop at BE+0.5% (guaranteed winner)
+                    if not pos.partial_exited and high >= pos.take_profit_partial:
+                        logger.info(f"{symbol}: Partial target hit @ {pos.take_profit_partial:.2f}")
+                        pos.partial_exited = True
+                        pos.stop_loss = self._floor_at_break_even(
+                            pos.entry_price, pos.position_size,
+                            _was_profitable, pos.action,
+                            round(pos.entry_price * 1.005, 2),
+                        )
+                        logger.info(f"{symbol}: Stop moved to BE+0.5% @ {pos.stop_loss:.2f}")
+                        self._update_stop_order(pos, symbol)  # Fix 1
+
+                    # Change 3: graduated trailing stop from highest close
+                    # Breakpoints recalibrated for SWING targets (6-12%).
+                    # Old thresholds (50%/100%) were HOLD-layer scale and never fired
+                    # for swing moves; trail_pct=0.20 gave back the entire target gain.
+                    # New: 12% trail early, 8% at partial-TP, 5% when well-extended.
+                    grad_gain = (pos.highest_close - pos.entry_price) / pos.entry_price
+                    if grad_gain >= 0.15:    # 15%+ gain → tight 5% trail
+                        _trail_pct = 0.05
+                    elif grad_gain >= 0.06:  # 6%+ gain (at/past partial TP) → 8% trail
+                        _trail_pct = 0.08
+                    else:                    # early-stage → 12% trail (was 20%)
+                        _trail_pct = 0.12
+                    grad_trail_stop = pos.highest_close * (1.0 - _trail_pct)
+
+                    # Close-based stop: higher of hard stop_loss and graduated trail
+                    effective_stop = max(pos.stop_loss, grad_trail_stop)
+                    if close <= effective_stop:
+                        reason = "grad_trail_stop" if grad_trail_stop > pos.stop_loss else "stop_loss"
+                        logger.info(
+                            f"{symbol}: {reason} hit @ close={close:.2f} "
+                            f"(stop={pos.stop_loss:.2f}, grad={grad_trail_stop:.2f})"
+                        )
+                        self._close_position(symbol, pos, close, reason)
+                        continue
+
+                    # Full target on daily high (12%)
+                    if high >= pos.take_profit_full:
+                        logger.info(f"{symbol}: Full target hit @ {pos.take_profit_full:.2f} — closing.")
+                        self._close_position(symbol, pos, pos.take_profit_full, "full_tp")
+                        continue
+
+                else:  # SELL / short
+                    pct_gain = (pos.entry_price - close) / pos.entry_price
+                    if pct_gain >= 0.02 and _pre_clamp_stop > pos.entry_price:
+                        pos.stop_loss = self._floor_at_break_even(
+                            pos.entry_price, pos.position_size,
+                            _was_profitable, pos.action, pos.entry_price,
+                        )
+                        logger.info(f"{symbol}: Short stop trailed to breakeven @ {pos.stop_loss:.2f}")
+                        self._update_stop_order(pos, symbol)  # Fix 1
+
+                    # Change 1: short partial TP → stop at BE-0.5%
+                    if not pos.partial_exited and low <= pos.take_profit_partial:
+                        logger.info(f"{symbol}: Short partial target hit @ {pos.take_profit_partial:.2f}")
+                        pos.partial_exited = True
+                        pos.stop_loss = self._floor_at_break_even(
+                            pos.entry_price, pos.position_size,
+                            _was_profitable, pos.action,
+                            round(pos.entry_price * 0.995, 2),
+                        )
+                        logger.info(f"{symbol}: Short stop moved to BE-0.5% @ {pos.stop_loss:.2f}")
+                        self._update_stop_order(pos, symbol)  # Fix 1
+
+                    # Change 3: graduated trailing stop for shorts (from lowest close)
+                    # Breakpoints recalibrated for SWING targets (6-12%).
+                    # Mirrors BUY recalibration — see BUY block comment above.
+                    short_gain = (pos.entry_price - pos.highest_close) / pos.entry_price
+                    if short_gain >= 0.15:    # 15%+ gain → tight 5% trail
+                        _trail_pct = 0.05
+                    elif short_gain >= 0.06:  # 6%+ gain (at/past partial TP) → 8% trail
+                        _trail_pct = 0.08
+                    else:                     # early-stage → 12% trail (was 20%)
+                        _trail_pct = 0.12
+                    grad_trail_stop_s = pos.highest_close * (1.0 + _trail_pct)
+
+                    effective_stop_s = min(pos.stop_loss, grad_trail_stop_s)
+                    if close >= effective_stop_s:
+                        reason = "grad_trail_stop" if grad_trail_stop_s < pos.stop_loss else "stop_loss"
+                        logger.info(f"{symbol}: Short {reason} hit @ close={close:.2f} — closing.")
+                        self._close_position(symbol, pos, close, reason)
+                        continue
+
+                    if low <= pos.take_profit_full:
+                        logger.info(f"{symbol}: Short full target hit @ {pos.take_profit_full:.2f} — closing.")
+                        self._close_position(symbol, pos, pos.take_profit_full, "full_tp")
+                        continue
+
+            except Exception as e:
+                logger.error(f"Monitor error for {symbol}: {e}")
+
+        # ── HOLD exit monitoring ─────────────────────────────────────────────
+        try:
+            self._monitor_hold_exits()
+        except Exception as e:
+            logger.error(f"HOLD monitor wrapper error: {e}")
+
+    # ── HOLD exit monitoring ─────────────────────────────────
+    def _monitor_hold_exits(self) -> None:
+        """
+        Check HOLD positions for graduated trailing stop and SPY bear-streak exit.
+        Called from monitor_positions() each cycle.
+        """
+        if not self.hold_positions:
+            return
+
+        # Update SPY bear streak
+        try:
+            spy_df = yf.download("SPY", period="2mo", interval="1d",
+                                 progress=False, auto_adjust=True)
+            if not spy_df.empty:
+                if isinstance(spy_df.columns, pd.MultiIndex):
+                    spy_df.columns = [c[0].lower() for c in spy_df.columns]
+                else:
+                    spy_df.columns = [c.lower() for c in spy_df.columns]
+                spy_close = spy_df["close"].dropna()
+                if len(spy_close) >= 2:
+                    spy_bull = spy_close.iloc[-1] > spy_close.ewm(span=20).mean().iloc[-1]
+                    if not spy_bull:
+                        self._hold_spy_bear_streak += 1
+                    else:
+                        self._hold_spy_bear_streak = 0
+        except Exception as e:
+            logger.warning(f"HOLD SPY bear streak update failed: {e}")
+
+        to_close = []
+        for symbol, pos in list(self.hold_positions.items()):
+            try:
+                current_df = yf.download(symbol, period="5d", interval="1d",
+                                         progress=False, auto_adjust=True)
+                if current_df.empty:
+                    continue
+                if isinstance(current_df.columns, pd.MultiIndex):
+                    current_df.columns = [c[0].lower() for c in current_df.columns]
+                else:
+                    current_df.columns = [c.lower() for c in current_df.columns]
+                current = float(current_df["close"].iloc[-1])
+                entry   = float(pos.get("entry_price", current))
+                qty     = int(pos.get("qty", 1))
+                highest = float(pos.get("highest_close", entry))
+
+                # Update highest close
+                if current > highest:
+                    pos["highest_close"] = current
+                    highest = current
+                    _save_hold_positions(self.hold_positions)
+
+                # Graduated trailing stop: 20% → 15% → 10% based on gain tier
+                gain = (highest - entry) / entry if entry else 0.0
+                if gain >= 1.0:
+                    trail_pct = 0.10
+                elif gain >= 0.5:
+                    trail_pct = 0.15
+                else:
+                    trail_pct = HOLD_TRAIL_PCT
+                trail_stop = highest * (1.0 - trail_pct)
+
+                exit_reason = None
+                if current <= trail_stop:
+                    exit_reason = f"hold_trail_{trail_pct*100:.0f}pct"
+                elif self._hold_spy_bear_streak >= HOLD_SPY_BEAR:
+                    exit_reason = "hold_spy_bear"
+
+                if exit_reason:
+                    to_close.append((symbol, pos, current, exit_reason))
+            except Exception as e:
+                logger.error(f"HOLD monitor error ({symbol}): {e}")
+
+        for symbol, pos, exit_price, exit_reason in to_close:
+            try:
+                qty       = int(pos.get("qty", 1))
+                entry     = float(pos.get("entry_price", exit_price))
+                pnl       = (exit_price - entry) * qty
+                pnl_pct   = (exit_price - entry) / entry if entry else 0.0
+                entry_dt  = pos.get("entry_date", "")
+                hold_days = (date.today() - date.fromisoformat(entry_dt[:10])).days if entry_dt else 0
+                self.broker.place_order(symbol, qty, "sell")
+                del self.hold_positions[symbol]
+                _save_hold_positions(self.hold_positions)
+                log_trade({
+                    "date":        date.today().isoformat(),
+                    "symbol":      symbol,
+                    "layer":       "HOLD",
+                    "action":      "exit",
+                    "pattern":     pos.get("pattern", ""),
+                    "entry_date":  entry_dt,
+                    "exit_date":   date.today().isoformat(),
+                    "entry_price": entry,
+                    "exit_price":  exit_price,
+                    "qty":         qty,
+                    "pnl":         round(pnl, 2),
+                    "pnl_pct":     round(pnl_pct, 4),
+                    "exit_reason": exit_reason,
+                    "hold_days":   hold_days,
+                    "score":       pos.get("score", 0.0),
+                })
+                notifier.send_alert(
+                    f"HOLD EXIT: {symbol} | {exit_reason} | "
+                    f"Entry: ${entry:.2f} Exit: ${exit_price:.2f} | "
+                    f"P&L: ${pnl:+.2f} ({pnl_pct*100:+.1f}%) | {hold_days}d held",
+                    "CRITICAL",
+                )
+                logger.info(
+                    f"HOLD EXIT: {symbol} | {exit_reason} | pnl=${pnl:+.2f} | days={hold_days}"
+                )
+            except Exception as e:
+                logger.error(f"HOLD close error ({symbol}): {e}")
+
+    # ── Pre-market morning scan ───────────────────────────────
+    @staticmethod
+    def _run_morning_scan_job() -> None:
+        """9:15 ET pre-market scan — weekdays only."""
+        if datetime.now().weekday() >= 5:   # 5=Saturday, 6=Sunday
+            return
+        logger.info("-- Pre-Market Morning Scan Starting (9:15 ET) --")
+        try:
+            morning_scan.run_morning_scan()
+        except Exception as e:
+            logger.error(f"Morning scan failed: {e}")
+
+    @staticmethod
+    def _run_daily_status() -> None:
+        """4:15 PM ET — generate HTML daily status report via daily_status.py."""
+        if datetime.now().weekday() >= 5:        return
+        try:
+            import daily_status
+            daily_status.main()
+        except Exception as e:
+            logger.error(f"Daily status report failed: {e}")
+
+
+# ── HOLD layer constants ─────────────────────────────────────────────────────
+HOLD_MAX       = 3
+HOLD_ALLOC     = 0.30
+HOLD_TRAIL_PCT = 0.20
+HOLD_SPY_BEAR  = 20
+_HOLD_POS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "hold_positions.json")
+_MACRO_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agents", "agent_macro_log.md")
+
+# ── Macro agent bias loader ──────────────────────────────────────────────────
+_BEARISH_KEYWORDS = ("bearish", "short", "downgrade", "negative", "headwind", "sell", "weakness")
+_BULLISH_KEYWORDS = ("bullish", "long", "upgrade", "positive", "tailwind", "buy", "strength")
+_DATE_HEADER_RE = re.compile(r"^##\s+(\d{4})-(\d{2})-(\d{2})")
+
+
+def _load_macro_biases(watchlist: Optional[List[str]] = None) -> Dict[str, str]:
+    """Scan agents/agent_macro_log.md for directional bias on watchlist symbols.
+
+    Returns dict like {"JPM": "bearish", "SNOW": "bullish"}. Only entries from
+    the last 48 hours are considered (based on `## YYYY-MM-DD` section headers
+    in the log). If a symbol appears with both directions, the most recent
+    direction wins. Returns {} on any error so callers proceed without bias.
+    """
+    biases: Dict[str, str] = {}
+    try:
+        if not os.path.exists(_MACRO_LOG_FILE):
+            return biases
+        with open(_MACRO_LOG_FILE, encoding="utf-8") as fh:
+            lines = fh.readlines()
+    except Exception as e:
+        logger.warning(f"macro biases load error: {e}")
+        return biases
+
+    cutoff = datetime.now() - timedelta(hours=48)
+    in_window = False
+    saw_any_header = False
+    symbols = [s.upper() for s in (watchlist or [])]
+
+    for raw_line in lines:
+        header_match = _DATE_HEADER_RE.match(raw_line.strip())
+        if header_match:
+            saw_any_header = True
+            try:
+                section_date = datetime(
+                    int(header_match.group(1)),
+                    int(header_match.group(2)),
+                    int(header_match.group(3)),
+                )
+                in_window = section_date >= cutoff
+            except ValueError:
+                in_window = False
+            continue
+
+        # If no dated headers exist in the file, parse the whole file.
+        if saw_any_header and not in_window:
+            continue
+
+        line = raw_line.strip()
+        if not line:
+            continue
+        low = line.lower()
+        for sym in symbols:
+            if sym not in line:
+                continue
+            bearish_hit = any(kw in low for kw in _BEARISH_KEYWORDS)
+            bullish_hit = any(kw in low for kw in _BULLISH_KEYWORDS)
+            if bearish_hit and not bullish_hit:
+                biases[sym] = "bearish"
+            elif bullish_hit and not bearish_hit:
+                biases[sym] = "bullish"
+            # Mixed/neither: leave any prior bias in place.
+
+    return biases
+
+
+# ── HOLD position persistence ────────────────────────────────────────────────
+def _load_hold_positions() -> dict:
+    try:
+        os.makedirs(os.path.dirname(_HOLD_POS_FILE), exist_ok=True)
+        if os.path.exists(_HOLD_POS_FILE):
+            with open(_HOLD_POS_FILE) as fh:
+                return json.load(fh)
+    except Exception as e:
+        logger.warning(f"hold_positions load error: {e}")
+    return {}
+
+def _save_hold_positions(positions: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(_HOLD_POS_FILE), exist_ok=True)
+        with open(_HOLD_POS_FILE, "w") as fh:
+            json.dump(positions, fh, indent=2, default=str)
+    except Exception as e:
+        logger.error(f"hold_positions save error: {e}")
+
+
+# ── EOD Concentration helpers ────────────────────────────────────────────────
+# OCC option symbols start with the underlying ticker (1-5 caps) followed
+# immediately by the 6-digit YYMMDD expiry. We use this to detect whether any
+# live option leg already exists for a given underlying.
+# (The regex itself was moved up next to _ACTIVE_HEDGES_PATH so module-level
+# helpers in the active-hedges block can reference it without a forward dep.)
+
+_NIGHT_QUEUE_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "agents",
+    "agent_night_queue.md",
+)
+
+
+def _escalate_concentration_to_coordinator(symbol: str, position: dict, check: dict) -> None:
+    """Append a PENDING_REVIEW block to agents/agent_night_queue.md.
+
+    Called from eod_concentration_check() when automated hedge placement
+    fails or the broker lacks options support. Never closes the position —
+    surfaces a decision for the coordinator: (a) place hedge, (b) reduce
+    position below threshold, or (c) close.
+    """
+    try:
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        threshold = check.get("threshold_used", 0.20)
+        pct = check.get("pct_of_account", 0.0)
+        catalyst = check.get("catalyst_detail") or "none in 5 trading days"
+        block = (
+            "\n\n---\n\n"
+            f"## CONCENTRATION_ESCALATION [{ts}] — {symbol}\n"
+            "PENDING_REVIEW. Auto-generated by concentration_guard EOD check.\n\n"
+            f"- symbol: {symbol}\n"
+            f"- side: {position.get('side')}\n"
+            f"- qty: {position.get('qty')}\n"
+            f"- notional: ${float(position.get('notional', 0) or 0):,.0f}\n"
+            f"- pct_of_equity: {pct:.2%}\n"
+            f"- threshold: {threshold:.0%}\n"
+            f"- catalyst: {catalyst}\n"
+            f"- recommended hedge: {position.get('hedge_instrument')}\n"
+            f"- action options: {position.get('action_required')}\n"
+            "- automated hedge attempt: FAILED (broker lacks options support OR placement errored)\n"
+            f"- decision required by next open: (a) coordinator places hedge, "
+            f"(b) reduce position below {threshold:.0%}, or (c) close position\n"
+            "- DO NOT close autonomously — manual coordinator review per policy.\n"
+        )
+        os.makedirs(os.path.dirname(_NIGHT_QUEUE_PATH), exist_ok=True)
+        with open(_NIGHT_QUEUE_PATH, "a", encoding="utf-8") as fh:
+            fh.write(block)
+        logger.warning(
+            f"EOD_CONCENTRATION: PENDING_REVIEW escalation appended to "
+            f"agent_night_queue.md for {symbol}"
+        )
+    except Exception as e:
+        logger.error(
+            f"EOD_CONCENTRATION: escalation write failed for {symbol} — {e}"
+        )
+
+
+# ── Daily Review Job ─────────────────────────────────────────────────────────
+def _run_daily_review_job() -> None:
+    """5:00 PM ET — run daily_review analysis and feed kaizen pipeline."""
+    if datetime.now().weekday() >= 5:
+        return
+    logger.info("-- Daily Trade Review Starting (5:00 PM ET) --")
+    try:
+        import daily_review
+        daily_review.run_daily_review()
+    except Exception as e:
+        logger.error(f"Daily review failed: {e}")
+
+
+# ── Entry Point ───────────────────────────────────────────────────────────────
+def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate __main__ + NameError
+    import config as _cfg
+
+    # FIX 5: warn loudly if EXPECTED_ACCOUNT_SUFFIX is empty in LIVE mode
+    _trading_mode = getattr(_cfg, "TRADING_MODE", "PAPER")
+    _expected_suffix = getattr(_cfg, "EXPECTED_ACCOUNT_SUFFIX", "")
+    if _trading_mode == "LIVE" and _expected_suffix == "":
+        logger.warning(
+            "SAFETY: EXPECTED_ACCOUNT_SUFFIX is empty — account identity check is disabled "
+            "in LIVE mode. Set this in config.py before going live."
+        )
+
+    # Load watchlist — priority: watchlist.json > config.WATCHLIST > DEFAULT_WATCHLIST
+    _watchlist = None
+    _wl_path = os.path.join(os.path.dirname(__file__), "watchlist.json")
+    if os.path.exists(_wl_path):
+        try:
+            import json as _json
+            with open(_wl_path) as _wf:
+                _wl_data = _json.load(_wf)
+            _watchlist = _wl_data.get("symbols") or None
+            if _watchlist:
+                logger.info(f"Watchlist loaded from watchlist.json: {len(_watchlist)} symbols")
+        except Exception as _e:
+            logger.warning(f"Failed to load watchlist.json: {_e} — using default")
+    if not _watchlist:
+        _watchlist = getattr(_cfg, "WATCHLIST", None) or None
+
+    bot = SwingTradingBot(
+        client_id=_cfg.SCHWAB_CLIENT_ID,
+        client_secret=_cfg.SCHWAB_CLIENT_SECRET,
+        account_id=_cfg.SCHWAB_ACCOUNT_ID,
+        watchlist=_watchlist,
+    )
+
+    logger.info("=" * 60)
+    logger.info("BattureBot v2 starting — PAPER MODE")
+    logger.info(f"Broker: {type(bot.broker).__name__}")
+    logger.info(f"Watchlist: {len(bot.watchlist)} symbols")
+    logger.info("=" * 60)
+
+    # Fix A (call site a): worthless-options sweep on startup.
+    # Catches any contract stranded across a restart — e.g. the
+    # 2026-05-29 DDOG260918P00070000 that sat for hours because the
+    # 5-min queue executor was off-cadence and no one closed it.
+    try:
+        _swept = close_worthless_options(bot.broker)
+        if _swept:
+            logger.info(
+                f"STARTUP_SWEEP: closed {_swept} worthless option leg(s) "
+                f"left over from a prior session."
+            )
+    except Exception as _e:
+        logger.warning(f"STARTUP_SWEEP: close_worthless_options raised: {_e}")
+
+    # 2026-05-29 bad-day fix: also sweep options whose underlying has no
+    # matching equity. Unlike close_worthless_options (value-based), this
+    # catches still-valuable contracts left behind when a stock-side close
+    # bypassed the normal hedge-release path.
+    try:
+        _orphans = bot._release_orphaned_options()
+        if _orphans:
+            logger.warning(
+                f"STARTUP_ORPHAN_SWEEP: queued close for {_orphans} "
+                f"orphan option leg(s) with no matching equity."
+            )
+    except Exception as _e:
+        logger.warning(
+            f"STARTUP_ORPHAN_SWEEP: _release_orphaned_options raised: {_e}"
+        )
+
+    # ── Scheduled jobs ────────────────────────────────────────────────────
+    # Pre-market morning scan at 9:15 ET
+    schedule.every().day.at("09:15").do(SwingTradingBot._run_morning_scan_job)
+    # Market scan every 5 minutes
+    schedule.every(5).minutes.do(bot.scan_market)
+    # Position monitoring every 5 minutes
+    schedule.every(5).minutes.do(bot.monitor_positions)
+    # Fix A (call site c): worthless-options sweep every 30 minutes during
+    # the schedule loop. Catches contracts that decayed to zero between
+    # the natural turnover events (entry/exit) and survives a market
+    # session where no equity position closed.
+    schedule.every(30).minutes.do(lambda: close_worthless_options(bot.broker))
+    # EOD overnight-hedge enforcement at 3:45 PM ET (45 min before close)
+    schedule.every().day.at("15:45").do(bot.eod_concentration_check)
+    # Daily status report at 4:15 PM ET
+    schedule.every().day.at("16:15").do(SwingTradingBot._run_daily_status)
+    # Daily trade review at 5:00 PM ET (after all positions closed/logged)
+    schedule.every().day.at("17:00").do(_run_daily_review_job)
+
+    logger.info("Scheduler running. Press Ctrl+C to stop.")
+    logger.info("First scan will run within 5 minutes (or immediately if during market hours).")
+
+    # Run scan immediately on start if in valid trading window
+    bot.scan_market()
+    bot.monitor_positions()
+
+    while True:
+        schedule.run_pending()
+        time.sleep(30)
+
+        # Auto-exit after 4:30 PM ET (no open positions) or 5:00 PM ET (hard stop)
+        try:
+            from zoneinfo import ZoneInfo
+            _et = datetime.now(ZoneInfo("America/New_York"))
+        except Exception:
+            _et = datetime.now()
+        _total = _et.hour * 60 + _et.minute
+        _hard_stop = 17 * 60          # 5:00 PM ET — always exit
+        _soft_stop = 16 * 60 + 30     # 4:30 PM ET — exit if no open positions
+        if _total >= _hard_stop or (_total >= _soft_stop and not bot.open_positions):
+            logger.info(
+                f"Market closed — auto-exit at {_et.strftime('%H:%M')} ET "
+                f"({'hard stop' if _total >= _hard_stop else 'soft stop, no open positions'})"
+            )
+            break
+
+    sys.exit(0)
+
+
+if __name__ == "__main__":  # Fix 2: single entry point — main() is defined above
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(0)

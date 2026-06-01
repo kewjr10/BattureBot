@@ -1,0 +1,32 @@
+
+========================================================================================================
+  SWING ENTRY-LOGIC A/B — WALK-FORWARD OOS (post 2014-01-01)
+  A = TREND (backtester EMA+MACD)   vs   B = BB BOUNCE (live morning_scan band re-entry + RSI)
+  Engine: bt._simulate_one | seed $1,000 | PF flags=production(all on) | ATR stop=1.5x (PF_ATR_STOP)
+  Shared gates: ADX>25 | dividends ON (cached) | SPY-bull master gate | 252-bar warmup
+  Split: 2014-01-01 | SWING-layer scale-invariant metrics
+========================================================================================================
+
+  Approach                          SigDays   OOS n  OOS Sharpe   OOS PF  OOS Win%   AvgWin%  AvgLoss%  OOS MaxDD%
+  ----------------------------------------------------------------------------------------------------------------
+  A TREND  (EMA+MACD)  MIN 9.0        3,453     607       2.994     8.54     60.1%    12.06%    -2.13%      -19.6%
+  B BBOUNCE (band+RSI)  MIN 9.0         516     395       2.416   388.23     97.5%    31.54%    -3.13%      -13.8%
+  A TREND  (EMA+MACD)  MIN 7.5        3,453     607       2.994     8.54     60.1%    12.06%    -2.13%      -19.6%
+  B BBOUNCE (band+RSI)  MIN 7.5         516     396       2.417   388.36     97.5%    31.47%    -3.13%      -13.8%
+
+  In-sample (1993–2013) SWING reference:
+    A TREND  (EMA+MACD)  MIN 9.0     IS n= 1,151  IS Sharpe=  2.462  IS PF= 79.90
+    B BBOUNCE (band+RSI)  MIN 9.0    IS n= 1,244  IS Sharpe=  3.642  IS PF=   inf
+    A TREND  (EMA+MACD)  MIN 7.5     IS n= 1,151  IS Sharpe=  2.462  IS PF= 79.90
+    B BBOUNCE (band+RSI)  MIN 7.5    IS n= 1,244  IS Sharpe=  3.642  IS PF=   inf
+
+========================================================================================================
+  DECISION — SWING ENTRY LOGIC (primary: MIN_SCORE 9.0)
+========================================================================================================
+    A TREND   OOS: n=  607  Sharpe=  2.994  PF=  8.54  Win= 60.1%
+    B BBOUNCE OOS: n=  395  Sharpe=  2.416  PF=388.23  Win= 97.5%
+
+    WINNER: A — TREND (EMA+MACD)
+      OOS Sharpe delta = +0.578 in favor of A (trend)
+      ACTION: align live morning_scan._check_swing_row -> EMA+MACD trend entry (match backtester).
+========================================================================================================

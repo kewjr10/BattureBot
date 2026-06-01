@@ -1,0 +1,70 @@
+def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> dict:
+    if flags is None:
+        flags = {}
+    staged_exits    = flags.get("staged_exits",    False)
+    atr_stop        = flags.get("atr_stop",        False)
+    graduated_trail = flags.get("graduated_trail", False)
+    score_sizing    = flags.get("score_sizing",    False)
+
+    tradeable    = prep["tradeable"]
+    ts_idx       = prep["ts_idx"]
+    spy_bull_map = prep["spy_bull_map"]
+    spy_bear_map = prep["spy_bear_map"]
+    spy_death    = prep["spy_death"]
+    hold_cal     = prep["hold_cal"]
+    moon_cal     = prep["moon_cal"]
+    swing_cal    = prep["swing_cal"]
+    div_cap_cal  = prep["div_cap_cal"]
+    div_data     = prep["div_data"]
+    trading_days = prep["trading_days"]
+
+    equity           = starting_capital
+    open_trades:     Dict[str, Trade] = {}
+    all_trades:      List[Trade]      = []
+    equity_curve:    Dict[int, float] = {}
+    milestones       = {m: None for m in REPORT_MILESTONES}
+    milestone_trades = {m: None for m in REPORT_MILESTONES}
+    wash_sale_log:   Dict[str, date]  = {}   # sym -> last loss-close date
+
+    for m in REPORT_MILESTONES:
+        if starting_capital >= m:
+            milestones[m]       = date.fromisoformat(START_DATE)
+            milestone_trades[m] = 0
+
+    for ts in trading_days:
+        dt       = ts.date()
+        spy_bull = spy_bull_map.get(ts, False)
+
+        # ── Manage open positions ──────────────────────────────────────────────
+        for sym in list(open_trades.keys()):
+            t  = open_trades[sym]
+            df = tradeable.get(sym)
+            if df is None or ts not in ts_idx.get(sym, {}):
+                continue
+            i = ts_idx[sym][ts]
+            if i < 1:
+                continue
+
+            close_val = float(df["Close"].iloc[i])
+            hi_val    = float(df["High"].iloc[i])
+            lo_val    = float(df["Low"].iloc[i])
+            t.hold_days += 1
+            closed = False
+
+            # ── SWING exits ────────────────────────────────────────────────────
+            if t.layer == "SWING":
+                # Dividend-capture SWING: exit 2 calendar days after ex-date
+                if t.div_ex_date is not None:
+                    if dt >= t.div_ex_date + timedelta(days=2):
+                        div_inc = _compute_dividend_income(t, div_data)
+                        _close_trade(t, dt, close_val, "SWING_DIV", div_inc)
+                        closed = True
+                else:
+                    # Momentum exits matching live bot: +6% partial, +12% full
+                    # (replaces BB-touch exits; ADX-break exit removed — we enter ON high ADX)
+                    partial_tp = t.entry_price * (1.06 if t.direction == "BUY" else 0.94)
+                    full_tp    = t.entry_price * (1.12 if t.direction == "BUY" else 0.88)
+
+                    if t.direction == "BUY":
+                        # 3-bar dead-money exit (no favorable move after 3 bars)
+                        if a

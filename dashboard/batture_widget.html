@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BattureBot</title>
+<style>
+/* ═══════════════════════════════════════════════════════════════
+   RESET & BASE
+═══════════════════════════════════════════════════════════════ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:        #0d0d0f;
+  --surface:   #141418;
+  --surface2:  #1c1c22;
+  --border:    #2a2a34;
+  --text:      #e8e8f0;
+  --muted:     #7070a0;
+  --green:     #00e676;
+  --green-dim: #00c85380;
+  --red:       #ff4444;
+  --red-dim:   #cc222280;
+  --blue:      #4fc3f7;
+  --gold:      #ffd740;
+  --orbit-r:   148px;       /* center-to-pod center */
+  --pod-r:     46px;
+  --center-r:  104px;
+}
+
+html, body {
+  width: 100%; height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  font-size: 13px;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   LAYOUT
+═══════════════════════════════════════════════════════════════ */
+#app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  gap: 0;
+  position: relative;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   ORBITAL STAGE
+═══════════════════════════════════════════════════════════════ */
+#stage {
+  position: relative;
+  width: 340px;
+  height: 340px;
+  flex-shrink: 0;
+}
+
+/* Orbit ring */
+#orbit-ring {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(var(--orbit-r) * 2 + var(--pod-r) * 2 + 4px);
+  height: calc(var(--orbit-r) * 2 + var(--pod-r) * 2 + 4px);
+  border-radius: 50%;
+  border: 1px dashed var(--border);
+  pointer-events: none;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   CENTER CIRCLE
+═══════════════════════════════════════════════════════════════ */
+#center {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(var(--center-r) * 2);
+  height: calc(var(--center-r) * 2);
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  transition: background 0.6s ease, box-shadow 0.6s ease;
+  z-index: 10;
+  border: 2px solid transparent;
+}
+
+#center.profit {
+  background: radial-gradient(circle at 40% 35%, #003320 0%, #001a10 60%, #000e08 100%);
+  border-color: var(--green-dim);
+  box-shadow: 0 0 40px var(--green-dim), inset 0 0 20px #00180c;
+}
+#center.loss {
+  background: radial-gradient(circle at 40% 35%, #220000 0%, #1a0000 60%, #0e0000 100%);
+  border-color: var(--red-dim);
+  box-shadow: 0 0 40px var(--red-dim), inset 0 0 20px #180000;
+}
+#center.neutral {
+  background: radial-gradient(circle at 40% 35%, #141428 0%, #0d0d1e 100%);
+  border-color: var(--border);
+  box-shadow: 0 0 20px #00000080;
+}
+
+#balance-label {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+#balance-value {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -1px;
+  line-height: 1;
+}
+#balance-value.profit { color: var(--green); }
+#balance-value.loss   { color: var(--red); }
+#balance-value.neutral { color: var(--text); }
+
+#pnl-badge {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 20px;
+}
+#pnl-badge.profit {
+  background: #003320;
+  color: var(--green);
+  border: 1px solid var(--green-dim);
+}
+#pnl-badge.loss {
+  background: #1a0000;
+  color: var(--red);
+  border: 1px solid var(--red-dim);
+}
+#pnl-badge.neutral {
+  background: var(--surface2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+/* period toggle */
+#period-toggle {
+  display: flex;
+  gap: 4px;
+  margin-top: 10px;
+}
+#period-toggle button {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 10px;
+  padding: 2px 7px;
+  font-size: 9px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.2s;
+  letter-spacing: 0.5px;
+}
+#period-toggle button:hover { border-color: var(--blue); color: var(--blue); }
+#period-toggle button.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #000;
+  font-weight: 700;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   ORBITAL PODS
+═══════════════════════════════════════════════════════════════ */
+.pod {
+  position: absolute;
+  width: calc(var(--pod-r) * 2);
+  height: calc(var(--pod-r) * 2);
+  border-radius: 50%;
+  top: 50%; left: 50%;
+  transform-origin: 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.25s, box-shadow 0.25s, border-color 0.25s;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  z-index: 5;
+  text-align: center;
+  gap: 2px;
+}
+
+.pod:hover {
+  box-shadow: 0 0 18px #4fc3f740;
+  border-color: var(--blue);
+  z-index: 20;
+}
+.pod.active {
+  border-color: var(--blue);
+  box-shadow: 0 0 20px #4fc3f760;
+}
+
+.pod-icon { font-size: 18px; line-height: 1; }
+.pod-label {
+  font-size: 8px;
+  letter-spacing: 1px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.pod-count {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1;
+}
+.pod-count.zero { color: var(--muted); }
+
+.pod .badge {
+  position: absolute;
+  top: 4px; right: 4px;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  font-size: 8px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.badge.green { background: var(--green); color: #000; }
+.badge.red   { background: var(--red); color: #fff; }
+.badge.muted { background: var(--border); color: var(--muted); }
+
+/* Connecting line from center to pod */
+.orbit-line {
+  position: absolute;
+  top: 50%; left: 50%;
+  height: 1px;
+  background: var(--border);
+  transform-origin: 0 50%;
+  opacity: 0.4;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   DETAIL PANEL
+═══════════════════════════════════════════════════════════════ */
+#detail-panel {
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: 12px 16px;
+  max-height: 42vh;
+  overflow-y: auto;
+  transform: translateY(100%);
+  transition: transform 0.3s ease;
+  z-index: 100;
+}
+#detail-panel.open { transform: translateY(0); }
+
+#panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+#panel-title {
+  font-size: 11px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--blue);
+  font-weight: 700;
+}
+#panel-close {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+#panel-close:hover { border-color: var(--text); color: var(--text); }
+
+/* ═══════════════════════════════════════════════════════════════
+   TABLE STYLES (used in panels)
+═══════════════════════════════════════════════════════════════ */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.data-table th {
+  color: var(--muted);
+  text-transform: uppercase;
+  font-size: 9px;
+  letter-spacing: 1px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  font-weight: 500;
+}
+.data-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid #1c1c2240;
+  vertical-align: middle;
+}
+.data-table tr:last-child td { border-bottom: none; }
+.data-table .pos { color: var(--green); }
+.data-table .neg { color: var(--red); }
+.data-table .sym { color: var(--gold); font-weight: 600; }
+.data-table .dim { color: var(--muted); }
+
+/* health rows */
+.health-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+.health-row:last-child { border-bottom: none; }
+.health-row .key { color: var(--muted); }
+.health-row .val { color: var(--text); }
+.dot {
+  display: inline-block;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.dot.green { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.dot.red   { background: var(--red);   box-shadow: 0 0 6px var(--red); }
+.dot.amber { background: var(--gold);  box-shadow: 0 0 6px var(--gold); }
+.dot.grey  { background: var(--muted); }
+
+/* empty state */
+.empty-state {
+  text-align: center;
+  color: var(--muted);
+  padding: 16px;
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   STATUS BAR
+═══════════════════════════════════════════════════════════════ */
+#status-bar {
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  font-size: 9px;
+  color: var(--muted);
+  letter-spacing: 0.5px;
+  z-index: 50;
+  height: 22px;
+}
+#status-bar.hidden { display: none; }
+
+#pulse {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+  animation: pulse 2s infinite;
+  flex-shrink: 0;
+}
+#pulse.stale { background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+#pulse.error { background: var(--red);  box-shadow: 0 0 6px var(--red); animation: none; }
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.3; }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   SCROLL BAR
+═══════════════════════════════════════════════════════════════ */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <div id="stage">
+    <div id="orbit-ring"></div>
+
+    <!-- Orbital connector lines (rendered by JS) -->
+    <!-- Pods positioned by JS -->
+
+    <!-- CENTER CIRCLE -->
+    <div id="center" class="neutral">
+      <span id="balance-label">BALANCE</span>
+      <span id="balance-value" class="neutral">—</span>
+      <span id="pnl-badge" class="neutral">—</span>
+      <div id="period-toggle">
+        <button data-p="today" class="active">1D</button>
+        <button data-p="1W">1W</button>
+        <button data-p="1M">1M</button>
+        <button data-p="all">ALL</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Detail panel -->
+<div id="detail-panel">
+  <div id="panel-header">
+    <span id="panel-title">—</span>
+    <button id="panel-close">✕ close</button>
+  </div>
+  <div id="panel-body"></div>
+</div>
+
+<!-- Status bar -->
+<div id="status-bar">
+  <div style="display:flex;align-items:center;gap:6px;">
+    <div id="pulse"></div>
+    <span id="status-text">connecting…</span>
+  </div>
+  <span id="status-time"></span>
+</div>
+
+<script>
+/* ═══════════════════════════════════════════════════════════════
+   CONFIG
+═══════════════════════════════════════════════════════════════ */
+const SERVER   = 'http://127.0.0.1:7731';
+const POLL_MS  = 10_000;
+const STALE_MS = 30_000; // warn if data older than this
+
+/* ═══════════════════════════════════════════════════════════════
+   STATE
+═══════════════════════════════════════════════════════════════ */
+let state        = null;
+let activePod    = null;
+let period       = 'today';
+let lastFetch    = null;
+let pollTimer    = null;
+
+/* ═══════════════════════════════════════════════════════════════
+   POD DEFINITIONS
+═══════════════════════════════════════════════════════════════ */
+const PODS = [
+  { id: 'positions', icon: '📊', label: 'Positions', angle: -90  },
+  { id: 'orders',   icon: '📋', label: 'Orders',    angle: 0    },
+  { id: 'health',   icon: '🤖', label: 'Agent',     angle: 90   },
+  { id: 'signals',  icon: '🎯', label: 'Signals',   angle: 180  },
+];
+
+/* ═══════════════════════════════════════════════════════════════
+   DOM CONSTRUCTION
+═══════════════════════════════════════════════════════════════ */
+const stage = document.getElementById('stage');
+const stageW = 340, centerX = stageW / 2, centerY = stageW / 2;
+const orbitR = 148, podR = 46;
+
+// Create pods + connector lines
+PODS.forEach(pod => {
+  const rad = (pod.angle * Math.PI) / 180;
+  const cx  = centerX + orbitR * Math.cos(rad);
+  const cy  = centerY + orbitR * Math.sin(rad);
+
+  // Connector line
+  const lineLen = orbitR - podR - 2;
+  const line = document.createElement('div');
+  line.className = 'orbit-line';
+  line.style.width  = lineLen + 'px';
+  line.style.left   = centerX + 'px';
+  line.style.top    = centerY + 'px';
+  line.style.transform = `rotate(${pod.angle}deg)`;
+  stage.appendChild(line);
+
+  // Pod
+  const el = document.createElement('div');
+  el.className = 'pod';
+  el.id = 'pod-' + pod.id;
+  el.style.left   = (cx - podR) + 'px';
+  el.style.top    = (cy - podR) + 'px';
+  el.style.width  = (podR * 2) + 'px';
+  el.style.height = (podR * 2) + 'px';
+  el.innerHTML = `
+    <span class="pod-icon">${pod.icon}</span>
+    <span class="pod-count zero" id="cnt-${pod.id}">—</span>
+    <span class="pod-label">${pod.label}</span>
+  `;
+  el.addEventListener('click', () => openPanel(pod.id));
+  stage.appendChild(el);
+});
+
+/* ═══════════════════════════════════════════════════════════════
+   PANEL HELPERS
+═══════════════════════════════════════════════════════════════ */
+document.getElementById('panel-close').addEventListener('click', closePanel);
+
+function openPanel(id) {
+  if (activePod === id) { closePanel(); return; }
+  activePod = id;
+  // Toggle pod active state
+  document.querySelectorAll('.pod').forEach(p => p.classList.remove('active'));
+  document.getElementById('pod-' + id)?.classList.add('active');
+  renderPanel(id);
+  document.getElementById('detail-panel').classList.add('open');
+  document.getElementById('status-bar').classList.add('hidden');
+}
+
+function closePanel() {
+  activePod = null;
+  document.querySelectorAll('.pod').forEach(p => p.classList.remove('active'));
+  document.getElementById('detail-panel').classList.remove('open');
+  document.getElementById('status-bar').classList.remove('hidden');
+}
+
+function renderPanel(id) {
+  const label = { positions: 'Open Positions', orders: 'Open Orders',
+                  health: 'Agent Health', signals: 'Watchlist Signals' }[id] || id;
+  document.getElementById('panel-title').textContent = label;
+  const body = document.getElementById('panel-body');
+
+  if (!state) { body.innerHTML = '<div class="empty-state">No data yet</div>'; return; }
+
+  switch (id) {
+    case 'positions': body.innerHTML = renderPositions(); break;
+    case 'orders':    body.innerHTML = renderOrders();    break;
+    case 'health':    body.innerHTML = renderHealth();    break;
+    case 'signals':   body.innerHTML = renderSignals();   break;
+  }
+}
+
+/* ─── Positions ───────────────────────────────────────────────────────────── */
+function renderPositions() {
+  const pos = state?.positions ?? [];
+  if (!pos.length) return '<div class="empty-state">No open positions</div>';
+  const rows = pos.map(p => {
+    const pnlCls = p.unrealized_pnl >= 0 ? 'pos' : 'neg';
+    const pnlSgn = p.unrealized_pnl >= 0 ? '+' : '';
+    return `<tr>
+      <td class="sym">${p.symbol}</td>
+      <td class="dim">${p.side.toUpperCase()} ${p.qty}</td>
+      <td>$${fmt(p.current_price)}</td>
+      <td class="${pnlCls}">${pnlSgn}$${fmt(p.unrealized_pnl)}</td>
+      <td class="${pnlCls}">${pnlSgn}${p.unrealized_pct.toFixed(1)}%</td>
+    </tr>`;
+  }).join('');
+  return `<table class="data-table">
+    <thead><tr><th>Symbol</th><th>Side / Qty</th><th>Price</th><th>P&amp;L $</th><th>P&amp;L %</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+/* ─── Orders ──────────────────────────────────────────────────────────────── */
+function renderOrders() {
+  const ord = state?.orders ?? [];
+  if (!ord.length) return '<div class="empty-state">No open orders</div>';
+  const rows = ord.map(o => {
+    const price = o.limit_price ? `L $${fmt(o.limit_price)}` :
+                  o.stop_price  ? `S $${fmt(o.stop_price)}`  : '—';
+    const sideCls = o.side === 'buy' ? 'pos' : 'neg';
+    return `<tr>
+      <td class="sym">${o.symbol}</td>
+      <td class="${sideCls}">${(o.side||'').toUpperCase()}</td>
+      <td>${o.type?.toUpperCase()??''}</td>
+      <td>${price}</td>
+      <td class="dim">${o.qty}</td>
+    </tr>`;
+  }).join('');
+  return `<table class="data-table">
+    <thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+/* ─── Health ──────────────────────────────────────────────────────────────── */
+function renderHealth() {
+  const h = state?.health ?? {};
+  const recentTrades = state?.pnl?.recent ?? [];
+  const botStatus = h.bot_running
+    ? '<span class="dot green"></span>Running'
+    : '<span class="dot red"></span>Stopped';
+
+  let staleness = '';
+  if (h.log_age_mins != null) {
+    if (h.log_age_mins < 5)        staleness = '<span class="dot green"></span>Fresh';
+    else if (h.log_age_mins < 60)  staleness = `<span class="dot amber"></span>${Math.round(h.log_age_mins)}m ago`;
+    else                           staleness = `<span class="dot red"></span>${(h.log_age_mins/60).toFixed(1)}h ago`;
+  } else {
+    staleness = '<span class="dot grey"></span>Unknown';
+  }
+
+  let recentHtml = '';
+  if (recentTrades.length) {
+    const rows = recentTrades.map(t => {
+      const pnlCls = t.pnl >= 0 ? 'pos' : 'neg';
+      const sgn = t.pnl >= 0 ? '+' : '';
+      return `<tr>
+        <td class="sym">${t.symbol}</td>
+        <td class="dim">${t.date}</td>
+        <td class="${pnlCls}">${sgn}$${Math.abs(t.pnl).toFixed(0)}</td>
+        <td class="dim">${t.exit_reason}</td>
+      </tr>`;
+    }).join('');
+    recentHtml = `<div style="margin-top:10px;font-size:9px;letter-spacing:1px;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">Recent Trades</div>
+    <table class="data-table"><thead><tr><th>Symbol</th><th>Date</th><th>P&L</th><th>Exit</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  return `
+    <div class="health-row"><span class="key">Bot Process</span><span class="val">${botStatus}</span></div>
+    <div class="health-row"><span class="key">Log Freshness</span><span class="val">${staleness}</span></div>
+    <div class="health-row"><span class="key">Last Scan</span><span class="val">${h.last_scan ?? '—'}</span></div>
+    <div class="health-row"><span class="key">Last Trade</span><span class="val">${h.last_trade ?? '—'}</span></div>
+    <div class="health-row"><span class="key">Agent Logs</span><span class="val">${h.agent_log_ts ?? '—'}</span></div>
+    ${recentHtml}
+  `;
+}
+
+/* ─── Signals / Watchlist ─────────────────────────────────────────────────── */
+function renderSignals() {
+  const wl = state?.watchlist ?? [];
+  if (!wl.length) return '<div class="empty-state">No watchlist entries found</div>';
+
+  const hasScores = wl.some(w => w.score != null);
+  if (hasScores) {
+    const rows = wl.map(w => {
+      const bar = scoreBar(w.score ?? 0);
+      const scoreStr = w.score != null ? w.score.toFixed(1) : '—';
+      return `<tr>
+        <td class="sym">${w.symbol}</td>
+        <td>${bar}</td>
+        <td style="color:var(--gold);font-weight:700">${scoreStr}</td>
+      </tr>`;
+    }).join('');
+    return `<table class="data-table">
+      <thead><tr><th>Symbol</th><th>Score</th><th>Val</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+  }
+
+  // No scores — show additions list with reason
+  const rows = wl.map(w => `<tr>
+    <td class="sym">${w.symbol}</td>
+    <td class="dim" style="font-size:10px">${w.added}</td>
+    <td style="font-size:10px;color:var(--muted);max-width:160px;white-space:normal;line-height:1.3">${w.reason}</td>
+  </tr>`).join('');
+  return `<table class="data-table">
+    <thead><tr><th>Symbol</th><th>Added</th><th>Reason</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+function scoreBar(score) {
+  const max = 10, pct = Math.min(Math.max(score / max, 0), 1);
+  const color = score >= 7.8 ? '#00e676' : score >= 6 ? '#ffd740' : '#7070a0';
+  return `<div style="width:80px;height:5px;background:var(--border);border-radius:3px;overflow:hidden">
+    <div style="height:100%;width:${(pct*100).toFixed(0)}%;background:${color};border-radius:3px;transition:width 0.5s"></div>
+  </div>`;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   CENTER CIRCLE RENDERING
+═══════════════════════════════════════════════════════════════ */
+function fmt(n) {
+  if (n === null || n === undefined) return '—';
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return (n / 1_000_000).toFixed(2) + 'M';
+  if (abs >= 1_000)     return (n / 1_000).toFixed(1)     + 'K';
+  return n.toFixed(2);
+}
+
+function fmtBig(n) {
+  if (!n) return '—';
+  if (n >= 1_000_000) return '$' + (n / 1_000_000).toFixed(3) + 'M';
+  if (n >= 1_000)     return '$' + (n / 1_000).toFixed(2) + 'K';
+  return '$' + n.toFixed(2);
+}
+
+function updateCenter() {
+  const center = document.getElementById('center');
+  const balEl  = document.getElementById('balance-value');
+  const badgeEl = document.getElementById('pnl-badge');
+
+  if (!state) {
+    center.className = 'neutral';
+    balEl.className  = 'neutral';
+    balEl.textContent = '—';
+    badgeEl.textContent = '—';
+    badgeEl.className = 'neutral';
+    return;
+  }
+
+  const equity  = state.account?.equity ?? 0;
+  const dayPnl  = state.account?.day_pnl ?? 0;
+  const dayPct  = state.account?.day_pnl_pct ?? 0;
+  const tradePnl = state.pnl?.pnl ?? 0;
+
+  // Display
+  balEl.textContent = fmtBig(equity);
+
+  // Color based on chosen period
+  let pnlVal = dayPnl;
+  let pnlPct = dayPct;
+  if (period !== 'today') {
+    pnlVal = tradePnl;
+    pnlPct = equity ? (tradePnl / (equity - tradePnl)) * 100 : 0;
+  }
+
+  const cls = pnlVal > 0 ? 'profit' : pnlVal < 0 ? 'loss' : 'neutral';
+  center.className = cls;
+  balEl.className = cls;
+
+  const sgn  = pnlVal >= 0 ? '+' : '';
+  badgeEl.textContent = `${sgn}$${fmt(pnlVal)} (${pnlPct.toFixed(2)}%)`;
+  badgeEl.className = cls;
+}
+
+function updatePods() {
+  if (!state) return;
+
+  // Positions pod
+  const posCount = state.positions?.length ?? 0;
+  const cntPos   = document.getElementById('cnt-positions');
+  cntPos.textContent = posCount;
+  cntPos.className   = 'pod-count' + (posCount === 0 ? ' zero' : '');
+
+  // Orders pod
+  const ordCount = state.orders?.length ?? 0;
+  const cntOrd   = document.getElementById('cnt-orders');
+  cntOrd.textContent = ordCount;
+  cntOrd.className   = 'pod-count' + (ordCount === 0 ? ' zero' : '');
+
+  // Health pod — show running indicator
+  const health = state.health ?? {};
+  const cntHlth = document.getElementById('cnt-health');
+  if (health.bot_running) {
+    cntHlth.textContent = 'ON';
+    cntHlth.style.color = 'var(--green)';
+  } else {
+    cntHlth.textContent = 'OFF';
+    cntHlth.style.color = 'var(--red)';
+  }
+  cntHlth.className = 'pod-count';
+
+  // Signals pod
+  const wlCount = state.watchlist?.length ?? 0;
+  const cntSig  = document.getElementById('cnt-signals');
+  cntSig.textContent = wlCount;
+  cntSig.className   = 'pod-count' + (wlCount === 0 ? ' zero' : '');
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   DATA FETCHING
+═══════════════════════════════════════════════════════════════ */
+async function fetchData() {
+  try {
+    const res  = await fetch(`${SERVER}/data?period=${period}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state     = await res.json();
+    lastFetch = Date.now();
+    updateCenter();
+    updatePods();
+    if (activePod) renderPanel(activePod);
+    setStatus('ok');
+  } catch (e) {
+    setStatus('error', e.message);
+  }
+}
+
+function setStatus(kind, msg) {
+  const pulse = document.getElementById('pulse');
+  const text  = document.getElementById('status-text');
+  const time  = document.getElementById('status-time');
+
+  if (kind === 'ok') {
+    pulse.className = '';
+    text.textContent = 'Live · refreshes every 10s';
+  } else {
+    pulse.className = 'error';
+    text.textContent = `Server offline — ${msg ?? 'check widget_server.py'}`;
+  }
+  time.textContent = new Date().toLocaleTimeString('en-US', { hour12: false });
+}
+
+/* Stale-check tick */
+setInterval(() => {
+  if (lastFetch && Date.now() - lastFetch > STALE_MS) {
+    document.getElementById('pulse').className = 'stale';
+  }
+}, 5_000);
+
+/* ═══════════════════════════════════════════════════════════════
+   PERIOD TOGGLE
+═══════════════════════════════════════════════════════════════ */
+document.getElementById('period-toggle').addEventListener('click', e => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  document.querySelectorAll('#period-toggle button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  period = btn.dataset.p;
+  fetchData();
+});
+
+/* ═══════════════════════════════════════════════════════════════
+   BOOT
+═══════════════════════════════════════════════════════════════ */
+fetchData();
+pollTimer = setInterval(fetchData, POLL_MS);
+</script>
+</body>
+</html>

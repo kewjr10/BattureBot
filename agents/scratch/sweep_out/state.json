@@ -1,0 +1,784 @@
+{
+  "runs": {
+    "ms7.0_adx20_atr1.5_full": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 20,
+        "atr_mult": 1.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.376,
+        "sortino": 0.37,
+        "cagr": 7.679,
+        "max_dd": 18.1,
+        "win_rate": 55.0,
+        "total_orders": 3295.0,
+        "pl_ratio": 1.16,
+        "psr": 0.883,
+        "net_profit": 536.552
+      },
+      "elapsed_sec": 34
+    },
+    "ms7.0_adx20_atr2.0_full": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 20,
+        "atr_mult": 2.0
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.229,
+        "sortino": 0.224,
+        "cagr": 5.709,
+        "max_dd": 19.5,
+        "win_rate": 57.0,
+        "total_orders": 2995.0,
+        "pl_ratio": 0.98,
+        "psr": 0.062,
+        "net_profit": 301.114
+      },
+      "elapsed_sec": 34
+    },
+    "ms7.0_adx20_atr2.5_full": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 20,
+        "atr_mult": 2.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.358,
+        "sortino": 0.355,
+        "cagr": 7.454,
+        "max_dd": 16.5,
+        "win_rate": 61.0,
+        "total_orders": 2718.0,
+        "pl_ratio": 0.92,
+        "psr": 0.651,
+        "net_profit": 504.111
+      },
+      "elapsed_sec": 34
+    },
+    "ms7.0_adx25_atr1.5_full": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 25,
+        "atr_mult": 1.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.346,
+        "sortino": 0.349,
+        "cagr": 7.28,
+        "max_dd": 20.6,
+        "win_rate": 55.0,
+        "total_orders": 3167.0,
+        "pl_ratio": 1.12,
+        "psr": 0.55,
+        "net_profit": 480.068
+      },
+      "elapsed_sec": 32
+    },
+    "ms7.0_adx25_atr2.0_full": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 25,
+        "atr_mult": 2.0
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.381,
+        "sortino": 0.39,
+        "cagr": 7.937,
+        "max_dd": 20.1,
+        "win_rate": 59.0,
+        "total_orders": 2945.0,
+        "pl_ratio": 0.97,
+        "psr": 0.764,
+        "net_profit": 575.938
+      },
+      "elapsed_sec": 47
+    },
+    "ms7.0_adx25_atr2.5_full": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 25,
+        "atr_mult": 2.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.499,
+        "sortino": 0.511,
+        "cagr": 9.479,
+        "max_dd": 17.7,
+        "win_rate": 64.0,
+        "total_orders": 2707.0,
+        "pl_ratio": 0.89,
+        "psr": 4.207,
+        "net_profit": 863.772
+      },
+      "elapsed_sec": 31
+    },
+    "ms7.0_adx30_atr1.5_full": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 30,
+        "atr_mult": 1.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.388,
+        "sortino": 0.388,
+        "cagr": 7.758,
+        "max_dd": 17.1,
+        "win_rate": 55.0,
+        "total_orders": 2934.0,
+        "pl_ratio": 1.16,
+        "psr": 1.129,
+        "net_profit": 548.447
+      },
+      "elapsed_sec": 35
+    },
+    "ms7.0_adx30_atr2.0_full": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 30,
+        "atr_mult": 2.0
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.403,
+        "sortino": 0.406,
+        "cagr": 8.114,
+        "max_dd": 17.1,
+        "win_rate": 59.0,
+        "total_orders": 2722.0,
+        "pl_ratio": 1.03,
+        "psr": 1.179,
+        "net_profit": 604.194
+      },
+      "elapsed_sec": 38
+    },
+    "ms7.0_adx30_atr2.5_full": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 30,
+        "atr_mult": 2.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.397,
+        "sortino": 0.404,
+        "cagr": 8.05,
+        "max_dd": 16.0,
+        "win_rate": 61.0,
+        "total_orders": 2543.0,
+        "pl_ratio": 0.94,
+        "psr": 1.078,
+        "net_profit": 593.723
+      },
+      "elapsed_sec": 30
+    },
+    "ms7.5_adx20_atr1.5_full": {
+      "params": {
+        "min_score": 7.5,
+        "adx_trend": 20,
+        "atr_mult": 1.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.194,
+        "sortino": 0.19,
+        "cagr": 5.187,
+        "max_dd": 20.4,
+        "win_rate": 53.0,
+        "total_orders": 3185.0,
+        "pl_ratio": 1.1,
+        "psr": 0.038,
+        "net_profit": 254.357
+      },
+      "elapsed_sec": 29
+    },
+    "ms7.5_adx20_atr2.0_full": {
+      "params": {
+        "min_score": 7.5,
+        "adx_trend": 20,
+        "atr_mult": 2.0
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.231,
+        "sortino": 0.228,
+        "cagr": 5.738,
+        "max_dd": 23.4,
+        "win_rate": 58.0,
+        "total_orders": 2923.0,
+        "pl_ratio": 0.94,
+        "psr": 0.066,
+        "net_profit": 303.832
+      },
+      "elapsed_sec": 38
+    },
+    "ms7.5_adx20_atr2.5_full": {
+      "params": {
+        "min_score": 7.5,
+        "adx_trend": 20,
+        "atr_mult": 2.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.274,
+        "sortino": 0.275,
+        "cagr": 6.277,
+        "max_dd": 21.1,
+        "win_rate": 61.0,
+        "total_orders": 2733.0,
+        "pl_ratio": 0.85,
+        "psr": 0.165,
+        "net_profit": 358.59
+      },
+      "elapsed_sec": 31
+    },
+    "ms7.5_adx25_atr1.5_full": {
+      "params": {
+        "min_score": 7.5,
+        "adx_trend": 25,
+        "atr_mult": 1.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.273,
+        "sortino": 0.271,
+        "cagr": 6.194,
+        "max_dd": 18.4,
+        "win_rate": 54.0,
+        "total_orders": 2978.0,
+        "pl_ratio": 1.1,
+        "psr": 0.18,
+        "net_profit": 349.726
+      },
+      "elapsed_sec": 32
+    },
+    "ms7.5_adx25_atr2.0_full": {
+      "params": {
+        "min_score": 7.5,
+        "adx_trend": 25,
+        "atr_mult": 2.0
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.352,
+        "sortino": 0.349,
+        "cagr": 7.337,
+        "max_dd": 19.2,
+        "win_rate": 59.0,
+        "total_orders": 2793.0,
+        "pl_ratio": 0.96,
+        "psr": 0.615,
+        "net_profit": 487.906
+      },
+      "elapsed_sec": 35
+    },
+    "ms7.5_adx25_atr2.5_full": {
+      "params": {
+        "min_score": 7.5,
+        "adx_trend": 25,
+        "atr_mult": 2.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.221,
+        "sortino": 0.218,
+        "cagr": 5.602,
+        "max_dd": 19.2,
+        "win_rate": 62.0,
+        "total_orders": 2596.0,
+        "pl_ratio": 0.82,
+        "psr": 0.052,
+        "net_profit": 291.023
+      },
+      "elapsed_sec": 32
+    },
+    "ms7.5_adx30_atr1.5_full": {
+      "params": {
+        "min_score": 7.5,
+        "adx_trend": 30,
+        "atr_mult": 1.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.081,
+        "sortino": 0.076,
+        "cagr": 3.716,
+        "max_dd": 21.3,
+        "win_rate": 51.0,
+        "total_orders": 2709.0,
+        "pl_ratio": 1.16,
+        "psr": 0.004,
+        "net_profit": 149.127
+      },
+      "elapsed_sec": 28
+    },
+    "ms7.5_adx30_atr2.0_full": {
+      "params": {
+        "min_score": 7.5,
+        "adx_trend": 30,
+        "atr_mult": 2.0
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.26,
+        "sortino": 0.255,
+        "cagr": 6.048,
+        "max_dd": 15.2,
+        "win_rate": 57.0,
+        "total_orders": 2477.0,
+        "pl_ratio": 1.02,
+        "psr": 0.125,
+        "net_profit": 334.534
+      },
+      "elapsed_sec": 30
+    },
+    "ms7.5_adx30_atr2.5_full": {
+      "params": {
+        "min_score": 7.5,
+        "adx_trend": 30,
+        "atr_mult": 2.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.295,
+        "sortino": 0.29,
+        "cagr": 6.526,
+        "max_dd": 15.4,
+        "win_rate": 60.0,
+        "total_orders": 2386.0,
+        "pl_ratio": 0.92,
+        "psr": 0.243,
+        "net_profit": 386.241
+      },
+      "elapsed_sec": 34
+    },
+    "ms8.0_adx20_atr1.5_full": {
+      "params": {
+        "min_score": 8.0,
+        "adx_trend": 20,
+        "atr_mult": 1.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.112,
+        "sortino": 0.109,
+        "cagr": 4.113,
+        "max_dd": 21.3,
+        "win_rate": 53.0,
+        "total_orders": 3193.0,
+        "pl_ratio": 1.07,
+        "psr": 0.006,
+        "net_profit": 174.142
+      },
+      "elapsed_sec": 43
+    },
+    "ms8.0_adx20_atr2.0_full": {
+      "params": {
+        "min_score": 8.0,
+        "adx_trend": 20,
+        "atr_mult": 2.0
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.187,
+        "sortino": 0.183,
+        "cagr": 5.129,
+        "max_dd": 20.9,
+        "win_rate": 58.0,
+        "total_orders": 2917.0,
+        "pl_ratio": 0.93,
+        "psr": 0.027,
+        "net_profit": 249.513
+      },
+      "elapsed_sec": 29
+    },
+    "ms8.0_adx20_atr2.5_full": {
+      "params": {
+        "min_score": 8.0,
+        "adx_trend": 20,
+        "atr_mult": 2.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.327,
+        "sortino": 0.327,
+        "cagr": 7.027,
+        "max_dd": 22.0,
+        "win_rate": 60.0,
+        "total_orders": 2739.0,
+        "pl_ratio": 0.92,
+        "psr": 0.391,
+        "net_profit": 446.816
+      },
+      "elapsed_sec": 38
+    },
+    "ms8.0_adx25_atr1.5_full": {
+      "params": {
+        "min_score": 8.0,
+        "adx_trend": 25,
+        "atr_mult": 1.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.265,
+        "sortino": 0.269,
+        "cagr": 6.099,
+        "max_dd": 19.7,
+        "win_rate": 54.0,
+        "total_orders": 2943.0,
+        "pl_ratio": 1.11,
+        "psr": 0.153,
+        "net_profit": 339.82
+      },
+      "elapsed_sec": 34
+    },
+    "ms8.0_adx25_atr2.0_full": {
+      "params": {
+        "min_score": 8.0,
+        "adx_trend": 25,
+        "atr_mult": 2.0
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.281,
+        "sortino": 0.279,
+        "cagr": 6.354,
+        "max_dd": 19.3,
+        "win_rate": 59.0,
+        "total_orders": 2741.0,
+        "pl_ratio": 0.92,
+        "psr": 0.191,
+        "net_profit": 366.976
+      },
+      "elapsed_sec": 29
+    },
+    "ms8.0_adx25_atr2.5_full": {
+      "params": {
+        "min_score": 8.0,
+        "adx_trend": 25,
+        "atr_mult": 2.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.249,
+        "sortino": 0.25,
+        "cagr": 5.975,
+        "max_dd": 20.6,
+        "win_rate": 62.0,
+        "total_orders": 2587.0,
+        "pl_ratio": 0.83,
+        "psr": 0.094,
+        "net_profit": 327.138
+      },
+      "elapsed_sec": 29
+    },
+    "ms8.0_adx30_atr1.5_full": {
+      "params": {
+        "min_score": 8.0,
+        "adx_trend": 30,
+        "atr_mult": 1.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.042,
+        "sortino": 0.04,
+        "cagr": 3.248,
+        "max_dd": 20.7,
+        "win_rate": 52.0,
+        "total_orders": 2528.0,
+        "pl_ratio": 1.11,
+        "psr": 0.002,
+        "net_profit": 122.498
+      },
+      "elapsed_sec": 30
+    },
+    "ms8.0_adx30_atr2.0_full": {
+      "params": {
+        "min_score": 8.0,
+        "adx_trend": 30,
+        "atr_mult": 2.0
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.296,
+        "sortino": 0.286,
+        "cagr": 6.484,
+        "max_dd": 16.1,
+        "win_rate": 58.0,
+        "total_orders": 2382.0,
+        "pl_ratio": 1.01,
+        "psr": 0.269,
+        "net_profit": 381.52
+      },
+      "elapsed_sec": 39
+    },
+    "ms8.0_adx30_atr2.5_full": {
+      "params": {
+        "min_score": 8.0,
+        "adx_trend": 30,
+        "atr_mult": 2.5
+      },
+      "period": "full",
+      "metrics": {
+        "sharpe": 0.234,
+        "sortino": 0.234,
+        "cagr": 5.701,
+        "max_dd": 21.0,
+        "win_rate": 60.0,
+        "total_orders": 2277.0,
+        "pl_ratio": 0.9,
+        "psr": 0.079,
+        "net_profit": 300.367
+      },
+      "elapsed_sec": 29
+    },
+    "ms7.0_adx25_atr2.5_is": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 25,
+        "atr_mult": 2.5
+      },
+      "period": "is",
+      "metrics": {
+        "sharpe": 0.358,
+        "sortino": 0.353,
+        "cagr": 7.387,
+        "max_dd": 17.2,
+        "win_rate": 64.0,
+        "total_orders": 1274.0,
+        "pl_ratio": 0.87,
+        "psr": 4.281,
+        "net_profit": 171.409
+      },
+      "elapsed_sec": 35
+    },
+    "ms7.0_adx25_atr2.5_oos": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 25,
+        "atr_mult": 2.5
+      },
+      "period": "oos",
+      "metrics": {
+        "sharpe": 0.557,
+        "sortino": 0.567,
+        "cagr": 10.522,
+        "max_dd": 17.7,
+        "win_rate": 63.0,
+        "total_orders": 1324.0,
+        "pl_ratio": 0.91,
+        "psr": 14.501,
+        "net_profit": 200.796
+      },
+      "elapsed_sec": 35
+    },
+    "ms7.0_adx30_atr2.0_is": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 30,
+        "atr_mult": 2.0
+      },
+      "period": "is",
+      "metrics": {
+        "sharpe": 0.425,
+        "sortino": 0.422,
+        "cagr": 8.216,
+        "max_dd": 15.0,
+        "win_rate": 60.0,
+        "total_orders": 1305.0,
+        "pl_ratio": 1.03,
+        "psr": 7.544,
+        "net_profit": 202.297
+      },
+      "elapsed_sec": 32
+    },
+    "ms7.0_adx30_atr2.0_oos": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 30,
+        "atr_mult": 2.0
+      },
+      "period": "oos",
+      "metrics": {
+        "sharpe": 0.292,
+        "sortino": 0.29,
+        "cagr": 6.503,
+        "max_dd": 17.1,
+        "win_rate": 56.0,
+        "total_orders": 1300.0,
+        "pl_ratio": 1.03,
+        "psr": 2.089,
+        "net_profit": 100.077
+      },
+      "elapsed_sec": 34
+    },
+    "ms7.0_adx30_atr2.5_is": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 30,
+        "atr_mult": 2.5
+      },
+      "period": "is",
+      "metrics": {
+        "sharpe": 0.253,
+        "sortino": 0.251,
+        "cagr": 6.081,
+        "max_dd": 16.0,
+        "win_rate": 60.0,
+        "total_orders": 1213.0,
+        "pl_ratio": 0.93,
+        "psr": 1.43,
+        "net_profit": 128.659
+      },
+      "elapsed_sec": 37
+    },
+    "ms7.0_adx30_atr2.5_oos": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 30,
+        "atr_mult": 2.5
+      },
+      "period": "oos",
+      "metrics": {
+        "sharpe": 0.465,
+        "sortino": 0.471,
+        "cagr": 9.03,
+        "max_dd": 15.4,
+        "win_rate": 62.0,
+        "total_orders": 1213.0,
+        "pl_ratio": 0.93,
+        "psr": 8.31,
+        "net_profit": 158.98
+      },
+      "elapsed_sec": 38
+    },
+    "ms7.0_adx30_atr1.5_is": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 30,
+        "atr_mult": 1.5
+      },
+      "period": "is",
+      "metrics": {
+        "sharpe": 0.364,
+        "sortino": 0.352,
+        "cagr": 7.341,
+        "max_dd": 12.7,
+        "win_rate": 56.0,
+        "total_orders": 1407.0,
+        "pl_ratio": 1.17,
+        "psr": 4.869,
+        "net_profit": 169.781
+      },
+      "elapsed_sec": 34
+    },
+    "ms7.0_adx30_atr1.5_oos": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 30,
+        "atr_mult": 1.5
+      },
+      "period": "oos",
+      "metrics": {
+        "sharpe": 0.423,
+        "sortino": 0.424,
+        "cagr": 8.185,
+        "max_dd": 17.1,
+        "win_rate": 55.0,
+        "total_orders": 1395.0,
+        "pl_ratio": 1.14,
+        "psr": 6.809,
+        "net_profit": 137.724
+      },
+      "elapsed_sec": 30
+    },
+    "ms7.0_adx25_atr2.0_is": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 25,
+        "atr_mult": 2.0
+      },
+      "period": "is",
+      "metrics": {
+        "sharpe": 0.321,
+        "sortino": 0.316,
+        "cagr": 7.014,
+        "max_dd": 20.1,
+        "win_rate": 60.0,
+        "total_orders": 1387.0,
+        "pl_ratio": 0.94,
+        "psr": 2.731,
+        "net_profit": 158.505
+      },
+      "elapsed_sec": 44
+    },
+    "ms7.0_adx25_atr2.0_oos": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 25,
+        "atr_mult": 2.0
+      },
+      "period": "oos",
+      "metrics": {
+        "sharpe": 0.415,
+        "sortino": 0.426,
+        "cagr": 8.42,
+        "max_dd": 17.9,
+        "win_rate": 58.0,
+        "total_orders": 1436.0,
+        "pl_ratio": 1.0,
+        "psr": 5.479,
+        "net_profit": 143.471
+      },
+      "elapsed_sec": 40
+    },
+    "ms7.0_adx20_atr1.5_is": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 20,
+        "atr_mult": 1.5
+      },
+      "period": "is",
+      "metrics": {
+        "sharpe": 0.124,
+        "sortino": 0.119,
+        "cagr": 4.436,
+        "max_dd": 18.1,
+        "win_rate": 53.0,
+        "total_orders": 1570.0,
+        "pl_ratio": 1.11,
+        "psr": 0.321,
+        "net_profit": 83.699
+      },
+      "elapsed_sec": 35
+    },
+    "ms7.0_adx20_atr1.5_oos": {
+      "params": {
+        "min_score": 7.0,
+        "adx_trend": 20,
+        "atr_mult": 1.5
+      },
+      "period": "oos",
+      "metrics": {
+        "sharpe": 0.593,
+        "sortino": 0.578,
+        "cagr": 10.726,
+        "max_dd": 16.0,
+        "win_rate": 56.0,
+        "total_orders": 1600.0,
+        "pl_ratio": 1.19,
+        "psr": 19.095,
+        "net_profit": 206.957
+      },
+      "elapsed_sec": 36
+    }
+  }
+}

@@ -1,0 +1,192 @@
+{
+  "s01_momentum.py": {
+    "file": "s01_momentum.py",
+    "project": "Batture-W1-01-Momentum",
+    "label": "1. Momentum long (ADX>25,RSI>50,>EMA200,vol>1.5x, 2xATR stop)",
+    "projectId": 32275600,
+    "backtestId": "4e223e138f8ee8cf06a244246872043a",
+    "metrics": {
+      "cagr": 5.552,
+      "sharpe": 0.216,
+      "sortino": 0.205,
+      "max_dd": 22.2,
+      "win_rate": 42.0,
+      "total_trades": 709.0,
+      "net_profit": 71.723,
+      "psr": 1.627,
+      "pl_ratio": 1.93
+    },
+    "status": "ok"
+  },
+  "s02_meanrev.py": {
+    "file": "s02_meanrev.py",
+    "project": "Batture-W1-02-MeanRev",
+    "label": "2. BB-lower mean reversion (RSI<35,ADX<20, exit mid-band)",
+    "projectId": 32275641,
+    "backtestId": "0eb3ffdafa2c0a5fc25d9eb76c37861a",
+    "metrics": {
+      "cagr": 0.926,
+      "sharpe": -0.099,
+      "sortino": -0.068,
+      "max_dd": 36.0,
+      "win_rate": 71.0,
+      "total_trades": 428.0,
+      "net_profit": 9.658,
+      "psr": 0.039,
+      "pl_ratio": 0.49
+    },
+    "status": "ok"
+  },
+  "s03_regime.py": {
+    "file": "s03_regime.py",
+    "project": "Batture-W1-03-Regime",
+    "label": "3. Regime switch (ADX>25 mom / ADX<20 MR / else cash)",
+    "projectId": 32275675,
+    "backtestId": "2a3e01d8e87a8da9571bf3193367f864",
+    "metrics": {
+      "cagr": 6.019,
+      "sharpe": 0.213,
+      "sortino": 0.201,
+      "max_dd": 33.5,
+      "win_rate": 51.0,
+      "total_trades": 994.0,
+      "net_profit": 79.476,
+      "psr": 0.837,
+      "pl_ratio": 1.25
+    },
+    "status": "ok"
+  },
+  "s04_preearnings.py": {
+    "file": "s04_preearnings.py",
+    "project": "Batture-W1-04-PreEarnings",
+    "label": "4. Pre-earnings momentum [CALENDAR PROXY]",
+    "projectId": 32275711,
+    "backtestId": "644e5d073a436a28c710b9cf89554cd7",
+    "metrics": {
+      "cagr": 0.364,
+      "sharpe": -0.744,
+      "sortino": -0.281,
+      "max_dd": 7.4,
+      "win_rate": 57.0,
+      "total_trades": 390.0,
+      "net_profit": 3.701,
+      "psr": 0.031,
+      "pl_ratio": 0.83
+    },
+    "status": "ok"
+  },
+  "s05_sectorrotation.py": {
+    "file": "s05_sectorrotation.py",
+    "project": "Batture-W1-05-SectorRot",
+    "label": "5. Top-2 sector ETFs by 20d momentum, weekly rebal",
+    "projectId": 32275742,
+    "backtestId": "627edeed861f4e12681a4ae4097d928a",
+    "metrics": {
+      "cagr": 11.058,
+      "sharpe": 0.418,
+      "sortino": 0.429,
+      "max_dd": 35.0,
+      "win_rate": 66.0,
+      "total_trades": 1172.0,
+      "net_profit": 157.211,
+      "psr": 5.285,
+      "pl_ratio": 0.74
+    },
+    "status": "ok"
+  },
+  "s06_vixgate.py": {
+    "file": "s06_vixgate.py",
+    "project": "Batture-W1-06-VixGate",
+    "label": "6. VIX<20 long SPY / VIX>25 cash",
+    "projectId": 32275770,
+    "backtestId": "d339f22c6bce8b2c27208f3fcfb2deac",
+    "metrics": {
+      "cagr": 6.642,
+      "sharpe": 0.306,
+      "sortino": 0.285,
+      "max_dd": 24.7,
+      "win_rate": 42.0,
+      "total_trades": 39.0,
+      "net_profit": 90.328,
+      "psr": 4.079,
+      "pl_ratio": 3.97
+    },
+    "status": "ok"
+  },
+  "s07_breakout.py": {
+    "file": "s07_breakout.py",
+    "project": "Batture-W1-07-Breakout",
+    "label": "7. 20d-high breakout + vol 2x, 2xATR stop",
+    "projectId": 32275793,
+    "backtestId": "f1c601e0c876e59b99982f0d886f4007",
+    "metrics": {
+      "cagr": 7.943,
+      "sharpe": 0.418,
+      "sortino": 0.404,
+      "max_dd": 12.2,
+      "win_rate": 48.0,
+      "total_trades": 514.0,
+      "net_profit": 114.872,
+      "psr": 9.502,
+      "pl_ratio": 1.94
+    },
+    "status": "ok"
+  },
+  "s08_rsipullback.py": {
+    "file": "s08_rsipullback.py",
+    "project": "Batture-W1-08-RsiPullback",
+    "label": "8. RSI<35 & >EMA200 long, exit RSI>50",
+    "projectId": 32275817,
+    "backtestId": "1c8c3f6feb066adfa0c2801c02b9374e",
+    "metrics": {
+      "cagr": 5.017,
+      "sharpe": 0.185,
+      "sortino": 0.13,
+      "max_dd": 21.5,
+      "win_rate": 80.0,
+      "total_trades": 398.0,
+      "net_profit": 63.216,
+      "psr": 1.462,
+      "pl_ratio": 0.57
+    },
+    "status": "ok"
+  },
+  "s09_zscore.py": {
+    "file": "s09_zscore.py",
+    "project": "Batture-W1-09-ZScore",
+    "label": "9. -2 std below 10d mean, exit at mean, max 5d",
+    "projectId": 32275839,
+    "backtestId": "8a1eba2b7118f758713b772a4b408903",
+    "metrics": {
+      "cagr": 5.715,
+      "sharpe": 0.224,
+      "sortino": 0.191,
+      "max_dd": 23.9,
+      "win_rate": 57.0,
+      "total_trades": 2506.0,
+      "net_profit": 74.399,
+      "psr": 1.543,
+      "pl_ratio": 0.94
+    },
+    "status": "ok"
+  },
+  "s10_taa.py": {
+    "file": "s10_taa.py",
+    "project": "Batture-W1-10-TAA",
+    "label": "10. SPY>12m SMA -> stocks, else -> TLT bonds",
+    "projectId": 32275869,
+    "backtestId": "f64f7d096d515a116c03b0f43632e085",
+    "metrics": {
+      "cagr": 10.459,
+      "sharpe": 0.466,
+      "sortino": 0.468,
+      "max_dd": 32.2,
+      "win_rate": 58.0,
+      "total_trades": 25.0,
+      "net_profit": 170.608,
+      "psr": 7.577,
+      "pl_ratio": 2.78
+    },
+    "status": "ok"
+  }
+}

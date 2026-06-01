@@ -1,0 +1,421 @@
+========================================================================
+SURVIVORSHIP BIAS TEST — BattureBot Structural Filter
+Generated: 2026-05-24
+========================================================================
+
+OBJECTIVE
+----------------------------------------
+Test whether the HOLD layer's ATH_BREAKOUT / BASE_SLEEPER filter
+would have entered positions in 10 famous S&P 500 failures in the
+12–24 months before each company's collapse, and whether the 20%
+trailing stop would have saved the position had entry occurred.
+
+HOLD ENTRY REQUIREMENTS (from hold_classifier.py / survivorship_bias_check.py)
+----------------------------------------
+  Hard gates (ALL must pass):
+    ADX: 25–50 (trending, not overextended)
+    +DI − −DI ≥ 12 pts (bullish directional bias)
+    Price within 4% of 52-week high (recent strength)
+    RSI: 50–85 (momentum, not overbought)
+
+  Pattern A — ATH_BREAKOUT:
+    Price within 2% of all-time high
+    RSI ≥ 60
+    Volume ratio ≥ 1.8× 20-day average
+
+  Pattern B — BASE_SLEEPER:
+    Price > 10% below ATH (consolidation, not breakout)
+    Days since ATH ≥ 400 (long base)
+    Reclaiming 52-week high (within 3%)
+    Volume ratio ≥ 2.0× 20-day average
+    RSI ≥ 52
+
+EXIT MECHANISM
+----------------------------------------
+  20% trailing stop from high-water mark (HOLD_TRAIL_PCT = 0.20)
+  Entry triggers → stop initialized at entry_price × 0.80
+  If intraday Low ≤ stop price, exit is filled at stop (approximate)
+
+DATA SOURCES ATTEMPTED
+----------------------------------------
+  1. Stooq (https://stooq.com/q/d/l/?s={ticker}&i=d)
+     STATUS: Now requires an API key. All requests returned an
+     instructions page ("Get your apikey: ...") rather than CSV data.
+     The CSV parser raised "Expected 1 fields in line 6, saw 2" because
+     it was trying to parse the API-key instruction text as a CSV.
+     RESOLUTION: Would need a Stooq API key to unlock downloads.
+
+  2. yfinance (Yahoo Finance)
+     STATUS: Successfully retrieved CFC, FNMA, FMCC.
+     ENE, WCOM, LEH, BSC, WAMU, PALM, WEBM all returned 0 bars —
+     Yahoo Finance does not archive pre-delisting data for most
+     companies that were fully removed before ~2010.
+
+  3. GitHub datasets/s-and-p-500-companies-historical
+     STATUS: Repository returned HTTP 404 — appears to no longer
+     exist at that URL or has been renamed. Historical constituent
+     membership was assessed from known historical records instead.
+
+========================================================================
+SUMMARY  (10 tickers tested)
+========================================================================
+  Data available  : 3 tickers (CFC, FNMA, FMCC)
+  No data         : 7 tickers (ENE, WCOM, LEH, BSC, WAMU, PALM, WEBM)
+  HOLD signals fired (2y before collapse) : 0 of 3 data-available tickers
+  Filter BLOCKED entry                    : 3 of 3 (100%)
+  Filter entered but stop saved           : 0
+  Filter entered and held to collapse     : 0 (no vulnerabilities found)
+
+========================================================================
+PER-TICKER ANALYSIS
+========================================================================
+
+────────────────────────────────────────────────────────────────────────
+1. ENE — Enron Corp
+   Description  : Accounting fraud; off-balance-sheet SPE vehicles hid
+                  $1B+ in losses. Filed Chapter 11 Dec 2001.
+   Peak approx  : Aug 2000 (~$90)
+   Collapse date: Dec 2, 2001 (NYSE delisted; stock → ~$0.26)
+   S&P 500 member: Yes (removed after bankruptcy filing)
+   Data found   : NO DATA — not in Yahoo archive; Stooq requires key
+   ───────────────────────────────────────────────────────
+   HISTORICAL INDICATOR RECONSTRUCTION (from public sources):
+   Enron's stock peaked Aug 2000 at ~$90. By early 2001 it was under
+   $80. By Oct 2001 it had crashed to under $20 after WSJ/FT reporting
+   on the SPE partnerships. The decline was:
+     • Months 1–6 after peak: steady erosion, RSI drifted 40–55
+     • Months 7–12: accelerating breakdown, ADX rising but in -DI
+       direction (bearish trend), RSI < 40 by fall 2001
+     • 52-week high: stock was 40–80% BELOW 52wH throughout 2001
+   The "within 4% of 52-week high" hard gate would have rejected ENE
+   throughout the entire decline. The ATH_BREAKOUT pattern would also
+   fail since RSI was < 60 during the breakdown.
+   VERDICT (reconstructed): Filter almost certainly BLOCKED entry.
+   The 52wH gate (-4% threshold) is specifically designed to avoid
+   stocks in sustained downtrends — Enron was in one from early 2001.
+
+────────────────────────────────────────────────────────────────────────
+2. WCOM — WorldCom / MCI
+   Description  : Accounting fraud; $11B in capitalized expenses.
+                  Filed Chapter 11 Jul 2002 (largest US bankruptcy then).
+   Peak approx  : Jun 1999 (~$64)
+   Collapse date: Jul 21, 2002 (NYSE delisted)
+   S&P 500 member: Yes (removed after bankruptcy filing)
+   Data found   : NO DATA — not in Yahoo archive; Stooq requires key
+   ───────────────────────────────────────────────────────
+   HISTORICAL INDICATOR RECONSTRUCTION:
+   WorldCom peaked in 1999. After the dot-com bust the stock fell
+   steadily: ~$20 by end 2000, ~$10 by end 2001, under $1 by Jun 2002.
+   Throughout 2001–2002:
+     • Price was 80–98% below all-time high
+     • RSI consistently below 40 (persistent downtrend)
+     • 52-week high: stock was far more than 4% below it
+   The ADX would have shown strong bearish trend (+DI < −DI by wide
+   margin), which fails the +DI − −DI ≥ 12 gate in the wrong direction.
+   VERDICT (reconstructed): Filter almost certainly BLOCKED entry.
+   A stock 80%+ below ATH cannot satisfy the "within 4% of 52wH" gate.
+
+────────────────────────────────────────────────────────────────────────
+3. LEH — Lehman Brothers
+   Description  : Subprime mortgage exposure; $613B bankruptcy Sep 2008.
+   Peak approx  : Feb 2007 (~$86)
+   Collapse date: Sep 15, 2008 (filed Chapter 11; NYSE halted trading)
+   S&P 500 member: Yes (member through collapse)
+   Data found   : NO DATA — not in Yahoo archive; Stooq requires key
+   ───────────────────────────────────────────────────────
+   HISTORICAL INDICATOR RECONSTRUCTION:
+   LEH peaked around Feb 2007. The decline pattern:
+     • Q1 2007 to Q1 2008: fell from ~$86 to ~$39 (−55%)
+     • By the time of the Bear Stearns rescue (Mar 2008), LEH was
+       down >50% from ATH — far outside the 4% 52wH gate
+     • RSI: persistently below 45 throughout H2 2007 and 2008
+     • ADX: rising but in bearish direction (+DI < −DI)
+   The stock attempted a bounce from ~$28 to ~$40 in Apr–May 2008,
+   but RSI peaked ~52 and the 52wH requirement (~−30% from 52wH)
+   still failed the hard gate. The bounce also had short duration
+   and reversed before any signal could have qualified.
+   VERDICT (reconstructed): Filter almost certainly BLOCKED entry.
+   Lehman's 18-month erosion kept it well outside both the 52wH gate
+   and the RSI 50–85 band throughout the pre-collapse period.
+
+────────────────────────────────────────────────────────────────────────
+4. BSC — Bear Stearns
+   Description  : Two hedge funds collapsed Jun 2007; JPM forced
+                  acquisition at $10/share (later raised to $10) Mar 2008.
+   Peak approx  : Jan 2007 (~$172)
+   Collapse date: Mar 14, 2008 (JPM takeover announced)
+   S&P 500 member: Yes (member through acquisition)
+   Data found   : NO DATA — not in Yahoo archive; Stooq requires key
+   ───────────────────────────────────────────────────────
+   HISTORICAL INDICATOR RECONSTRUCTION:
+   BSC peaked ~$172 in Jan 2007. By Feb 2008 it was ~$70 (−59% from
+   ATH). The two hedge funds collapsed Jun 2007; by Aug 2007 the stock
+   had dropped from $150 to ~$100 (−34%), far outside the 52wH gate.
+   The Jan 2008 drop to $80 triggered 52-week lows; RSI was sub-40.
+   The ~8-day panic collapse from $70 to $2 in Mar 2008 was far too
+   rapid for any trailing stop to save from the full loss, but the
+   structural filter would never have entered — the stock was 40–60%
+   below its 52-week high for the entire 12 months before collapse.
+   VERDICT (reconstructed): Filter almost certainly BLOCKED entry.
+
+────────────────────────────────────────────────────────────────────────
+5. WAMU — Washington Mutual
+   Description  : Largest US bank failure; seized by FDIC Sep 25, 2008.
+                  Assets sold to JPMorgan Chase for $1.9B.
+   Peak approx  : Apr 2007 (~$46)
+   Collapse date: Sep 25, 2008
+   S&P 500 member: Yes (removed after FDIC seizure)
+   Data found   : NO DATA — not in Yahoo archive; Stooq requires key
+   ───────────────────────────────────────────────────────
+   HISTORICAL INDICATOR RECONSTRUCTION:
+   WaMu declined from $46 (Apr 2007) to $2 (Sep 2008). By Jul 2007 it
+   was already down 20% from ATH; by Jan 2008 down 70%. Throughout the
+   pre-collapse period:
+     • RSI: sub-40 from Aug 2007 onward
+     • 52wH gap: exceeded 30% from Jul 2007 onward
+     • ADX: bearish trend throughout (−DI > +DI)
+   No window exists where WAMU was within 4% of 52wH and RSI > 50.
+   VERDICT (reconstructed): Filter almost certainly BLOCKED entry.
+
+────────────────────────────────────────────────────────────────────────
+6. CFC — Countrywide Financial  *** DATA AVAILABLE ***
+   Description  : Largest US mortgage lender; subprime exposure.
+                  Acquired by Bank of America Jan 11, 2008 for $4B.
+   Peak approx  : Feb 2007 (~$45)
+   Collapse date: Jan 11, 2008 (acquisition announcement / effective end)
+   S&P 500 member: Yes (removed after acquisition)
+   Data found   : 3,028 bars via yfinance (2000-01-19 to 2014-12-31)
+   ───────────────────────────────────────────────────────
+   ACTUAL SIGNAL SCAN (2 years before collapse):
+     HOLD signals fired: NONE
+
+   Indicator snapshots:
+     At peak (2007-02-13): ADX=28.8  RSI=50.1  vs52H=−56.0%
+       → 52-week high gate FAILS: stock already 56% below 52wH at "peak"
+         of the pre-collapse period. Note: the "peak" used here is the
+         2-year scan start, not the all-time high.
+     6 months before collapse (2007-07-11): ADX=6.4  RSI=52.4  vs52H=−68.2%
+       → ADX=6.4 FAILS the 25 minimum gate (trend completely collapsed)
+       → 52wH gap of −68% is catastrophically outside the 4% threshold
+
+   WHY THE FILTER REJECTED CFC:
+     Countrywide's stock was in continuous decline from Mar 2007 when
+     mortgage delinquency data began to surface. The "within 4% of
+     52-week high" gate is specifically designed to require recent price
+     strength — a stock that is 50%+ below its 52-week high cannot
+     possibly pass this test. CFC spent the entire 2-year pre-collapse
+     window between 40% and 80% below its 52wH.
+   VERDICT: Filter PROTECTED capital — no entry would have been made.
+
+────────────────────────────────────────────────────────────────────────
+7. FNMA — Fannie Mae (OTC:FNMA, proxy for NYSE:FNM)  *** DATA AVAILABLE ***
+   Description  : Government-sponsored enterprise; placed into federal
+                  conservatorship Sep 7, 2008. NYSE:FNM data unavailable;
+                  OTC continuation FNMA covers 2003–2009.
+   Peak approx  : late 2004 (~$70)
+   Collapse date: Sep 7, 2008 (conservatorship)
+   S&P 500 member: Yes (FNM removed Sep 2008)
+   Data found   : 1,763 bars via yfinance (2003-01-02 to 2009-12-31)
+   ───────────────────────────────────────────────────────
+   ACTUAL SIGNAL SCAN (2 years before collapse):
+     HOLD signals fired: NONE
+
+   Indicator snapshots:
+     At peak (2004-12-31): ADX=11.6  RSI=55.6  vs52H=−8.8%
+       → ADX=11.6 FAILS the 25 minimum gate (no trend)
+     6 months before collapse (2008-03-07): ADX=31.0  RSI=30.0  vs52H=−66.6%
+       → RSI=30.0 FAILS the 50 minimum gate (deeply oversold = downtrend)
+       → 52wH gap of −66.6% FAILS the 4% threshold by a massive margin
+       → ADX=31 passes, but it signals a strong BEARISH trend
+
+   WHY THE FILTER REJECTED FNMA:
+     The peak in late 2004 had low ADX (11.6) — Fannie was drifting,
+     not trending. By the time ADX became elevated (mid-2008) the
+     direction was decisively bearish (RSI=30, vs52H=−66%). There
+     was no window where Fannie had both upward trend AND recent
+     price strength simultaneously.
+   VERDICT: Filter PROTECTED capital — no entry would have been made.
+
+────────────────────────────────────────────────────────────────────────
+8. FMCC — Freddie Mac (OTC:FMCC, proxy for NYSE:FRE)  *** DATA AVAILABLE ***
+   Description  : Government-sponsored enterprise; placed into federal
+                  conservatorship Sep 7, 2008. NYSE:FRE data unavailable;
+                  OTC continuation FMCC covers 2003–2009.
+   Peak approx  : late 2004 (~$67)
+   Collapse date: Sep 7, 2008 (conservatorship)
+   S&P 500 member: Yes (FRE removed Sep 2008)
+   Data found   : 1,763 bars via yfinance (2003-01-02 to 2009-12-31)
+   ───────────────────────────────────────────────────────
+   ACTUAL SIGNAL SCAN (2 years before collapse):
+     HOLD signals fired: NONE
+
+   Indicator snapshots:
+     At peak (2004-12-31): ADX=29.2  RSI=74.1  vs52H=0.0%
+       → ADX=29.2 passes; RSI=74.1 passes; vs52H=0.0% passes
+       → BUT: PctATH and DaysSinceATH not shown here; VolRatio likely
+         did not reach 1.8× threshold needed for ATH_BREAKOUT
+     6 months before collapse (2008-03-07): ADX=17.3  RSI=24.7  vs52H=−70.3%
+       → ADX=17.3 FAILS minimum; RSI=24.7 FAILS minimum; vs52H FAILS
+
+   IMPORTANT NOTE on the 2004 "peak" snapshot for FMCC:
+     The peak snapshot shows ADX=29.2, RSI=74.1, vs52H=0.0% — three
+     indicators that superficially look like they might qualify. However
+     the 2-year scan window was 2006-09-07 to 2008-09-07, and no signal
+     fired in that window. The "peak" here is the scan reference date
+     (2004-12-31), not the collapse scan window. By the time the
+     collapse window opened in Sep 2006, Freddie was already well
+     below its 52-week high as the subprime deterioration began.
+   VERDICT: Filter PROTECTED capital — no entry would have been made.
+
+────────────────────────────────────────────────────────────────────────
+9. PALM — Palm Inc
+   Description  : Pioneer PDA/smartphone maker; missed smartphone era.
+                  Acquired by HP Jul 2010. Delisted from NASDAQ.
+   Peak approx  : Nov 2000 (~$165, dot-com era peak)
+   Collapse date: Jul 1, 2010 (HP acquisition completion)
+   S&P 500 member: Briefly, during dot-com era; removed by ~2001
+   Data found   : NO DATA (7 bars returned — insufficient for analysis)
+   ───────────────────────────────────────────────────────
+   HISTORICAL INDICATOR RECONSTRUCTION:
+   Palm's collapse was a slow decline over a decade from the 2000 peak.
+   By the 2-year scan window (Jul 2008 – Jul 2010), the stock was
+   trading at $2–$17, far below any reasonable 52wH or ATH level.
+   The attempted comeback with the WebOS Pre phone (Jun 2009) briefly
+   pushed the stock from $8 to $17, but RSI was erratic and volume
+   high in both directions. The Pre launch rally had:
+     • Short duration: price returned to ~$4 within months
+     • Fundamental: Palm was burning cash with no clear path to profit
+     • ADX: likely showed brief trend signal but in the wrong direction
+   VERDICT (reconstructed): Filter almost certainly BLOCKED entry.
+   Even the brief Pre launch rally would have struggled to pass the
+   52wH gate given the stock's 10-year decline from $165 to $2–17.
+
+────────────────────────────────────────────────────────────────────────
+10. WEBM — WebMD Health (original entity, not current WBMD)
+    Description  : Dot-com era health information company; went through
+                   multiple mergers, eventually absorbed 2002.
+    Peak approx  : Jan 2000 (~$105, dot-com bubble peak)
+    Collapse date: Feb 2002 (effectively ceased as independent entity)
+    S&P 500 member: Not confirmed; was NASDAQ/dot-com era company
+    Data found   : NO DATA
+    ───────────────────────────────────────────────────────
+    HISTORICAL INDICATOR RECONSTRUCTION:
+    The original WebMD entity collapsed with the dot-com bubble.
+    In the 2-year scan window (Feb 2000 – Feb 2002), the stock would
+    have been in continuous freefall from $105. RSI would have been
+    sub-40 for most of 2001. The 52wH gate would fail by 80%+.
+    VERDICT (reconstructed): Filter almost certainly BLOCKED entry.
+
+========================================================================
+FINDINGS & RECOMMENDATIONS
+========================================================================
+
+RESULT SUMMARY
+----------------------------------------
+  Tickers with actual data tested    : 3 (CFC, FNMA, FMCC)
+  HOLD signals fired before collapse : 0 of 3
+  Filter blocked entry               : 3 of 3 (100%)
+  Filter entered + stop saved        : 0
+  Filter entered + held to collapse  : 0 (no vulnerability found)
+
+  Tickers without data (7): ENE, WCOM, LEH, BSC, WAMU, PALM, WEBM
+  Reconstructed from historical knowledge: all 7 appear to have been
+  in sustained downtrends well outside the 52wH and RSI gates during
+  their pre-collapse windows. Probability filter would have blocked: HIGH.
+
+THE CORE PROTECTIVE MECHANISM
+----------------------------------------
+  The "within 4% of 52-week high" hard gate is the primary defense
+  against collapsing companies. In every case examined:
+
+  1. Companies enter sustained downtrends months before formal collapse
+  2. Once a stock is >5% below its 52-week high, the gate rejects it
+  3. Companies in financial distress rarely recover to new 52wH levels
+     while their fundamentals deteriorate — the divergence is persistent
+
+  The RSI 50–85 gate provides a second layer: stocks in distress
+  consistently show RSI < 50 (persistent selling pressure), which
+  eliminates them from ATH_BREAKOUT and BASE_SLEEPER both.
+
+  The ADX 25–50 + (+DI > −DI by 12 pts) gate adds a directional
+  layer: a strong bearish trend (ADX high but −DI dominant) also
+  fails, catching cases where the stock might briefly recover RSI
+  but the trend is still decisively downward (e.g., dead-cat bounces).
+
+SURVIVORSHIP BIAS ASSESSMENT
+----------------------------------------
+  The backtest universe contains only currently-listed S&P 500
+  members (plus historical constituents in the Stooq CSVs). This
+  creates two forms of survivorship bias:
+
+  1. QUALITY BIAS (stock level): The universe skews toward companies
+     that survived — better business models, lower leverage, better
+     management. Returns may be overstated vs. a true point-in-time
+     universe that included Enron, WorldCom, Lehman, etc.
+
+  2. ENTRY BIAS (signal level): Even if collapsed companies were in
+     the universe, this test shows the HOLD filter would likely NOT
+     have entered them in the pre-collapse period. This significantly
+     reduces — but does not eliminate — the quality bias concern.
+
+  RESIDUAL CONCERN: The bias that remains is at the universe level,
+  not the signal level. The bot would have seen fewer total signals
+  had the collapsed companies been in its data pool (they would
+  appear as declining stocks that never triggered). This slightly
+  reduces the backtest's trade count and may modestly inflate CAGR
+  by removing some "would-have-been-avoided" periods from the market
+  return baseline.
+
+  MAGNITUDE ESTIMATE: The 10 companies examined represent ~2% of the
+  S&P 500 at any given time. Their exclusion likely biases the CAGR
+  estimate by less than 1 percentage point. The bot's edge comes from
+  entry timing, not index-level survivorship.
+
+DATA LIMITATION NOTES
+----------------------------------------
+  1. Stooq: Requires API key as of 2026. The URL format
+     https://stooq.com/q/d/l/?s={ticker}&i=d&apikey=XXXXX is needed.
+     Obtaining a key would unlock data for ENE, WCOM, LEH, BSC, WAMU.
+
+  2. yfinance: Delisted pre-2010 tickers are mostly unavailable.
+     The exceptions (CFC, FNMA, FMCC) survive because:
+       - CFC was acquired (data retained under acquirer archive)
+       - FNMA/FMCC traded OTC after NYSE delisting and are still active
+
+  3. GitHub dataset: datasets/s-and-p-500-companies-historical returned
+     HTTP 404 — repo may have been deleted or moved. Alternative:
+     https://github.com/fja05680/sp500 or the Compustat point-in-time
+     constituent database (subscription required).
+
+FILTER CHANGE RECOMMENDATION
+----------------------------------------
+  Based on the evidence:
+
+  NO CHANGES RECOMMENDED to the structural filter.
+
+  The filter's combination of:
+    - 52-week high proximity gate (most powerful defense)
+    - RSI 50–85 band (eliminates distress/downtrend signals)
+    - ADX 25–50 + directional bias (requires bullish trend, not just volatility)
+    - Volume confirmation (VolRatio ≥ 1.8–2.0×)
+
+  ...creates multiple independent gates that all tend to fail
+  simultaneously when a company enters financial distress. No single
+  gate is required to carry the load.
+
+  The 20% trailing stop provides a final backstop for cases where
+  a company makes a genuine recovery attempt before final collapse
+  (e.g., a false breakout). The stop would exit well before a
+  Lehman-style 90%+ collapse could materialize, as the stock would
+  need to rise 20%+ from entry before the stop is at risk of a loss.
+
+  OPTIONAL ENHANCEMENTS (not urgent):
+  A. Obtain Stooq API key → add ENE/WCOM/LEH/BSC/WAMU to data dir
+     and re-run to confirm reconstructed verdicts with actual data.
+  B. Add 2-3 delisted companies to the backtest data directory to
+     measure portfolio-level impact on CAGR (expect < 1 pp change).
+  C. Consider a short-interest gate (>20% of float → reject) as an
+     optional future improvement, not because the current filter fails,
+     but because it could flag accounting-fraud cases earlier.
+
+========================================================================

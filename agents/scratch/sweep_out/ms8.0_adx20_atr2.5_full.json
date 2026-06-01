@@ -1,0 +1,20 @@
+{
+  "key": "ms8.0_adx20_atr2.5_full",
+  "params": {
+    "min_score": 8.0,
+    "adx_trend": 20,
+    "atr_mult": 2.5
+  },
+  "period": "full",
+  "metrics": {
+    "sharpe": 0.327,
+    "sortino": 0.327,
+    "cagr": 7.027,
+    "max_dd": 22.0,
+    "win_rate": 60.0,
+    "total_orders": 2739.0,
+    "pl_ratio": 0.92,
+    "psr": 0.391,
+    "net_profit": 446.816
+  }
+}

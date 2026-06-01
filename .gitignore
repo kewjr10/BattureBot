@@ -1,0 +1,68 @@
+# ============================================================
+# CREDENTIALS — never commit
+# (NOTE: git .gitignore does not support trailing inline comments;
+#  each pattern must be on its own line.)
+# ============================================================
+config.py
+# config_keyring.py — keyring loader, but contains a hardcoded QuantConnect API token
+config_keyring.py
+# schwab_tokens.json — live Schwab OAuth access/refresh/id tokens
+schwab_tokens.json
+.env
+
+# ============================================================
+# Market data — 314MB+ of Stooq CSVs; do NOT commit
+# data/ covers the runtime state files the plan enumerated:
+#   trade_log.jsonl, pending_exits.json, bp_encumbered.json,
+#   active_hedges.json, equity_log.csv, daily_review_*.txt
+# ============================================================
+data/
+
+# Stray runtime state files outside data/ (defensive)
+trade_log.jsonl
+pending_exits.json
+bp_encumbered.json
+active_hedges.json
+equity_log.csv
+
+# ============================================================
+# Generated backtest / diagnostic artifacts (not source)
+# ============================================================
+bt_spy_results/
+bt_results/
+qc_diagnose_out/
+
+# ============================================================
+# Runtime / logs
+# ============================================================
+*.log
+logs/
+!logs/.gitkeep
+
+# ============================================================
+# Python
+# ============================================================
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+venv/
+.venv/
+
+# Test / tooling caches
+.pytest_cache/
+pytest-cache-files-*/
+
+# Backup files
+*.bak
+*.bak_*
+
+# ============================================================
+# OS
+# ============================================================
+.DS_Store
+Thumbs.db

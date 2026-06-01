@@ -1,0 +1,18 @@
+Path fix applied: 2026-05-24
+
+FINDING: The path /sessions/vigilant-magical-bell/mnt/BattureBot/ does NOT exist in this bash environment.
+ACTUAL Linux bash path: /c/Users/kewjr/BattureBot (confirmed by listing files successfully)
+
+Changes made:
+1. work_queue.md
+   - Task 2 BASH_CMD: replaced Windows path + `python` with /c/Users/kewjr/BattureBot + python3
+   - Task 3 BASH_CMDs: replaced `cd /d C:\Users\kewjr\BattureBot && python` with `cd /c/Users/kewjr/BattureBot && python3`
+
+2. SKILL.md (batture-work-queue-runner)
+   - Added explicit note that Bash tool uses /c/Users/kewjr/BattureBot (Linux path)
+   - Read/Write/Edit tools still use Windows path C:\Users\kewjr\BattureBot\
+   - Added reminder to use python3 not python in BASH_CMDs
+
+Verification:
+  ls /c/Users/kewjr/BattureBot -> SUCCESS (directory found, files listed)
+  ls /sessions/vigilant-magical-bell/mnt/BattureBot/ -> FAILED (path does not exist)

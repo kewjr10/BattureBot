@@ -1,0 +1,20 @@
+{
+  "key": "ms7.5_adx25_atr2.0_full",
+  "params": {
+    "min_score": 7.5,
+    "adx_trend": 25,
+    "atr_mult": 2.0
+  },
+  "period": "full",
+  "metrics": {
+    "sharpe": 0.352,
+    "sortino": 0.349,
+    "cagr": 7.337,
+    "max_dd": 19.2,
+    "win_rate": 59.0,
+    "total_orders": 2793.0,
+    "pl_ratio": 0.96,
+    "psr": 0.615,
+    "net_profit": 487.906
+  }
+}

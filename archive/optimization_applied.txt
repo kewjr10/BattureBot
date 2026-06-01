@@ -1,0 +1,23 @@
+## Task 2: Apply Claude optimization tips
+Run: 2026-05-25
+
+READ_FILE: C:\Users\kewjr\BattureBot\claude_optimization_tips.md
+Result: SUCCESS -- file read (506 lines)
+
+BASH_CMD: python3 -c "... open settings.json ..."
+Result: FileNotFoundError -- /sessions/vigilant-magical-bell/mnt/.claude/settings.json not found
+Note: settings.json does not exist in this session's sandbox mount. This is expected --
+      the .claude directory lives in the user's APPDATA, not the BattureBot folder.
+
+Key optimization tips applicable to BattureBot sessions:
+1. CLAUDE.md: Keep under 200 lines, add rules only when Claude makes recurring mistakes
+2. Context compaction: set CLAUDE_CODE_AUTO_COMPACT_WINDOW=70 for earlier compaction
+3. Subagent model: set CLAUDE_CODE_SUBAGENT_MODEL=claude-sonnet-4-6 for cost control
+4. Token efficiency: use @ file references to skip Claude's search phase
+5. Session hygiene: start fresh sessions instead of grinding degraded ones
+6. Hook pattern: PostToolUse auto-format + PreToolUse block destructive commands
+7. ultrathink: use for hard architecture/debugging prompts (burns tokens, use selectively)
+8. Test loop: always give Claude a test command -- produces 2-3x quality improvement
+
+No settings.json changes applied (file not found in sandbox). Apply manually if desired:
+  Path: C:\Users\kewjr\AppData\Roaming\Claude\settings.json (or .claude\settings.json)

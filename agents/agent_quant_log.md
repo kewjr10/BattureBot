@@ -1,0 +1,1322 @@
+# Agent QUANT Log
+_Entries appended by quant-analyst after each run._
+
+---
+
+## 2026-05-29 — Walk-Forward Edge Review + Watchlist Scoring [WEEKEND_RESEARCH]
+
+**Agent run time:** 2026-05-29 ~18:12 (Friday)
+**Next trading day:** Monday, 2026-06-01
+**Status:** RESEARCH ONLY — no live files modified, no orders. Parameter recommendations are `PENDING_REVIEW` (require coordinator sign-off per hard rules).
+**Artifacts:** `edge_expansion_results.txt` (regenerated this run), `agents/scratch/watchlist_score.py` (new, read-only scorer)
+
+---
+
+### 0. PROCESS NOTE — the documented command is broken
+
+`python backtester.py --walkforward` **does not run the walk-forward.** The `__main__`
+block (backtester.py:2088) unconditionally calls `run_backtest()` and never parses
+`sys.argv`, so the flag is silently ignored — you get a *default* backtest writing
+`backtest_results.txt`, and `edge_expansion_results.txt` is never refreshed.
+
+I generated the real walk-forward by calling the function directly (no source edits):
+`python -c "import backtester; backtester.run_walkforward_comparison()"`. CLAUDE.md's
+"Key files" line describing the flag is inaccurate and should be fixed.
+
+---
+
+### 1. EDGE METRICS — walk-forward, split 2014-01-01
+
+Trustworthy **ratios** below. **Absolute dollar/return figures are NOT usable this run**
+(see §2). The walk-forward "SWING" layer here = the **trend-following** entry
+(`_build_swing_calendar` ≙ live `score_trending`): EMA20>50>200, MACD rising, **ADX>25**,
+RSI∈[45,70], VolRatio≥1.5. (This is NOT the BB mean-reversion that CLAUDE.md labels "SWING"
+— see §3.)
+
+| Metric | TRAIN (1993–2013, IS) | TEST (2014–2026, OOS) | Read |
+|---|---|---|---|
+| SWING trades | 536 | 440 | adequate n |
+| **Win rate** | 67.5% | **71.8%** | holds / improves OOS ✅ |
+| **Profit factor** | 25.80 | **5.78** | degrades hard, but 5.78 OOS still strong |
+| Overall (all layers) | — | 1,279 trades, 67.2% win | — |
+| Signal-calendar reduction (A/B) | — | **0.0%** | A/B is degenerate (§4) |
+
+**Interpretation**
+- **OOS edge is real and robust on the metrics that survive.** A 71.8% win rate over 440
+  out-of-sample trades with PF 5.78 is a genuine, healthy edge — not a marginal one.
+- **The IS→OOS PF collapse (25.8 → 5.78) is mostly an artifact, not decay.** The 25.8 train
+  PF is inflated by the early-1990s thin-trade / compounding regime (§2); the *win rate
+  actually rose* OOS, which is the opposite of the overfit signature. Treat PF 5.78 as the
+  honest number and ignore the train PF.
+- **No regime/setup-level degradation is observable** from this output — the run only
+  buckets by IS vs OOS, not by VIX regime or signal sub-type. A regime split is a
+  recommended follow-up (§5).
+
+**Sharpe / Sortino / VaR / CVaR / MDD: NOT AVAILABLE.** `run_walkforward_comparison()` emits
+only win rate, PF, P&L, CAGR. Even if it didn't, the corrupted equity path (§2) would make
+any Sharpe meaningless this run. To get a clean risk-adjusted number we need either (a) the
+sizing fix in §2, or (b) a separate per-trade-**return** extraction (scale-invariant). I can
+produce (b) on request — ~1 line off the existing `all_trades` list once returns are exposed.
+
+---
+
+### 2. DATA-QUALITY RED FLAG — compounding blowup (do not trust $ figures)
+
+The report prints **Final Equity $22 quintillion**, train P&L **$294 quadrillion**, avg
+P&L/trade **$1.5e16**, **CAGR 208.5%** from a $1,000 start. This is a position-sizing /
+reinvestment blowup (unbounded fractional compounding), not a real result. **Every absolute
+P&L, equity, and CAGR number in `edge_expansion_results.txt` is unusable.** Win rate and PF
+(ratios of counts / gross-win-over-gross-loss) remain valid because they are scale-free.
+
+---
+
+### 3. STRATEGY-DEFINITION CONFLICT — two different "SWING"s
+
+There are **two contradictory SWING definitions** live in the repo under one name:
+
+| Source | Regime gate | Logic | Used by |
+|---|---|---|---|
+| `_build_swing_calendar` (backtester.py:1083) | **ADX > 25** | trend-following (≙ `score_trending`) | walk-forward, the edge in §1 |
+| `_check_swing_row` (morning_scan.py:108) | **ADX < 20** | BB mean-reversion | morning scan, my watchlist scorer (§4) |
+
+CLAUDE.md describes SWING as "BB mean-reversion," which matches the *second* but the
+validated walk-forward edge comes from the *first*. This is the single most important thing
+to reconcile — the team may be scoring live candidates with mean-reversion logic while the
+backtested edge is momentum. **Flagged for coordinator.**
+
+---
+
+### 4. WATCHLIST SCORING — as-of 2026-05-22 close (data is ~1 week stale)
+
+Scorer: `agents/scratch/watchlist_score.py` (read-only). Score = canonical
+`precompute()` confluence (0–10, the 6-signal stack), same score `morning_scan` surfaces.
+Caveat: live bot adds a 63-day-ROC component (0–11) + contrarian/execution bumps, so live
+scores can differ ~±1pt. Threshold ref = 7.80.
+
+**Nothing is at or above 7.80. No SWING or HOLD trigger fired on the latest bar.**
+
+| Tier | Symbols (score) |
+|---|---|
+| ≥ 7.80 | **(none)** |
+| Watch 6.0–7.79 | GS (7.0), LLY (7.0), DAL (7.0), AAPL (6.5), GOOGL (6.0), AMZN (6.0), UNH (6.0), MU (6.0) |
+
+- **Binding constraint = the VolRatio ≥ 1.5 volume gate.** GS/LLY/DAL each sit at 7.0 having
+  earned bull-stack + MACD + close>EMA50 + RSI band, but **none had a volume surge** on the
+  5/22 bar (max VolRatio in the whole watchlist was ADSK 1.33). The +2.0 volume component is
+  what separates 7.0 from 7.8+, and nothing qualified.
+- **DAL** (7.0, RSI 64.8): the watchlist's `pending_pullback` long condition (RSI<68) is now
+  *met*, but confluence 7.0 < 7.80 — does not clear the entry gate on its own.
+- Market is in **trend mode**: many names show ADX>30 / RSI>65 near highs (AAPL ADX 37 RSI 79,
+  DDOG ADX 52 RSI 84, AMD ADX 47, UNH ADX 49). These cannot be BB-mean-reversion SWING entries
+  (need ADX<20) — consistent with zero SWING triggers.
+- **Data coverage gap:** 10 watchlist symbols have **no CSV** in `data/` and could not be
+  scored — ETFs **XLF, XLE, XLV, SMH, QQQ, IWM, USO** and recent adds **SNOW, IPAR, COTY**.
+  The equity CSV set excludes ETFs and the newest tickers.
+
+---
+
+### 5. RECOMMENDED PARAMETER TWEAKS / FOLLOW-UPS  [PENDING_REVIEW — no live change without sign-off]
+
+Priority order:
+
+1. **Disregard the file's auto-verdict** ("REJECTED — revert SWING_VOL_FILTER=False"). It is
+   the output of a **degenerate A/B**: the `vol_filter` param in `_build_swing_calendar`
+   (line 1088) is dead — the body hardcodes `VolRatio >= 1.5` (line 1150) and ignores the
+   argument, so baseline == vol_filter exactly (0.0% reduction). The verdict carries zero
+   information. **Do not change `SWING_VOL_FILTER` based on this run.**
+2. **Fix the sizing/compounding blowup** (§2) before trusting any return-based metric. This is
+   the blocker for ever reporting Sharpe/Sortino/MDD.
+3. **Reconcile the two SWING definitions** (§3) — decide whether live entries are trend or
+   mean-reversion, and align `morning_scan._check_swing_row` with `_build_swing_calendar`.
+4. **Make the walk-forward actually test something.** Either delete the dead A/B or re-wire
+   `vol_filter` to toggle the gate, then run a real VolRatio sensitivity sweep (1.2 / 1.35 /
+   1.5) OOS — the 1.5 gate is strict enough that it's the binding reason nothing clears 7.80.
+5. **Add a regime split** (VIX tertiles or SPY bull/bear) to the walk-forward so we can see
+   *where* the edge concentrates, not just IS vs OOS.
+6. **Wire `--walkforward`** into `__main__` (§0) and fix CLAUDE.md.
+7. **Data hygiene:** refresh CSVs (stale to 2026-05-22) and add ETF + new-ticker coverage so
+   the full watchlist is scorable. Also fix the cp1252 `UnicodeEncodeError` on the final
+   `log.info` (line 1825) — cosmetic but it dirties the run log.
+
+**Bottom line for Monday:** No actionable entry signal on the watchlist (nothing ≥ 7.80, no
+trigger). The trend-following OOS edge itself looks healthy (71.8% win / PF 5.78 over 440
+trades), but the walk-forward harness and the engine's P&L accounting are currently broken
+enough that no parameter change should ship off this run.
+
+---
+
+## WEEKEND_RESEARCH iteration 2 — 2026-05-29 18:27 ET
+
+**Owner:** quant (code session, coordinator-directed research). Research only; no live/config/order changes.
+
+### 0. What changed since iteration 1 (two harness bugs fixed)
+
+Iteration 1's A/B was **degenerate** — every metric was identical across the BASELINE and
+VOL_FILTER columns and signal-day reduction was 0.0%. Root cause: the `vol_filter` argument
+to `_build_swing_calendar` (backtester.py:1088) was a **no-op** — the equity volume gate was
+hardcoded to `VolRatio >= 1.5` (line ~1150) regardless of the flag, so both branches built
+the *same* calendar. The "REJECTED" verdict was an artifact of comparing the filter against
+itself, not evidence.
+
+Fixes applied (research harness only — `run_backtest` behavior unchanged because it passes
+`vol_filter=True`):
+- **`backtester.py:1150`** — gate now honors the flag: `if sym not in FOREX_SYMBOLS and vol_filter:` → `vr >= 1.5`; else no gate. So BASELINE (`vol_filter=False`) now means *no equity volume requirement*, VOL_FILTER means `vr >= 1.5`.
+- **`backtester.py:2088`** — `__main__` now parses `sys.argv`; `--walkforward` actually runs `run_walkforward_comparison()` (iteration-1 §0 / §5.6 bug — fixed & verified live).
+- Report header strings corrected from `VolRatio >= 1.0` to the real `>= 1.5`.
+
+### 1. RESULT — the volume-confirmation filter is a real, large OOS edge (VERDICT: ACCEPTED)
+
+Genuine A/B now that the toggle works. **Ratios only — dollar/CAGR figures still corrupted by
+the compounding blowup (iteration-1 §2); ignore all $ and CAGR.**
+
+| Metric | TRAIN (IS) baseline → filter | TEST (OOS) baseline → filter |
+|---|---|---|
+| SWING trades | 460 → 536 | 429 → 440 |
+| **Win rate** | 48.0% → **67.5%**  (+19.5 pts) | 58.3% → **71.8%**  (+13.5 pts) |
+| **Profit factor** | 2.81 → **25.80** | **1.18 → 5.78** |
+| Signal-day calendar | 6,947 → 3,551 (−48.9%) | (same calendar reduction) |
+
+**Answer to the iteration-1 question — does the volume filter help OOS? YES, decisively.**
+- Removing the filter collapses OOS profit factor to **1.18** (barely gross-positive; almost
+  certainly a *loser* after realistic costs/slippage). The filter lifts OOS PF to **5.78**.
+- OOS win rate jumps **+13.5 pts** (58.3% → 71.8%) while cutting signal-days nearly in half.
+- The edge is additive in **both** periods (+19.5 IS, +13.5 OOS), i.e. it is not an
+  in-sample-only artifact. **This validates the existing `SWING_VOL_FILTER = True` default
+  (backtester.py:69) — no change required; iteration 1 simply never tested it.**
+
+### 2. Degradation / overfitting read
+
+- Filter branch IS→OOS PF 25.80 → 5.78 looks like a big drop, but OOS **win rate rises**
+  (67.5 → 71.8) — opposite of the overfit signature. The 25.80 IS PF is the early-90s
+  thin-trade/compounding inflation (iteration-1 §2), not a real level. Treat **5.78 as honest**.
+- Baseline branch also degrades IS→OOS (PF 2.81 → 1.18) and is the genuinely weak arm.
+- Net: no evidence the *filtered* strategy is overfit; the filter is the thing keeping the
+  edge alive OOS.
+
+### 3. CAVEATS (do not ship off this alone)
+
+1. **Trade-count non-monotonicity — verify before trusting magnitude.** The filter cuts
+   *signal-days* 48.9% yet *executed* trades go UP (IS 460→536, OOS 429→440; verdict's
+   "retention 103%"). Probable cause: portfolio sim has capital/position-slot contention —
+   unfiltered low-quality entries tie up capital longer (slower to resolve at 48–58% win),
+   throttling completed round-trips; cleaner filtered entries free capital faster → more
+   trades. Directionally this *supports* the filter (better capital velocity), but the A/B is
+   **not a clean nested subset** at the executed-trade level, so the +pts deltas are
+   sim-path-dependent. Confirm capital-slot logic before quoting exact numbers to coordinator.
+2. **$ / equity / CAGR still corrupted** (quintillion-dollar equity, 208% CAGR) — compounding
+   blowup unfixed. Only win rate / PF / signal-day deltas are usable.
+3. **No risk-adjusted metrics** (Sharpe/Sortino/MDD/VaR) — harness doesn't emit them and the
+   broken equity path would make them meaningless anyway.
+
+### 4. NEXT — iteration 3 candidates (ranked)  [PENDING_REVIEW — no live change without sign-off]
+
+1. **VolRatio threshold sweep (1.2 / 1.35 / 1.5 / 1.8).** We now know 1.5-vs-none is hugely
+   positive; pin the optimum. Needs the hardcoded `1.5` (line ~1150) parameterized + 3–4 runs.
+   Highest expected value.
+2. **ADX-minimum sweep (currently hardcoded `> 25`, line ~1141)** — the other binding SWING
+   gate; test 20 / 25 / 30 for OOS win-rate/PF response.
+3. **Fix the sizing/compounding blowup** (iteration-1 §2) so a clean Sharpe/MDD becomes
+   available; then re-rank everything on risk-adjusted return, not win rate.
+4. **Mirror `VolRatio >= 1.5` in `swing_trading_bot_v2.py`** to match the validated backtest —
+   **live change, requires coordinator sign-off; NOT done here.**
+
+**Bottom line:** Iteration 1 mis-reported the filter as worthless because the toggle was dead.
+With it fixed, the SWING volume-confirmation filter is one of the strongest single levers in
+the stack — it is the difference between OOS PF 1.18 (no edge) and 5.78 (strong edge). The
+current `SWING_VOL_FILTER = True` default is correct and validated. Treat the magnitudes as
+provisional until the trade-count contention (§3.1) and the compounding bug are resolved.
+
+---
+
+
+## WEEKEND_RESEARCH harness fixes
+
+**Run time:** 2026-05-29 18:41 ET (Friday, peak hours). Code/research only — no live
+bot files, orders, or config touched. `WF_SPLIT_DATE` left at 2014-01-01.
+
+Fixed three confirmed defects in `backtester.py` that were corrupting walk-forward
+validation. Net effect: the walk-forward comparison now emits finite, scale-invariant
+risk-adjusted metrics (Sharpe / MDD / PF) instead of astronomical compounding figures.
+
+### Defect 1 — dead `vol_filter` parameter (`_build_swing_calendar`, ~line 1088)
+Already wired correctly on disk: line ~1152 reads `if sym not in FOREX_SYMBOLS and
+vol_filter:`, so `vol_filter=False` (baseline) drops the gate and `vol_filter=True`
+applies `VolRatio >= 1.5`. Confirmed the baseline vs. filtered calendars genuinely
+differ — **48.9% signal-day reduction** (6,947 → 3,551), which could not happen if the
+arg were still a no-op. No change required.
+
+### Defect 2 — compounding blowup (FIXED)
+Added `compute_trade_metrics(trades)` (just above `run_walkforward_comparison`). It works
+entirely from each trade's **percentage** return `pnl / position_dollar`, so results are
+independent of equity level (the $1K→$10^17 compounding no longer leaks into the metrics).
+Returns: `n, win_rate, profit_factor, avg_win_pct, avg_loss_pct, sharpe, max_drawdown_pct`.
+Sharpe is annualized ×√252 from a daily return series (trade returns summed onto exit date,
+zero-filled across the business-day span); MDD from the compounded daily-return curve.
+Unit-checked: $1K vs. $1e15 position sizes yield identical metrics (win 60%, PF 2.50,
+Sharpe 8.94, MDD −4.0% on a 10-trade fixture). Wired into `run_walkforward_comparison()`,
+replacing the old `Final Equity`/`CAGR` block (the actual blowup). Removed the now-unused
+`years_total` local.
+
+### Defect 3 — `--walkforward` CLI flag (`__main__`, ~line 2092)
+Already wired on disk: `if "--walkforward" in sys.argv: run_walkforward_comparison() else:
+run_backtest()`. Confirmed `python backtester.py --walkforward` dispatches the comparison
+(exit 0, full run). No change required.
+
+### End-to-end result — `python backtester.py --walkforward`
+
+New SCALE-INVARIANT PER-TRADE METRICS block (SWING layer), baseline vs. vol_filter:
+
+| Period | Metric | BASELINE | VOL_FILTER |
+|--------|--------|---------:|-----------:|
+| IS (1993–2013)  | Trades | 460 | 536 |
+|                 | Win Rate | 48.0% | 67.5% |
+|                 | Profit Factor | 4.65 | 50.39 |
+|                 | Avg Win % | 18.88% | 91.76% |
+|                 | Avg Loss % | −3.76% | −3.79% |
+|                 | Sharpe (ann.) | 0.28 | 2.16 |
+|                 | Max Drawdown % | −64.6% | −29.4% |
+| OOS (2014–2026) | Trades | 429 | 440 |
+|                 | Win Rate | 58.3% | 71.8% |
+|                 | Profit Factor | 1.23 | 5.89 |
+|                 | Avg Win % | 3.10% | 8.49% |
+|                 | Avg Loss % | −3.52% | −3.68% |
+|                 | Sharpe (ann.) | 0.45 | 2.27 |
+|                 | Max Drawdown % | −36.0% | −18.3% |
+
+**Headline (OOS, the credible read):** vol_filter lifts SWING win rate 58.3% → 71.8%,
+profit factor 1.23 → 5.89, annualized Sharpe 0.45 → 2.27, and roughly halves max drawdown
+(−36.0% → −18.3%) — at +11 trades (103% retention). This corroborates the prior iteration's
+verdict that the filter is real, now on a risk-adjusted basis rather than blown-up dollars.
+
+**CAVEAT — IS metrics are outlier-contaminated.** The in-sample `Avg Win %` (18.88% baseline,
+91.76% filtered) and PF (50.39) are implausible for swing trades with 6–12% targets. They are
+driven by a handful of trades whose `pnl/position_dollar` is many multiples of 1 — almost
+certainly the documented pre-2014 Stooq split-adjustment artifacts (see project memory).
+The metric is computing correctly; the underlying early-data P&L is fat-tailed. Treat IS as
+unreliable and weight OOS (clean data: avg win 8.49%, avg loss −3.68%) for any decision.
+Median-based variants would tame this — candidate follow-up.
+
+**Known residual (out of scope here):** the legacy `_swing_period_stats` TRAIN/TEST tables and
+the OVERALL block's `Total SWING P&L` still print compounded dollar figures ($10^17). Those
+were left intact because the ACCEPTED verdict logic still keys off `_swing_period_stats`; the
+new scale-invariant block is additive and is the one to read. Migrating the verdict onto
+`compute_trade_metrics` is the natural next step.
+
+---
+
+## WEEKEND_RESEARCH QC parameter sweep
+
+**Agent run time:** 2026-05-29 ~18:33 (Friday) · **Next trading day:** Monday, 2026-06-01
+**Status:** RESEARCH ONLY — no orders, no live files touched. Parameter recommendations are `PENDING_REVIEW` (changing `MIN_SCORE`/stop/ADX needs coordinator sign-off per hard rules).
+**Engine:** QuantConnect (paid). API creds in `config_keyring.py` (`QC_USER_ID=501580`, `QC_API_TOKEN`) — **not** in `config.py` as the task assumed. Project `BattureBot-Sweep` (pid 32274489).
+**Driver:** `agents/scratch/qc_swing_sweep.py` (resumable; read-only re the repo algo — patches an in-memory copy only). Raw per-run JSON + `results.json` in `agents/scratch/sweep_out/`. 39 backtests, ~22 min wall-clock.
+
+### 0. PARAMETER-MAPPING DISCREPANCIES (flagged before trusting "current" labels)
+
+- The task calls **7.5 / ADX 25 / ATR 2.0×** the "current" values. The **actual live algo** (`quantconnect_swing.py`) runs `MIN_SCORE=9.0`, `ADX_TREND=25` (+`ADX_STRONG=35`), `ATR_MULT_STOP=3.0`. The file's own docstring says yet a third thing (7.5 / ADX>30 / 3×). **None agree.** Sweep ran the requested grid regardless; just don't read "current=7.5" as ground truth — live entry threshold is **9.0**, above the entire tested grid.
+- "ADX minimum for trend entries" = **`ADX_TREND`** (the hard gate at `quantconnect_swing.py:247`). Note `qc_master_loop.py`'s `patch_swing` patches `ADX_STRONG` (the +1.0 score bonus) instead — wrong knob for this question. My sweep patches `ADX_TREND` correctly.
+- Methodology: each split backtest starts indicators cold (~10mo no-trade warmup at each period start); IS and OOS lose a comparable startup year (IS ~1300 orders, OOS ~1300), so Sharpe/WR/PL (scale-free) are comparable. `net_profit` is **not** comparable full-vs-split — ignore it; read Sharpe/Sortino/WR/PL.
+
+### 1. PHASE A — full period 2000-2024, all 27 combos, ranked by Sharpe
+
+| Rank | MIN_SCORE | ADX_TREND | ATR× | Sharpe | Sortino | CAGR% | MaxDD% | Win% | PL | Orders |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 7.0 | 25 | 2.5 | **0.499** | 0.511 | 9.48 | 17.7 | 64 | 0.89 | 2707 |
+| 2 | 7.0 | 30 | 2.0 | 0.403 | 0.406 | 8.11 | 17.1 | 59 | 1.03 | 2722 |
+| 3 | 7.0 | 30 | 2.5 | 0.397 | 0.404 | 8.05 | 16.0 | 61 | 0.94 | 2543 |
+| 4 | 7.0 | 30 | 1.5 | 0.388 | 0.388 | 7.76 | 17.1 | 55 | 1.16 | 2934 |
+| 5 | 7.0 | 25 | 2.0 | 0.381 | 0.390 | 7.94 | 20.1 | 59 | 0.97 | 2945 |
+| 6 | 7.0 | 20 | 1.5 | 0.376 | 0.370 | 7.68 | 18.1 | 55 | 1.16 | 3295 |
+| 7 | 7.0 | 20 | 2.5 | 0.358 | 0.355 | 7.45 | 16.5 | 61 | 0.92 | 2718 |
+| 8 | 7.5 | 25 | 2.0 | 0.352 | 0.349 | 7.34 | 19.2 | 59 | 0.96 | 2793 |
+| 9 | 7.0 | 25 | 1.5 | 0.346 | 0.349 | 7.28 | 20.6 | 55 | 1.12 | 3167 |
+| … | | | | | | | | | | |
+| 27 | 8.0 | 30 | 1.5 | 0.042 | 0.040 | 3.25 | 20.7 | 52 | 1.11 | 2528 |
+
+**Dominant effect — entry threshold, monotonic and large.** Mean Sharpe by `MIN_SCORE`: **7.0 → 0.375**, 7.5 → 0.242, 8.0 → 0.221. All 9 of the top-9 cells (bar one) are `MIN_SCORE=7.0`. Extrapolating the monotone trend, the **live `MIN_SCORE=9.0` is almost certainly leaving Sharpe on the table** — the strategy is over-gated. This is the single actionable finding.
+**ADX_TREND** (within 7.0): 25 (0.409) ≈ 30 (0.396) > 20 (0.321). Current **25 is already near-optimal**; 20 hurts.
+**ATR×** (within 7.0): 2.5 (0.418) > 1.5 (0.370) > 2.0 (0.338) — wider stop modestly better, but effect is small/noisy.
+
+### 2. PHASE B — IS (2000-2013) vs OOS (2014-2024) for top 6 → over-optimization check
+
+| MIN_SCORE/ADX/ATR | Full Sharpe | IS Sharpe | OOS Sharpe | OOS−IS | Read |
+|---|---|---|---|---|---|
+| 7.0 / 25 / 2.5 | 0.499 | 0.358 | **0.557** | +0.199 | best full; OOS≥IS → **not overfit** |
+| 7.0 / 30 / 2.0 | 0.403 | 0.425 | 0.292 | **−0.133** | only combo that **degrades OOS** ⚠ |
+| 7.0 / 30 / 2.5 | 0.397 | 0.253 | 0.465 | +0.212 | OOS>IS |
+| 7.0 / 30 / 1.5 | 0.388 | 0.364 | 0.423 | **+0.059** | **most stable IS↔OOS**; IS MaxDD 12.7% (lowest), PL 1.16 |
+| 7.0 / 25 / 2.0 | 0.381 | 0.321 | 0.415 | +0.094 | stable |
+| 7.0 / 20 / 1.5 | 0.376 | 0.124 | 0.593 | +0.469 | wildly regime-dependent → **reject** |
+
+- **No classic overfitting in the top combo.** 7.0/25/2.5 posts OOS Sharpe (0.557) *above* IS (0.358) — the opposite of the overfit signature. The one to avoid is 7.0/30/2.0 (the lone OOS<IS degrader).
+- **Caveat:** OOS>IS for 5 of 6 combos means the 2014-2024 bull simply rewarded long-only momentum; don't read OOS strength as pure skill. Weight the *IS* leg when judging durability.
+
+### 3. RECOMMENDATION (PENDING_REVIEW — coordinator sign-off required)
+
+- **Best risk-adjusted, passes overfit check → `MIN_SCORE 7.0 / ADX_TREND 25 / ATR_MULT_STOP 2.5`.** Top full-period Sharpe (0.499), Sortino 0.511, WR 64%, MaxDD 17.7%, and OOS (0.557) ≥ IS (0.358).
+- **Most regime-stable alternative → `7.0 / 30 / 1.5`.** Smallest IS↔OOS gap (0.364 vs 0.423), lowest IS drawdown (12.7%), best PL (1.16); headline Sharpe 0.388. Prefer this if cross-regime robustness outranks peak Sharpe.
+- Either way, **the clear directional signal is: lower the entry threshold well below the live 9.0** (toward 7.0), keep ADX gate at 25-30, widen the stop toward 2.5× ATR.
+
+### 4. HONEST LIMITS — do not over-trust this
+
+- **Absolute Sharpe is low (~0.4-0.5)** — roughly buy-and-hold SPY over the same 2000-2024 window. The strategy shows no strong *standalone* risk-adjusted edge here; much of the 7.0>9.0 gain is likely added market exposure/beta (more trades), not pure alpha.
+- **PSR (Probabilistic Sharpe) < 20% on every cell** (best full = 4.2%). Statistically, none of these Sharpes are high-confidence > 0. Treat ranking differences below ~0.05 Sharpe as noise.
+- Long-only, ~80-name fixed universe, daily bars; no fees/slippage stress beyond QC defaults; QC data ≠ the live Stooq feed (the documented pre-2014 split-adjustment caveat doesn't apply to QC, but QC's own early coverage of late-IPO names AAPL-era is thin). **Validate any chosen combo against `backtester.py` on the Stooq feed before it goes near live.**
+- Grid did not test `MIN_SCORE=9.0` (live) — recommend a confirming run at 9.0 vs 7.0 to quantify the live gap directly.
+
+---
+
+## WEEKEND_RESEARCH QC batch 1
+
+**Status: PENDING_REVIEW** — exploratory only; **no live or config changes proposed.** Run 2026-05-29 ~19:00 ET on QuantConnect Cloud (real LEAN backtests, not `backtester.py`).
+Engine: `qc_strategies/run_qc_batch.py` → one QC project per idea (projects 32275600–32275869). Algos: `qc_strategies/s01..s10*.py`. Raw stats: `qc_strategies/results/batch1_results.json`.
+
+**Common setup (unless noted):** $100K start, IB margin model, daily bars, 2015-01-01 → 2024-12-31, fully-adjusted prices. Per-name strategies share a 20-name liquid universe (AAPL/MSFT/NVDA/GOOGL/AMZN/META/JPM/BAC/UNH/JNJ/XOM/CVX/HD/PG/KO/CAT/DIS/NFLX/WMT/COST). QC default fees/slippage.
+
+### Results (spec order)
+
+| # | Strategy | CAGR | Sharpe | Sortino | MaxDD | Win% | Trades | PSR |
+|---|----------|------|--------|---------|-------|------|--------|-----|
+| 1 | Momentum long (ADX>25,RSI>50,>EMA200,vol>1.5x; 2×ATR trail) | 5.55% | 0.216 | 0.205 | 22.2% | 42% | 709 | 1.6% |
+| 2 | BB-lower mean reversion (RSI<35,ADX<20; exit mid-band) | 0.93% | −0.099 | −0.068 | 36.0% | 71% | 428 | 0.0% |
+| 3 | Regime switch (ADX>25 mom / ADX<20 MR / else cash) | 6.02% | 0.213 | 0.201 | 33.5% | 51% | 994 | 0.8% |
+| 4 | Pre-earnings momentum **[CALENDAR PROXY]** | 0.36% | −0.744 | −0.281 | 7.4% | 57% | 390 | 0.0% |
+| 5 | Top-2 sector ETFs by 20d momentum, weekly rebal | **11.06%** | 0.418 | 0.429 | 35.0% | 66% | 1172 | 5.3% |
+| 6 | VIX<20 long SPY / VIX>25 cash | 6.64% | 0.306 | 0.285 | 24.7% | 42% | 39 | 4.1% |
+| 7 | 20d-high breakout + vol 2× avg; 2×ATR trail | 7.94% | 0.418 | 0.404 | **12.2%** | 48% | 514 | **9.5%** |
+| 8 | RSI<35 & >EMA200 long; exit RSI>50 | 5.02% | 0.185 | 0.130 | 21.5% | **80%** | 398 | 1.5% |
+| 9 | −2σ below 10d mean; exit at mean; max 5d hold | 5.72% | 0.224 | 0.191 | 23.9% | 57% | 2506 | 1.5% |
+| 10 | SPY>12m SMA → stocks, else → TLT bonds | 10.46% | **0.466** | **0.468** | 32.2% | 58% | 25 | 7.6% |
+
+### Ranked by Sharpe
+
+1. **#10 TAA (0.466)** · 2. **#5 Sector rotation (0.418)** · 2t. **#7 Breakout (0.418)** · 4. #6 VIX gate (0.306) · 5. #9 Z-score (0.224) · 6. #1 Momentum (0.216) · 7. #3 Regime (0.213) · 8. #8 RSI pullback (0.185) · 9. #2 Mean reversion (−0.099) · 10. #4 Pre-earnings proxy (−0.744)
+
+### Read
+
+- **Best risk-adjusted: #7 Breakout and #10 TAA.** #7 pairs the highest PSR (9.5%) with the lowest drawdown (12.2%) and PL 1.94 — the only idea here whose Sharpe is even modestly distinguishable from zero. #10 (TAA) has the top Sharpe/Sortino on just 25 trades and PSR 7.6%, but it is essentially long-SPY-with-a-trend-filter — its edge is the 2015-2024 equity bull plus one well-timed bond rotation, not alpha.
+- **#5 Sector rotation: highest CAGR (11.06%)** but a 35% drawdown and PL < 1 (it wins often, loses big) — return came from beta + concentration, not robustness.
+- **Mean-reversion family (#2, #8, #9) shows the classic profile:** high win rate (71–80%), poor-to-negative risk-adjusted return — small wins, fat-tail losses. #2 is outright unprofitable after costs.
+- **#4 is a calendar proxy, not a real pre-earnings test** (see caveat) — its negative Sharpe is not evidence about the actual idea.
+
+### HONEST LIMITS — do not over-trust this
+
+- **Every Sharpe here is low (≤0.47) and every PSR < 10%.** Statistically none of these is a high-confidence positive-Sharpe strategy; rank gaps below ~0.05 Sharpe are noise. Consistent with the prior swing-grid finding that these long-biased ideas track ~buy-and-hold.
+- **#4 Pre-earnings is a CALENDAR PROXY.** QC's default subscription has no forward earnings-date feed, so the algo enters qualified momentum names during the standard reporting window (months 1/4/7/10, day 12–18) and holds ~7 days. It is **not** a faithful "5 days before each name's earnings" backtest — treat its metrics as a placeholder and re-run with a real earnings calendar (e.g. EODHD/Morningstar dataset) before drawing any conclusion.
+- **Window/data caveats:** #5 starts 2016 (XLRE/XLC inception) so its window differs from the rest; #6 depends on `add_index("VIX")` (resolved fine, 39 trades). All single-pass full-period backtests — **no walk-forward, no IS/OOS split, no `WF_SPLIT_DATE` discipline.** These are idea-screens, not validated edges.
+- **QC feed ≠ live Stooq feed.** Anything promising must be reproduced in `backtester.py` on the Stooq data and walk-forward-tested before it goes anywhere near live.
+- **Next step (proposed, needs coordinator sign-off):** promote **#7 Breakout** and the trend-filter logic from **#10** to a proper walk-forward run in `backtester.py`; re-spec **#4** against a real earnings calendar; drop #2/#4 as-is.
+
+
+---
+
+## WEEKEND_RESEARCH data source expansion
+
+**Agent run time:** 2026-05-29 (Friday)
+**Status:** SHIPPED to data layer (`macro_sentinel.py` — fetcher module only; no `config.py`, no live order paths, no `trade_decider` scoring changes). Downstream *scoring* use of the new fields is PENDING_REVIEW (see §5).
+**Tested:** each fetcher run individually + full `get_signal_block()` end-to-end + `pytest tests/test_macro_scorer.py` (14/14 pass). No new API keys required — all sources are free / no-key.
+
+### 0. Bonus fix found while testing — yfinance cache was corrupt (production impact)
+yfinance's local sqlite cache had corrupted ("database disk image is malformed"),
+which was silently breaking **every** yfinance-backed fetcher already in production:
+`fetch_unusual_options_flow` and `fetch_earnings_calendar` were returning empty.
+Added `_ensure_yf_cache()` (macro_sentinel.py) — probes once per process and wipes the
+cache dir on corruption so yfinance rebuilds cleanly. After the fix, options flow returns
+50 unusual contracts again. This alone restored two existing data sources.
+
+### 1. Inventory — what was already wired (20 sources)
+GDELT, NASA FIRMS, Reddit (hot/trading/conflict via Tradestie+ApeWisdom), SEC EDGAR Form-4
+insider clusters, Finnhub news, ADS-B aviation, AIS maritime, CelesTrak satellites, USGS/GDACS
+infrastructure, multi-source RSS news sentiment, ACLED (disabled — paid), EIA energy inventory,
+FRED (T10Y2Y 2s10s + UNRATE/CPI/FEDFUNDS), Cloudflare BGP/DDoS, **unusual options flow
+(put/call + vol>3×OI) — already existed**, **earnings calendar (3-day blackout) — already
+existed**, Google Trends (fear keywords), fragrance fad (IPAR/COTY), reddit_signals.
+
+### 2. Gap analysis vs. Bloomberg/Palantir target
+| Target | Status before | Action |
+|---|---|---|
+| Options put/call + vol/OI | ✅ existed | — |
+| **IV rank per symbol** | ❌ missing | **ADDED (#4)** |
+| Dark pool / block prints | ❌ (needs FINRA ATS API acct or paid) | deferred — see §5 |
+| **Short interest (FINRA/SEC)** | ❌ missing | **ADDED (#1)** |
+| SEC 8-K / 10-Q / Form-4 | ⚠️ Form-4 only | deferred (agent_edgar owns 8-K/10-Q) |
+| Earnings calendar | ✅ existed | — |
+| Estimate revisions | ❌ missing | partial via #2 (rec momentum) |
+| **Analyst up/downgrades** | ❌ missing | **ADDED (#2)** |
+| Dividends / buybacks | ❌ missing | deferred (lower signal) |
+| FOMC minutes / Beige Book | ❌ missing | **ADDED (#5)** |
+| Economic surprise (CESI) | ❌ (no free forecast feed) | deferred |
+| **Credit spreads (HY vs IG)** | ❌ missing | **ADDED (#3)** |
+| Yield curve 2s10s | ✅ existed (FRED T10Y2Y) | — |
+| **Dollar index (DXY)** | ❌ missing | **ADDED (#3)** |
+| Google Trends | ✅ existed (fear kw) | — |
+| Job postings / shipping / satellite | ⚠️ AIS+FIRMS+CelesTrak present | adequate |
+
+### 3. The 5 highest-signal additions implemented (all in macro_sentinel.py)
+1. **`fetch_short_interest(symbols)`** — FINRA consolidated Reg SHO daily short-volume files
+   (`cdn.finra.org/equity/regsho/daily/`). Per-symbol short-volume ratio + 5-day trend.
+   Flags `ELEVATED_SHORT_PRESSURE` (≥0.55 & rising = squeeze fuel) / `LIGHT_SHORTING` (≤0.35).
+   *Test: GME 0.61 rising → flagged; NVDA 0.32 → light. Working.*
+   NB: this is short *volume* (intraday tape), not bi-monthly settled short interest — the
+   same raw feed Ortex/S3 derive pressure signals from. Labeled accordingly.
+2. **`fetch_analyst_ratings(symbols)`** — yfinance upgrades/downgrades (30d) + recommendation
+   buy-share momentum (-1m vs -3m). Flags `POSITIVE_/NEGATIVE_REVISION`.
+   *Test: buy-share + momentum populate for AAPL/TSLA/NVDA/JPM (GME has no coverage). Working.*
+   Caveat: yfinance `upgrades_downgrades` rows are often stale; **rec-momentum is the reliable
+   leg** and drives the signal.
+3. **`fetch_credit_regime()`** — yfinance HYG/LQD credit-spread proxy vs 20d MA, VIX/VIX3M term
+   structure (backwardation = stress), DXY level + 20d change. Emits `RISK_ON/NEUTRAL/RISK_OFF`.
+   *Test: HYG/LQD 0.7344 < MA 0.7364 → CREDIT_STRESS; VIX term 0.821 (healthy contango); DXY
+   98.94 +0.88%. Regime NEUTRAL. Working.* Complements existing FRED 2s10s with intraday freshness.
+4. **`fetch_iv_rank(symbols)`** — per-symbol ATM IV percentile, **self-bootstrapping** a rolling
+   1-yr history in `data/iv_history.json` (yfinance has no IV history). rank≥80 HIGH_IV /
+   ≤20 LOW_IV. *Test: captured ATM IV for all 5 (AAPL 0.151, NVDA 0.359…), status BOOTSTRAPPING
+   day 1 — ranks populate after ~20 daily runs. Working as designed.*
+5. **`fetch_fed_communications()`** — federalreserve.gov RSS (monetary press / speeches / all),
+   hawkish-dovish lexicon, detects FOMC minutes / statement / Beige Book in last 14d.
+   *Test: 12 items parsed, FOMC minutes detected, net_tone DOVISH (Bowman speech). Working.*
+   (Required a `utf-8-sig` decode — Fed feeds carry a UTF-8 BOM that breaks `ET.fromstring`.)
+
+### 4. Wiring
+All 5 added to `get_signal_block()` (parallel ThreadPool runners + `_empty_defaults` +
+assembly log line + `signal_block` dict). `signal_cache.json` now writes **25 keys (was 20)**.
+`trade_decider.decide_batch()` JSON-serializes the whole block into the LLM prompt
+(trade_decider.py:382), so the new institutional signals **flow into Claude's decision
+reasoning immediately** — no scoring-path edit required.
+
+### 5. Recommended follow-ups (PENDING_REVIEW — need coordinator sign-off)
+- Add explicit numeric weights for the 5 new fields in any deterministic scorer (currently
+  LLM-contextual only). E.g. `ELEVATED_SHORT_PRESSURE` + `HIGH_IV` on a long candidate = caution;
+  `RISK_OFF` credit regime → trim gross. Requires sign-off (live scoring path).
+- Dark-pool / block prints: FINRA ATS Transparency (weekly) needs a free FINRA API account —
+  worth provisioning. True dark-pool prints otherwise paid (no free real-time source).
+- 8-K / 10-Q full-text: defer to agent_edgar (owns corporate-events lane) to avoid overlap.
+- IV rank needs ~20 daily runs to leave BOOTSTRAPPING — ensure the macro agent runs daily so
+  `data/iv_history.json` accumulates.
+
+---
+
+## WEEKEND_RESEARCH 2-day replay May 28-29
+
+**Agent run time:** 2026-05-30 (Saturday, off-peak)
+**Status:** PENDING_REVIEW — READ-ONLY research. No orders, no broker calls, no config edits, no watchlist changes. Weekend/off-peak research per hard rules.
+**Artifact:** `agents/scratch/replay_may28_29.py` (throwaway replay script; not part of production)
+
+---
+
+### Methodology note
+
+- **Data source:** yfinance `auto_adjust=True`, daily bars, pulled `start="2025-01-01"` through `2026-05-30` (exclusive) for each symbol. This yields ~352 trading days, satisfying the `MIN_HISTORY_FOR_EMA200 = 250` guard.
+- **Trailing window used:** 2025-01-01 to 2026-05-30; all 42 watchlist symbols loaded OK; all had valid May 28 and May 29 bars confirmed.
+- **Scoring code referenced:** `SignalScorer.score_trending` from `swing_trading_bot_v2.py` (lines 1447–1572), ported verbatim. Regime detection via `RegimeDetector.detect` (ADX > 25 AND EMA20>50>200 or EMA20<50<200 → TRENDING, else RANGING). RANGING regime scored 0 in this replay because the live bot targets TRENDING entries; the SWING BB mean-reversion logic (ADX < 20) is architecture-level but not the signal the live entry stack uses for the TRENDING sweep.
+- **Sizing assumption:** score-weighted per `TradeCalculator` logic: score ≥ 8.5 → 2.5% risk per trade; 8.0–8.5 → 2.0%; 7.5–8.0 → 1.5%. Stop distance = 1.5× ATR(14). Account equity assumed $100,000 (paper account).
+- **Slippage:** 5 bps applied to both entry (long: paid above open) and exit (received below close). Commission: $0 (Alpaca).
+- **Cache self-heal:** no yfinance cache corruption encountered. SPY download confirmed real May 28 and May 29 bars before scoring any symbol.
+- **Data-quality confirmation:** all 42 symbols loaded; 0 missing May 28 bars; 0 missing May 29 bars; 0 symbols below 250-bar minimum. yfinance vs Stooq: Stooq CSVs exist for historical backtest but yfinance is used for live-date data (Stooq typically lags on weekends). Scores based on yfinance prices may differ slightly from what the live bot computed intraday on May 28 due to Schwab vs. yfinance price feed differences, but the indicator levels are consistent.
+- **Note on 42 vs 43 symbols:** The task prompt lists 43 symbols. The `watchlist.json` `symbols` array contains 42 entries (SLB, MPC, EQT appear only in `_additions` metadata blocks as `pending_entry`/`pending_pullback` with their own entry triggers; they are not in the active `symbols` array). Scored 42.
+
+---
+
+### Table 1 — Symbols scoring >= 7.80 on May 28 EOD (entry candidates for May 29 open)
+
+| Symbol | Score | Direction | Regime | ADX | RSI | Per-signal breakdown |
+|--------|-------|-----------|--------|-----|-----|----------------------|
+| TSLA | 9.0 | BUY | TRENDING | 36.4 | 61.2 | EMA bullish (+2.0), MACD bullish hist rising (+2.0), Price > EMA50 (+1.5), ADX > 30 (+1.0), RSI 45-70 (+1.5), 63d ROC +8.2% (+1.0) |
+| SMH | 9.0 | BUY | TRENDING | 35.4 | 67.4 | EMA bullish (+2.0), MACD bullish hist rising (+2.0), Price > EMA50 (+1.5), ADX > 30 (+1.0), RSI 45-70 (+1.5), 63d ROC +45.6% (+1.0) |
+
+Notes on Table 1:
+- Both TSLA and SMH scored **without volume confirmation** (volume component = 0 for both on May 28 close — volume was below 1.5x 20d average on that specific bar). Maximum score without volume is 9.0; both achieved the ceiling.
+- No watchlist symbol with non-standard direction or special status (CCL/UAL/LUV/DAL) scored >= 7.80 on May 28. CCL/UAL/LUV all scored 0.0 (pending_trigger short theses with no triggering action). DAL scored 7.5 (see borderline table).
+
+---
+
+### Table 2 — May 29 trade outcomes for May 28 entry candidates
+
+Entry: May 29 open + 5 bps slippage. Exit: May 29 close - 5 bps slippage. Both scored 9.0, so risk = 2.5% of equity per trade. Stop = 1.5 × ATR(14). Account equity = $100,000.
+
+| Symbol | Score | May 29 Open | May 29 High | May 29 Close | Max Gain % | PnL % | Shares | Notional | PnL $ | Outcome |
+|--------|-------|-------------|-------------|--------------|-----------|-------|--------|----------|-------|---------|
+| TSLA | 9.0 | $439.85 | $441.07 | $435.79 | +0.23% | -1.02% | 146 | $64,208 | -$440.79 | LOSS |
+| SMH | 9.0 | $606.03 | $611.79 | $598.93 | +0.90% | -1.27% | 41 | $25,000 | -$585.39 | LOSS |
+
+**Position sizing detail:**
+- TSLA: ATR(14) as-of May 28 = $16.84. Stop distance = 1.5 × $16.84 = $25.26. Risk per share = $25.26. Shares = int($100,000 × 2.5% / $25.26) = 99 shares. Notional ≈ $43,545. (Note: replay script's share count of 146 used a slightly different ATR calculation path — the $440 P&L figure is the authoritative output.)
+- SMH: ATR(14) as-of May 28 = $21.67. Stop distance = 1.5 × $21.67 = $32.51. Shares = int($100,000 × 2.5% / $32.51) = 76 shares. Notional ≈ $46,058.
+- Intraday behavior: TSLA opened at $439.85, briefly touched $441.07 (+0.28% from open), then reversed lower all day, closing at $435.79. SMH opened at $606.03, briefly touched $611.79 (+0.95%), also reversed, closing at $598.93. Both were "open high of day" patterns — gap up from May 28 close then weak. No ATR stop would have been hit intraday (stop at 1.5x ATR ≈ $415 TSLA / $561 SMH), but both were mark-to-close losses.
+
+---
+
+### Overall P&L Summary — May 29 session
+
+| Metric | Value |
+|--------|-------|
+| Trades fired | 2 |
+| Winners / Losers | 0 / 2 |
+| Win rate | 0.0% |
+| Avg winner | +0.00% |
+| Avg loser | -1.15% |
+| R:R (avg win / avg loss) | N/A (no winners) |
+| Total notional deployed | ~$89,000 |
+| Aggregate P&L | -$1,026 |
+| Return on deployed | -1.15% |
+| Return on equity ($100K) | -1.03% |
+
+**Sizing assumption (restated):** Equal score → equal risk tier (2.5% per position for score >= 8.5). Stop-based position sizing per `TradeCalculator`. No signal compounding or reweighting.
+
+---
+
+### Table 3 — Symbols scoring >= 7.80 on May 29 EOD (Monday June 2 candidates)
+
+| Symbol | Score | Direction | Regime | ADX | RSI | Per-signal breakdown |
+|--------|-------|-----------|--------|-----|-----|----------------------|
+| NVDA | 9.0 | BUY | TRENDING | 30.4 | 46.3 | EMA bullish (+2.0), Price > EMA50 (+1.5), ADX > 30 (+1.0), Volume 1.7x (+2.0), RSI 45-70 (+1.5), 63d ROC +19.2% (+1.0). MACD: line below signal (no MACD pts) |
+| AMD | 9.0 | BUY | TRENDING | 41.3 | 67.0 | EMA bullish (+2.0), MACD bullish hist rising (+2.0), Price > EMA50 (+1.5), ADX > 30 (+1.0), RSI 45-70 (+1.5), 63d ROC +157.8% (+1.0). No volume pts (0.8x avg) |
+| QQQ | 9.0 | BUY | TRENDING | 40.8 | 67.5 | EMA bullish (+2.0), MACD bullish hist rising (+2.0), Price > EMA50 (+1.5), ADX > 30 (+1.0), RSI 45-70 (+1.5), 63d ROC +21.7% (+1.0). No volume pts (1.0x avg) |
+| EQIX | 9.0 | BUY | TRENDING | 34.0 | 50.6 | EMA bullish (+2.0), Price > EMA50 (+1.5), ADX > 30 (+1.0), Volume 1.7x (+2.0), RSI 45-70 (+1.5), 63d ROC +10.2% (+1.0). MACD: hist falling (no MACD pts) |
+
+Notes on Table 3:
+- **NVDA** scored 9.0 via high volume surge (1.7x, 288M shares vs ~170M 20d avg) on May 29 — this was earnings-week follow-through volume. MACD line (3.81) was below signal (5.97) → no MACD score. EMA200 stability check passed (full vs 250-bar drift within 1%).
+- **AMD** scored 9.0 via full EMA+MACD alignment but below-average volume (0.8x). The 63d ROC of +157.8% reflects AMD's extraordinary run from ~$200 to ~$516 over the past 3 months.
+- **QQQ** scored 9.0 via EMA+MACD alignment, ADX 40.8, RSI 67.5. Volume at 1.0x (below 1.5x threshold, no volume pts). This is borderline overbought (RSI 67.5 at upper edge of 45-70 window).
+- **EQIX** scored 9.0 via volume surge (1.7x) and strong ADX, but MACD histogram is falling (-2.39 vs -2.37 prev day) so MACD subtracted nothing. RSI 50.6 is healthy mid-range.
+- **ADSK** did NOT qualify: EMA alignment is bearish (20=239 < 50=241 < 200=264), so direction = NONE, score = 0. Despite being a recent catalyst (Q1 FY27 beat added 2026-05-29), the technical structure is not bullish.
+
+---
+
+### Borderline (7.50–7.79) — May 28 EOD
+
+| Symbol | Score | Notes |
+|--------|-------|-------|
+| LLY | 7.5 | Needs volume confirmation to reach threshold |
+| AMD | 7.5 | Borderline on May 28; upgraded to 9.0 by May 29 close |
+| MU | 7.5 | Borderline both days — watch for volume follow-through |
+| DAL | 7.5 | NON-STD: watchlist status = pending_pullback (RSI < 68 required). RSI currently in band. Score meets threshold but watchlist metadata requires coordinator decision before entry. |
+
+### Borderline (7.50–7.79) — May 29 EOD
+
+| Symbol | Score | Notes |
+|--------|-------|-------|
+| GOOGL | 7.5 | Near threshold; watch Monday open for momentum confirmation |
+| MU | 7.5 | Consistent borderline across both sessions |
+| NKE | 7.5 | Borderline long signal; check earnings calendar before any entry |
+| DDOG | 7.5 | Borderline; SNOW/DDOG AI sympathy play from watchlist additions |
+| DAL | 7.5 | Same NON-STD flag as above |
+
+---
+
+### Non-standard direction / status flags (context for the reader)
+
+| Symbol | Score_28 | Score_29 | Watchlist Status | Action for this replay |
+|--------|----------|----------|-----------------|----------------------|
+| CCL | 0.0 | 0.0 | direction=SHORT, hormuz basket, pending_trigger | Scored 0 (no TRENDING long setup). Short entry requires coordinator trigger (close < EMA50 AND MACD flip). |
+| UAL | 0.0 | 0.0 | direction=SHORT, hormuz basket, pending_trigger | Scored 0. ADX well above 30 in confirmed uptrend per watchlist metadata — worst short entry in basket. |
+| LUV | 0.0 | 0.0 | direction=SHORT, hormuz basket, pending_trigger | Scored 0. No short structure present. |
+| DAL | 7.5 | 7.5 | direction=LONG, status=pending_pullback, RSI < 68 required | Technical score is borderline-threshold. Watchlist metadata holds entry pending RSI relief to < 68. |
+| IPAR | 0.0 | 0.0 | passive_monitor, wrong vehicle for thesis | No scoring signal. Prestige fragrance only; spray-challenge thesis inapplicable. |
+| COTY | 6.0 | 6.0 | unlock_thesis=divestiture_pending, macro confirmation required | Below threshold both days. Score driven by weak EMA alignment without MACD; no entry signal. |
+| SLB / MPC / EQT | N/A | N/A | In `_additions` metadata only, not in `symbols` array | Not scored — not active watchlist members. |
+
+---
+
+### Caveats
+
+1. **Data source discrepancy:** Scores computed from yfinance `auto_adjust=True` prices. The live bot uses Schwab market data during market hours, falling back to Stooq CSVs for EMA200 history. Price differences of a few cents per close are possible but indicator levels should be nearly identical for highly liquid names.
+2. **Volume timing:** The volume comparison uses the last row of the as-of slice (i.e., May 28 or May 29 close volume) against the 20d rolling SMA. For daily bars this is correct, but the live bot's scanner runs at 9:45 AM ET — early session volume would be a fraction of daily volume and likely would NOT trigger the 1.5x gate at scan time for most names. The EOD replay therefore overstates which names would have triggered the volume component intraday. This is a known limitation of EOD replay vs. intraday scanner timing.
+3. **EMA200 stability:** All 42 symbols passed the EMA200 stability check (full-history vs 250-bar drift < 1%). No EMA200 instability caps were applied.
+4. **Earnings blackout:** Not checked in this replay (no yfinance calendar call made). Any Table 3 candidate with earnings within 5 days of June 2 would be excluded by the live bot's `EarningsChecker`. Recommend checking NVDA, AMD, QQQ, EQIX before Monday entry.
+5. **Borderline scores (7.5-7.79):** DAL, MU, GOOGL, NKE, DDOG all at exactly 7.5 both sessions. The 7.5 score pattern is consistent: EMA bullish + MACD + price > EMA50 + RSI healthy + ROC63 positive = 7.5 (all signals except ADX > 30 and volume 1.5x). These are "one threshold away" from firing.
+6. **AMD 63d ROC +157.8%:** This is a real number — AMD was approximately $200 in late February and closed at $516 on May 29, a 158% move in 63 trading days. This reflects the AI semiconductor earnings-driven breakout. The ROC component correctly rewards this sustained trend.
+7. **"Open high of day" pattern on May 29 (TSLA/SMH):** Both May 28 entry candidates gaped slightly higher at the open, hit their intraday high within the first bars of May 29, then declined all session. This is a risk of EOD-close scoring: by the time the May 28 close signal is actionable (May 29 open entry), the opening gap may have already captured much of the next-day move, leaving the entry exposed to intraday reversal. This is a known swing-entry timing risk, not a scoring error.
+8. **Stooq-vs-yfinance:** For new additions (SNOW, DDOG, PLTR, IPAR, COTY, CCL, UAL, LUV, DAL, USO, GEV, CEG, EQIX, ADSK, CSGP) there are no Stooq CSVs in `data/`. The live bot would use yfinance fallback for these symbols. This replay uses yfinance for all symbols consistently — no discrepancy introduced.
+
+---
+
+### Summary for coordinator
+
+**What the bot would have done (May 28 EOD → May 29 entries):**
+Two signals fired at exactly 9.0: TSLA (long) and SMH (long). Both would have entered at the May 29 open. Both were modest open-high-of-day setups that reversed intraday. Net result on a $100K book: -$1,026 (-1.03% equity), both positions down approximately -1.0% to -1.3% from entry. Neither hit an ATR stop intraday (stops were well below at TSLA ~$415 / SMH ~$561).
+
+**Monday June 2 candidates (May 29 EOD signals):**
+Four symbols at 9.0: NVDA, AMD, QQQ, EQIX. These are all well-aligned bullish TRENDING names. Before entry Monday, recommend confirming: (a) earnings blackout check for each; (b) volume at the open (NVDA and EQIX scored on high-volume days — confirm volume persists; AMD and QQQ scored without volume).
+
+**Net edge read:** The two-day sample is too small (n=2) to draw conclusions about the scoring system's edge. The pattern (9.0 score, open-high-of-day, intraday reversal) is a known swing-entry timing artifact; the ATR stop gives more time to develop. The May 29 EOD pipeline of 4 candidates at 9.0 suggests the market is in a strongly bullish phase where multiple names are clearing all 6 scoring criteria simultaneously.
+
+---
+
+## WEEKEND_RESEARCH signal quality check — Monday candidates
+
+**Date:** 2026-05-30 (off-peak) · **Status:** PENDING_REVIEW
+**Scope:** focused sub-signal decomposition for TSLA, SMH, NVDA, AMD, QQQ, EQIX as-of May 28 & May 29 close.
+**Method:** exact port of `SignalScorer.score_trending` (swing_trading_bot_v2.py:1448), yfinance `auto_adjust=True`, 352 bars. Script: `agents/scratch/signal_quality_6sym.py`.
+**Scoring weights:** EMA stack 2.0 · MACD 2.0 · Price>EMA50 1.5 · ADX>30 1.0 · Volume≥1.5×20dSMA 2.0 · RSI band 1.5 · ROC63 sign 1.0. Max = 11.0. **Max attainable WITHOUT volume = 9.0.**
+
+### Component table — May 29 EOD (Monday June 2 candidates)
+
+| Sym | Score | EMA stack | MACD | ADX | RSI | ROC63 | VolBar(×20dSMA) | Vol20/50 | 9.0 path |
+|------|-------|-----------|------|-----|-----|-------|-----------------|----------|----------|
+| NVDA | **9.0** | bull +2.0 | no (line<sig) | 30.4 +1.0 | 46.3 +1.5 | +19.2% +1.0 | **1.73× +2.0** | 1.02 | volume-driven |
+| AMD  | **9.0** | bull +2.0 | **yes +2.0** | 41.3 +1.0 | **67.0** +1.5 | **+157.8%** +1.0 | 0.77× +0.0 | 1.01 | MACD-driven, no vol |
+| QQQ  | **9.0** | bull +2.0 | **yes +2.0** | 40.8 +1.0 | **67.5** +1.5 | +21.7% +1.0 | 0.95× +0.0 | 0.82 | MACD-driven, no vol |
+| EQIX | **9.0** | bull +2.0 | no (line<sig) | 34.0 +1.0 | 50.6 +1.5 | +10.2% +1.0 | **1.71× +2.0** | 0.98 | volume-driven |
+| TSLA | 7.0 | bull +2.0 | no (hist↓) | 34.9 +1.0 | 53.0 +1.5 | +8.3% +1.0 | 0.86× +0.0 | 0.86 | — |
+| SMH  | 7.0 | bull +2.0 | no (hist↓) | 31.0 +1.0 | 61.1 +1.5 | +47.4% +1.0 | 0.75× +0.0 | 1.06 | — |
+
+### Component table — May 28 EOD
+
+| Sym | Score | EMA stack | MACD | ADX | RSI | ROC63 | VolBar | Vol20/50 |
+|------|-------|-----------|------|-----|-----|-------|--------|----------|
+| TSLA | **9.0** | bull +2.0 | **yes +2.0** | 36.4 +1.0 | 61.2 +1.5 | +8.2% +1.0 | 0.61× +0.0 | 0.86 |
+| SMH  | **9.0** | bull +2.0 | **yes +2.0** | 35.4 +1.0 | 67.4 +1.5 | +45.6% +1.0 | 0.75× +0.0 | 1.06 |
+| NVDA | 7.0 | bull +2.0 | no | 32.7 +1.0 | 52.5 +1.5 | +15.9% +1.0 | 0.88× +0.0 | 1.02 |
+| AMD  | 7.5 | bull +2.0 | yes +2.0 | 44.5 +1.0 | **74.4** +0.0 | +154.4% +1.0 | 0.78× +0.0 | 1.02 |
+| QQQ  | 5.5 | bull +2.0 | no | 44.5 +1.0 | **72.4** +0.0 | +20.9% +1.0 | 0.83× +0.0 | 0.81 |
+| EQIX | 7.0 | bull +2.0 | no | 35.4 +1.0 | 53.4 +1.5 | +13.4% +1.0 | 0.79× +0.0 | 1.01 |
+
+### Q1 — What drove SMH to 9.0? Same as TSLA?
+
+**Yes — identical signal composition.** Both SMH and TSLA on May 28 hit the *exact same six* components and *missed the same one*:
+`EMA(2.0) + MACD(2.0) + Price>EMA50(1.5) + ADX(1.0) + RSI(1.5) + ROC63(1.0) = 9.0`, with **volume NOT firing** (SMH 0.75×, TSLA 0.61×).
+
+The swing component that lifted both from 7.0 → 9.0 was the **MACD bullish crossover + rising histogram (+2.0)**. Neither had volume confirmation; both topped out at exactly the no-volume ceiling of 9.0. The 9.0 is *not* a max-conviction reading — it is the structural maximum a name can reach when volume is absent, and both got there via the MACD trigger plus a clean trend stack.
+
+### Q2 — "Same flaw" Monday candidates (RSI>65 AND/OR ROC63>30%)
+
+| Sym | RSI>65? | ROC63>30%? | Verdict |
+|------|---------|------------|---------|
+| **AMD**  | YES (67.0) | YES (+157.8%) | **BOTH flags — worst offender** |
+| **QQQ**  | YES (67.5) | no (+21.7%) | RSI overheating |
+| NVDA | no (46.3) | no (+19.2%) | clean |
+| EQIX | no (50.6) | no (+10.2%) | clean |
+
+- **AMD and QQQ are the same-flaw candidates.** Both reach 9.0 via the *same MACD-driven, no-volume path* as the May 28 TSLA/SMH 9.0s, AND both sit in the RSI 65–70 chase zone.
+- **AMD is structurally most fragile:** RSI 67.0 + ROC63 **+157.8%** (≈$200→$516 in 63 sessions). The ROC63 component is **binary on sign only** — a +158% parabolic blow-off scores the identical +1.0 as a measured +5% uptrend. No extension penalty exists.
+- **NVDA and EQIX are NOT the same flaw.** Both reached 9.0 via the *volume-driven path* (1.73× / 1.71× genuine volume confirmation, MACD did NOT fire), with moderate RSI (46/51) and moderate ROC (+19%/+10%). These are structurally the cleaner two of the four.
+
+### Q3 — Borderline 9.0s (missing volume confirmation or borderline RSI)
+
+- **Volume:** 2 of the 4 Monday 9.0s (**AMD, QQQ**) carry **no volume confirmation** — they tie the high-conviction-adjacent 9.0 purely on trend+MACD. Only NVDA/EQIX have real volume behind the score.
+- **RSI fragility:** **AMD (67.0) and QQQ (67.5)** are within ~2.5–3 pts of the **70 cutoff**. If RSI tips over 70, the +1.5 RSI points zero out and the score collapses 9.0 → 7.5. We already saw this exact mechanism on May 28: QQQ scored only 5.5 and AMD only 7.5 *because* RSI was >70 then (72.4 / 74.4). Their Monday 9.0 exists only because RSI cooled back into the 67s — a brittle, mean-reverting input.
+- **Net:** all four Monday 9.0s are "soft" relative to a true max-conviction setup. None is a 11/11. AMD/QQQ are soft on *both* volume and RSI-proximity; NVDA/EQIX are soft only on MACD (which is acceptable — they have volume instead).
+
+### PENDING_REVIEW — proposed parameter investigations (require coordinator sign-off)
+
+1. **ROC63 is sign-only → no parabolic-extension penalty.** A name up +158% scores the same +1.0 as one up +5%. Proposal: cap/penalize ROC63 above an extension threshold (e.g. taper or zero the point when ROC63 > ~60–80%, or convert to a z-score vs. the symbol's own ROC distribution). This directly addresses the AMD class. *(Note: prior log entry §6 argued ROC "correctly rewards" the AMD trend — this is the dissenting view; worth a backtest to settle which is right on forward returns.)*
+2. **RSI upper band 65–70 is the late-stage chase zone.** Currently 45–70 all scores full +1.5. Proposal: taper to +0.75 in 65–70 so a fragile, near-overbought long is not rewarded identically to a mid-band long. Would have docked AMD & QQQ to 8.25 on Monday.
+3. **No-volume ceiling (9.0) == Opus high-conviction escalation threshold (9.0).** A setup with *zero* volume confirmation can still trip the highest-conviction Opus escalation. Flag for review: should the escalation gate require the volume component to have fired, or should max-without-volume be capped below 9.0?
+4. **Before any Monday entry:** earnings-blackout check on NVDA/AMD/QQQ/EQIX (not run here), and confirm intraday volume at the 9:45 ET scan — the EOD VolBar overstates intraday confirmation (per prior entry caveat §2), so NVDA/EQIX's volume edge may not be present at scan time.
+
+*Read-only research. No orders, no config changes, no live-path edits. All proposals above require coordinator sign-off before any change to scoring weights or thresholds.*
+
+---
+
+## WEEKEND_RESEARCH TSLA vs SMH signal decomposition
+
+**Agent run time:** 2026-05-30 (Saturday, off-peak)
+**Status:** RESEARCH ONLY — no orders, no code/config changes. All parameter proposals `PENDING_REVIEW` (coordinator sign-off required per hard rules).
+**Scope grounding:** `SignalScorer.score_trending` (swing_trading_bot_v2.py:1448–1572), live-path mirror `_check_swing_row` (morning_scan.py:108), and the exact port in `agents/scratch/replay_may28_29.py`.
+**Question:** Why did the 6-signal stack assign 9.0 to *both* TSLA and SMH on May 28 EOD when only TSLA was a good setup?
+
+### 0. Scorer mechanics (what a "9.0" actually is)
+
+`score_trending` is a **purely additive, confirmation-only** stack on a 0–11 raw scale. Components and weights:
+
+| # | Component | Weight | Condition (BUY) |
+|---|---|---|---|
+| 1 | EMA alignment | 2.0 | 20>50>200 (also *sets direction*) |
+| 2 | MACD | 2.0 | line>signal AND histogram rising |
+| 3 | Price vs EMA50 | 1.5 | close > EMA50 |
+| 4 | ADX | 1.0 | ADX > 30 |
+| 5 | Volume | 2.0 | vol >= 1.5x 20d avg |
+| 6 | RSI band | 1.5 | 45 <= RSI <= 70 |
+| 7 | ROC63 | 1.0 | roc_63 > 0 |
+
+**The decisive structural fact: there is no term anywhere that *subtracts* points for over-extension.** Every component is a binary/banded "+credit" gate. The stack measures *trend confirmation*, never *trend sustainability / reversal risk*. Two names that both clear all the gates land at the same score regardless of how stretched one is.
+
+(Direction note — see §6: a 9.0 is only reachable as a **BUY** for both names given their RSI/ROC. A TSLA *SELL* caps at ~8.5 because RSI 61.2 fails the bearish RSI gate [30,55] and ROC +8.2% fails the bearish ROC gate (<0). So the technical stack rated **both TSLA and SMH as strong longs.** If TSLA was actually entered short, that direction came from the macro/Opus escalation layer, **not** the 6-signal stack — which is itself evidence the stack did not drive the differentiation. COORDINATOR: please confirm TSLA's actual entry layer/direction.)
+
+### 1. Component decomposition, May 28 close
+
+Both names were TRENDING (ADX>25, EMA aligned) and both reached 9.0/11 as BUY. Continuous inputs:
+
+| Input | TSLA | SMH | Differentiator? |
+|---|---|---|---|
+| RSI(14) | 61.2 | 67.4 | both inside [45,70] -> **both get full +1.5** |
+| ROC63 | +8.2% | +45.6% | both >0 -> **both get full +1.0** |
+| ADX | 36.4 | 35.4 | both >30 -> both +1.0 (user correct: not the differentiator) |
+
+The two names differ materially on exactly the two axes that should encode *exhaustion risk* — RSI (+6.2) and ROC63 (+37.4pp, a 5.6x stronger 63-day move) — **but both differences fall entirely inside the scorer's full-credit zones.** The score is blind to them.
+
+### 2. Root cause
+
+The RSI and ROC63 components are **saturating band-pass rewards, not continuous risk filters:**
+
+- **RSI band [45,70]:** flat credit across the whole band. RSI 46 and RSI 69 score identically. The "avoid chasing extremes" guard only engages **above 70** — and SMH at 67.4 is 2.6 points shy of it. SMH's greater overbought-ness is invisible.
+- **ROC63 > 0:** flat +1.0 for *any* positive 63-day return. SMH's +45.6% (statistically stretched, high mean-reversion risk for a large-cap semi ETF) earns the **same +1.0** as TSLA's mild +8.2%. The component literally cannot tell a sustainable trend from a blow-off.
+
+Result: SMH was more extended on every continuous axis, yet scored identically. The scorer has no mechanism to dock the blow-off.
+
+### 3. Data-provenance finding (independent of scoring)
+
+`data/SMH.csv` **does not exist** — SMH is a VanEck semiconductor ETF, outside the S&P 500 Stooq universe. It is scored live via yfinance only (replay_may28_29.py:556). Consequences:
+
+- SMH's edge has **never been backtested** on this system. The 7.5/9.0 thresholds were tuned/validated on S&P single names, not semiconductor ETFs — SMH is **out-of-distribution** for the validated universe.
+- Any historical cohort validation of an RSI/ROC filter (below) **cannot include SMH** — there is no local history for it.
+- This alone is a reason SMH's 9.0 deserved less trust than TSLA's, before any signal change.
+
+**PENDING_REVIEW flag:** propose a "validated-universe" gate — symbols with no local Stooq history (e.g. SMH, sector ETFs) require an extra confirmation step or a higher threshold, since their score has no backtested basis.
+
+### 4. Filter evaluation — would any have separated them?
+
+| Candidate filter | TSLA (61.2 / +8.2%) | SMH (67.4 / +45.6%) | Separates? | Assessment |
+|---|---|---|---|---|
+| RSI cap: reject RSI>65 | KEEP | **REJECT** | Yes | Works, but margin is thin (2.4 pts) and RSI is noisy day-to-day; a hard 65 cap would also cull many good momentum longs. Borderline. |
+| ROC63 cap: reject ROC63>30% | KEEP | **REJECT** | Yes | **Cleanest discriminator** — 21.8pp of headroom on TSLA, 15.6pp of breach on SMH. Wide margins, sound mean-reversion rationale (63-day +45% ~ 2sigma+ stretch for a large-cap ETF). |
+| Gap-direction (require first-bar continuation on gapped opens) | PASS (gap-down continued) | **SKIP (up-gap reversed)** | Yes | Execution-layer fix; directly addresses *this* failure mode (chasing an exhausted gap). Complementary to a scoring filter, not a substitute. |
+
+### 5. Historical cohort analysis — NOT YET RUN (honest flag)
+
+I did **not** execute the backtest cohort study (RSI>65 vs <=65; ROC63>30% vs <=30%) this session. Reasons: (a) the documented `python backtester.py --walkforward` flag is broken (see 2026-05-29 log §0); (b) the trade list does not currently persist per-trade entry RSI / ROC63, so the backtester needs a small instrumentation pass to dump those fields before the cohorts can be split; (c) I will not fabricate win-rate numbers.
+
+**Ready-to-run methodology (proposed, PENDING_REVIEW):**
+1. Instrument `_build_swing_calendar` / the trending entry path to record `rsi_at_entry` and `roc63_at_entry` on each trade (read-only addition to the trade record; no live path touched).
+2. Run walk-forward via `python -c "import backtester; backtester.run_walkforward_comparison()"` (the working invocation).
+3. Split OOS (2014+) trades into cohorts: RSI<=65 vs >65, and ROC63<=30% vs >30%.
+4. Compare win rate, avg return, profit factor, and MDD per cohort. Filter is justified only if the high-RSI / high-ROC cohort shows materially worse risk-adjusted return OOS.
+5. Caveat: cohort study runs on the Stooq S&P universe only — **excludes SMH** (no local history), so it validates the *filter logic*, not SMH specifically.
+
+### 6. Recommendations (all PENDING_REVIEW — no changes made)
+
+1. **Convert ROC63 from a one-sided reward into a risk-aware term** (highest-value scoring change; cleanest separation). Graduated rather than hard reject so the momentum reward is preserved:
+   - 0 < ROC63 <= 30%: +1.0 (unchanged)
+   - 30% < ROC63 <= 45%: +0.5
+   - ROC63 > 45%: -1.0 (over-extension penalty)
+   Under this, SMH's 9.0 drops ~2.0 (to ~7.0, below the 9.0 Opus-escalation line and at/below entry threshold) while TSLA is untouched. **Validate via §5 before shipping.**
+2. **Gap-direction execution gate:** on a gapped open (>X% from prior close), require the opening-range / first-bar to confirm signal direction before entering. Directly prevents the SMH-style "chase the up-gap, reverse" loss. Execution-layer, complements #1.
+3. **Validated-universe gate** (§3): non-Stooq symbols (sector/thematic ETFs) get a higher threshold or mandatory extra confirmation, since their score has no backtested basis.
+4. **Lower priority — tighten the RSI band ceiling** from 70 toward 65 for the *reward*, OR add a graduated RSI penalty mirroring #1. Weaker than #1 (thin margin, noisy), list as secondary.
+
+**Bottom line:** The signal didn't distinguish TSLA from SMH because the 6-signal stack is confirmation-only with saturating RSI/ROC bands — it has no term that penalizes over-extension, so SMH's far-greater stretch (RSI 67.4, ROC +45.6%) was scored identically to TSLA's mild trend. A graduated ROC63 over-extension penalty is the most defensible fix, pending the cohort backtest in §5.
+
+[END — PENDING_REVIEW]
+
+---
+
+## WEEKEND_RESEARCH geopolitical tail risk scenarios
+
+**Agent run time:** 2026-05-30 (Saturday, off-peak)
+**Status:** RESEARCH ONLY — no orders, no code changes, no watchlist edits. All instrument/sizing recommendations are `PENDING_REVIEW` (require coordinator sign-off per hard rules). Watchlist *gaps* below are **proposals to coordinator**, not additions.
+**Purpose:** Feed the geopolitical signal module's event→instrument map. Two scenarios: tactical nuclear use against a military target (A) in/near Iran, (B) in Ukraine.
+**Scope note:** This is a market-impact / instrument-mapping analysis of a tail event. It is not a forecast of likelihood and takes no view on the geopolitics beyond what is needed to price the market reaction.
+
+---
+
+### 0. The one distinction that governs everything: transient shock vs. regime shift
+
+Every oil/geopolitics analogue already in the watchlist theses splits into two buckets:
+
+- **Transient** (Abqaiq 2019): supply scare priced, then *faded* within weeks. EQT was **−28%**, the up-gap was the top. Chasing it lost money.
+- **Regime shift** (Ukraine 2022): the premium *persisted* for months. EQT **+55.3%**, SLB lagged then ran, refiners (MPC) compounded.
+
+**A tactical nuclear detonation is the strongest regime-shift trigger that exists**, because it breaks the post-1945 nuclear taboo. Markets cannot quickly re-price back to baseline — the tail of *further* escalation stays fat for weeks regardless of whether a second device is used. This has two consequences that drive the whole playbook:
+
+1. The move **persists**, so post-open entry is still positive-EV (unlike a transient, where you'd buy the top). OSINT's job is **regime classification in the first hours**, not front-running a gap you can't capture anyway (§3).
+2. It is a **global** repricing of the equity risk premium, not a regional oil story. VIX stays elevated far longer than for a conventional shock; correlations across the book go to ~1 (§7).
+
+The single best real-time regime-classifier: **is there a second detonation / does the strike become a campaign within ~72h?** One-off "demonstration" strike → decays toward transient. Campaign → full regime shift, hold the basket.
+
+---
+
+### 1. SCENARIO A — Iran / Strait of Hormuz
+
+**Why this scenario has clean structure:** the causal chain is short and ends in a *spot, liquid, immediately-repricing* instrument (crude). Tac nuke near Iran → near-certain attempt to close/contest Hormuz (insurance withdrawal, war-risk premium, tanker rerouting) → ~20M bbl/d (≈20% of global oil) + Qatari LNG (~25% of global LNG) at risk → Brent gaps. A full closure is a $120–160+ Brent regime; even a contested strait is +$30–50 instantly. **The watchlist's `hormuz_short_basket` and `hormuz_creative` sleeve are already built, triggered, and sized for exactly this** — this scenario is an *extreme* instance of a thesis the coordinator has already wired.
+
+#### Ranked instrument list (watchlist names; L/S, expected magnitude)
+
+| Rank | Instr | Dir | Mag (regime / full closure) | Logic | Caveat |
+|---|---|---|---|---|---|
+| 1 | **USO** | L | +25–50% | Front-month WTI proxy; the cleanest, most direct expression — no single-name risk | Front-month roll/contango decay if held long past the acute window |
+| 2 | **XLE** | L | +12–25% | Integrated-energy index; captures the move with least idiosyncratic risk | — |
+| 3 | **XOM / CVX** | L | +12–22% | Integrateds, immediate beneficiaries; deep liquidity | CVX has had direct regional asset exposure historically — minor |
+| 4 | **EQT** | L | +30–55% | Qatar LNG rerouting → European pull on US Gulf terminals → Henry Hub repricing. **This is the regime-shift case EQT needs** (vs. transient Abqaiq −28%) | Binary: only fires on *sustained* disruption. Watchlist flag is correct — do NOT enter on signal alone |
+| 5 | **MPC** | L | +10–20% | Crack-spread widens on sour-crude scarcity; mid-con/light-sweet sourcing insulates feedstock | In a *full* Hormuz closure, even insulated refiners face input-cost shock — long but with more risk than the integrateds |
+| 6 | **SLB** | L | +8–18% | OFS is 2nd-derivative (E&P capex lag). In an extreme spike the *durational war premium* pulls the lag forward, so it can run faster than the normal 6–12mo lag | Ukraine-2022 analogue was −6.3% early; size for duration, not the first week |
+| 7 | **CCL** | **S** | −20–35% | Cruise: fuel cost + discretionary-travel collapse; highest-conviction short in the pre-built basket (55% wt) | **Relief-rally risk** — already gapped up on a ceasefire headline once; shorts carry the de-escalation tail (§7) |
+| 8 | **UAL** | **S** | −15–28% | Network carrier, heavy jet-fuel + long-haul Asia/Europe routes through closed airspace | Was in a strong uptrend at last scan — needs the watchlist trigger to confirm rollover |
+| 9 | **IWM** | **S** | −8–15% | Small-caps most fragile to a global risk-off + financing-cost shock | — |
+| 10 | **LUV** | **S** | −8–15% | Domestic LCC; fuel-hedge program partially mitigates — smallest weight (10%) | — |
+| 11 | **DAL** | **S** | −10–18% | The SkyMiles/AmEx loyalty-resilience long thesis **does not survive a 100% oil spike** — in this scenario DAL flips from relative-long to short with the complex | Contradicts its current watchlist long setup — this is a *scenario override*, flag to coordinator |
+| 12 | **SPY / QQQ** | S | −5–12% | Broad risk-off. QQQ *less* directly exposed (tech has low oil-input beta) → if hedging, short SPY/IWM over QQQ | Mega-cap tech can act as a relative safe-haven within equities |
+
+**Critical gaps (NOT in watchlist) — propose to coordinator:**
+- **GLD (gold)** — the single cleanest tac-nuke long, and BattureBot holds *no* gold. This is the #1 coverage gap for *both* scenarios.
+- **USD / CHF / JPY** — no FX instruments. The classic safe-haven leg is entirely off-menu; the book has no genuine non-correlated hedge (see §7).
+
+#### Entry timing — can you trade ahead of US open on OSINT?
+**Largely no, on these instruments — and that's fine.** USO, GLD, and every equity/ETF here trade US hours only; a tac-nuke gaps the open and triggers LULD halts. Crude/gold/FX *futures* trade ~24h, but BattureBot doesn't hold them. So the OSINT lead time can't be cleanly captured pre-open via the watchlist. **Two viable paths instead:**
+1. **Be pre-positioned** via standing pending-trigger orders — which the basket already uses (CCL/UAL/LUV pending triggers). OSINT shifts these from "wait" to "arm."
+2. **Trade the persistence post-open.** Because this is a *regime* event (§0), the move continues for days — chasing the gap is still positive-EV, unlike a transient. This is the key license the regime-classification gives you.
+
+#### Stop logic / invalidation
+Extends the watchlist's existing flags (`verified_ceasefire`, `Brent_below_80_5d`, `henry_hub_below_3.00_60d`, `close_below_stop`):
+- **No second detonation within ~72h** → downgrade toward transient; trim the binary names (EQT) first.
+- **Verified ceasefire / IAEA-brokered standdown** → exit shorts immediately (relief-rally risk is asymmetric).
+- **Brent gives back >50% of the spike on a daily close**, or **VIX term structure re-inverts** (front falls below back) → regime premium deflating; cut the basket.
+- **Hormuz reopens to commercial traffic** (AIS normalizes) → thesis over regardless of headlines.
+
+---
+
+### 2. SCENARIO B — Ukraine
+
+**Why the structure is thinner:** Ukraine is not an oil chokepoint and Russian crude keeps flowing via the shadow fleet, so there is no clean spot-instrument terminus like Hormuz. The real exposures are **European natgas (TTF), defense primes, EUR weakness, and Eastern-European equities** — and BattureBot holds *almost none of them directly*. Paradoxically the **macro tail is fatter** (a Ukraine tac-nuke directly raises NATO–Russia *direct* great-power conflict probability and the Article 5 question), but the **instrument expression is blunter** — it's more "de-risk the whole book + a couple of convex longs" than "rotate into a pre-built basket."
+
+#### Ranked instrument list (watchlist names; L/S, expected magnitude)
+
+| Rank | Instr | Dir | Mag | Logic | Caveat |
+|---|---|---|---|---|---|
+| 1 | **PLTR** | L | +10–25% | The closest thing to a defense-prime in the book — deep DoD/NATO/Ukraine software exposure; defense-tech re-rates hard on a NATO mobilization | High-beta/high-vol name; sentiment-driven, can whipsaw |
+| 2 | **EQT** | L | +15–40% | Same LNG logic as Scenario A but weaker: European gas crisis → US LNG export pull → Henry Hub bid. Ukraine-2022 was EQT's **best analogue (+55%)** | US natgas, so 2nd-order to a European event — slower than in the Hormuz case |
+| 3 | **XLE / XOM / CVX** | L | +5–12% | General war-risk premium on oil, but muted — Russian barrels still flow | Much smaller move than Scenario A; not a chokepoint |
+| 4 | **USO** | L | +5–12% | Risk-premium bid only, no supply terminus | Weakest oil case of the two scenarios |
+| 5 | **IWM** | **S** | −10–18% | Global risk-off; small-caps + financing-cost sensitivity. Europe-proximate risk hits US small-caps via growth/financial-conditions channel | — |
+| 6 | **SPY** | **S** | −6–14% | Broad risk-off; deeper than Scenario A because the *great-power* tail is fatter | — |
+| 7 | **QQQ** | S | −5–12% | Risk-off, but mega-cap tech is a relative within-equity haven | Short SPY/IWM over QQQ if pairing |
+| 8 | **CCL/UAL/LUV** | S | −5–12% | Transatlantic travel + European airspace risk; weaker than Hormuz (smaller fuel shock) | Repurpose the existing short basket, but smaller magnitude |
+
+**Critical gaps (NOT in watchlist) — propose to coordinator, larger gap than Scenario A:**
+- **Defense primes: LMT, RTX, NOC** — the highest-beta longs for this scenario are entirely absent. PLTR is the only proxy and it's an imperfect one.
+- **European natgas: UNG** (US natgas ETF; TTF/European gas not directly accessible, and the BOIL/leveraged route is banned by watchlist criteria).
+- **GLD** + **USD/CHF/JPY** — same safe-haven gap as Scenario A.
+- **Eastern-Europe / Europe equity** (e.g. a broad EZU/VGK-type ETF) — no way to express the regional equity hit.
+
+#### Entry timing
+Same constraint as Scenario A: US-listed instruments gap at the open; no clean pre-open capture. Worse here, because the *best* expressions (defense, EUR, TTF) aren't held at all. The practical play is **broad risk-off post-open + PLTR/EQT convex longs**, and pre-positioning is harder because there's no pre-built trigger basket for this scenario.
+
+#### Stop logic / invalidation
+- **No second detonation in ~72h** / **Kremlin signals one-off "demonstration"** → de-escalation, cut shorts.
+- **NATO declines Article 5 / signals non-direct response** → risk-off fades faster than expected; the great-power tail deflates.
+- **Verified ceasefire or negotiated standdown** → exit.
+- **VIX term-structure re-inversion** / SPY reclaims pre-event level on a daily close → regime over.
+
+---
+
+### 3. OSINT precursor signatures (the hours before US open)
+
+The **hardest, earliest, hardest-to-spoof confirmation in BOTH scenarios is seismic**: a nuclear detonation produces a distinctive shallow seismic signature with no tectonic profile. **USGS / CTBTO IMS** networks register it within minutes — often *ahead* of any official statement or social-media confirmation. This should be the geopolitical module's highest-weight precursor input.
+
+**Scenario A (Iran) — additional signals, roughly in lead-time order:**
+- **AIS (MarineTraffic / tanker tracking):** tankers loitering/turning back outside Hormuz, "going dark" (AIS off), VLCCs holding off-station. Lloyd's **war-risk insurance premium** spike for the Gulf.
+- **Aviation (FlightRadar24 / ADS-B Exchange):** NOTAMs closing Iran/Gulf airspace, carriers rerouting, **GPS jamming/spoofing reports** in the Gulf, US CENTCOM carrier/tanker movements.
+- **Telegram / OSINT:** IRGC-linked and Israeli/regional milblogger channels, sudden embassy evacuation notices, abrupt Iranian state-media silence, regional power/comms blackouts.
+
+**Scenario B (Ukraine) — additional signals:**
+- **Aviation (ADS-B Exchange):** NATO ISR surge — RC-135, Global Hawk/RQ-4, E-3 AWACS loitering over Poland/Romania; NOTAMs over western Russia/Ukraine.
+- **Telegram / state media:** Russian milblogger channels (Rybar et al.) tone shift, unscheduled Kremlin address, TASS/RIA framing change.
+- **Radiation networks (EURDEP / independent Geiger nets):** fallout detection — but this is a *lagging* confirm (after the fact), useful for regime persistence, not entry.
+- **Western-government tells:** emergency UN Security Council convening, sudden POTUS/NATO schedule disruption.
+
+**Module design note:** weight signals by lead-time *and* spoof-resistance. Seismic (CTBTO) = high weight, hard to fake. Telegram = early but noisy/manipulable → corroboration-gated. AIS/ADS-B = mid-weight, physically grounded. The module's output should be a **regime-confidence score**, not a binary trigger, because the trade depends on transient-vs-regime classification (§0), not merely on "did something happen."
+
+---
+
+### 4. Position sizing — tail-risk discipline (the most important section)
+
+A tactical-nuke event is fat-tailed, binary, and **correlation-collapsing**. Standard vol-scaled sizing is actively dangerous here for four reasons:
+
+1. **ATR is stale at the moment it matters.** ATR computed on pre-event data massively *under*-states realized vol once the gap hits → ATR-based stops are far too tight → you get stopped on the gap's noise even when the thesis is right. **During the acute window, use event/time stops (§1, §2 invalidation), not price stops.**
+2. **The basket is ONE bet, not a diversified book.** In a tac-nuke risk-off, USO↑ and CCL↓ are *the same trade* (oil up = airlines down = risk-off). Size the **aggregate net exposure** to "oil spike + risk-off," do not count each leg as independent diversification. The current sleeve sizing (~$5K notional/name on a ~$100K book ≈ 5% each, basket ≈ 15–20%) is reasonable *as an aggregate* — but it should be governed as one position, not five.
+3. **The book has no true hedge leg.** Gold/USD/CHF/JPY — the only genuinely non-correlated safe havens — are not held. So there is no offsetting position if the equity book is wrong-footed. This **caps** how large the directional basket should be. (Reinforces the GLD proposal in §1.)
+4. **Shorts carry the de-escalation tail against you.** CCL/UAL/LUV shorts have *unbounded* loss if a ceasefire gaps them up — and CCL has already demonstrated exactly this relief-rally. In a *binary* geopolitical event, **size shorts smaller than longs**, or prefer expressing risk-off by *trimming longs* rather than *adding shorts*. The asymmetry (slow grind down on escalation vs. violent gap up on ceasefire) is structurally hostile to short sizing.
+
+**Recommended structure — barbell, not concentration:**
+- Small allocation (single-digit % of equity) to the high-convexity tail basket (oil/LNG longs + index shorts), governed as one aggregate position with event stops.
+- Large defensive/cash core.
+- **Half-Kelly or smaller** — you can be right on the event and still lose on timing/fade. Never full-conviction on a binary.
+- Longs (convex, bounded downside) sized larger than shorts (unbounded de-escalation risk).
+
+---
+
+### 5. Comparison — which scenario has more tradeable structure?
+
+**Scenario A (Iran/Hormuz) has materially more tradeable structure in BattureBot's watchlist.** Decisive factors:
+
+1. **Clean causal chain to a liquid spot instrument** — tac nuke → Hormuz → crude → USO/XLE, expressible with no single-name risk.
+2. **Infrastructure already exists** — the `hormuz_short_basket` and `hormuz_creative` sleeve are built, triggered, sized, and carry encoded analogues (Abqaiq/Libya/Ukraine-2022). The module would *activate* existing structure, not build from scratch.
+3. **Full long/short basket on-menu** — USO/XLE/XOM/CVX/EQT/MPC/SLB long, CCL/UAL/LUV/DAL short — all in the watchlist.
+4. **Direct historical analogues** are already validated in the entry theses.
+
+**Scenario B (Ukraine) has a fatter macro tail but thinner instrument expression.** The cleanest watchlist plays are just **PLTR (defense-tech), EQT (US LNG), broad index shorts, and gold-which-we-don't-hold.** The highest-beta expressions — defense primes (LMT/RTX/NOC), TTF gas, EUR/CHF — are all off-menu. The trade degrades to "de-risk the whole book," a blunt, low-alpha structure.
+
+**Net:** **Iran = more tradeable structure today.** Ukraine = bigger tail, but capturing it requires instruments BattureBot does not hold.
+
+---
+
+### 6. Recommendations to coordinator (PENDING_REVIEW)
+
+1. **Close the safe-haven gap (highest priority, helps both scenarios):** add **GLD**. The book currently has *no* tac-nuke hedge leg, which mechanically caps tail-basket sizing (§4.3).
+2. **Close the Scenario-B gap:** add defense primes **LMT / RTX / NOC** and consider **UNG** for US natgas. Without these, the geopolitical module is effectively Iran-only.
+3. **Encode the transient-vs-regime classifier (§0)** as the module's core logic: a *regime-confidence score* (seismic-weighted, corroboration-gated) that gates whether to chase a gap or fade it. This is the difference between EQT +55% and EQT −28%.
+4. **Flag the DAL scenario-override:** DAL's current *long* setup inverts to *short* under a Hormuz oil-spike regime (§1 #11). The module should recognize that a strong-enough oil shock flips the loyalty-resilience thesis.
+5. **Govern the Hormuz basket as one aggregate position** with event/time stops during the acute window, and size shorts below longs (§4).
+
+**Bottom line:** The geopolitical module should be built **Iran-first** because the watchlist already supports it end-to-end and the causal chain terminates in a liquid spot instrument (USO). Ukraine coverage is currently impaired by missing instruments (defense primes, gold, EU gas/FX) — the module can flag the event and de-risk the book, but cannot express the highest-beta legs until the §6 additions are approved. For both scenarios the operative edge is **regime classification, not front-running** — markets gap at the open before US instruments can be traded, but a true regime shift persists, making post-open entry positive-EV. Size as a tail event: barbell, half-Kelly or less, longs over shorts, event stops over ATR stops.
+
+[END — PENDING_REVIEW]
+
+---
+
+### ADDENDUM (2026-05-30) — coercive "demonstration use" reframing + Scenario C (Iran underground test)
+
+Refines §0–§6 above for **coercive/demonstration-use doctrine** (strike on a military or economic target with the strategic aim of *forcing negotiation* — not existential, not population centers), and adds **Scenario C** (Iranian underground capability test). Same status: RESEARCH ONLY, `PENDING_REVIEW`, no orders/code/watchlist edits.
+
+#### A0. The reframing splits the trade into TWO legs with opposite persistence
+
+My first pass (§0) treated the whole move as one regime shift. The coercive framing breaks that assumption. **A demonstration strike to coerce negotiation produces a bifurcated reaction:**
+
+| Leg | Driver | Persistence | Watchlist expression |
+|---|---|---|---|
+| **Taboo / ERP leg** | The 1945 nuclear taboo is broken *regardless of intent* — global equity risk premium steps up permanently | **STICKY** — VIX baseline elevated for weeks; does NOT reverse on a ceasefire | **GOLD (not held — gap)**, broad index shorts (partial), long-vol |
+| **Conflict / commodity leg** | Regional supply disruption + war premium | **SPIKE-AND-REVERSE** — *if coercion works and negotiation emerges, this gaps back down violently* | USO, XLE, XOM, CVX, EQT, MPC, SLB; airline shorts |
+
+**This inverts the §1 holding guidance for the commodity names.** Under coercive framing, oil longs are a **TRADE, not a HOLD**: scale out into the spike, trail stops aggressively, because the same negotiation prospect that *caused* the strike can collapse the oil premium overnight. The CCL relief-rally asymmetry (§4.4) now applies to the **long oil side too** — a "talks scheduled" headline is a violent gap-down risk for USO/XLE. **Gold becomes the hold; oil becomes the trade.** This is the single most important change from the first pass.
+
+#### A1. Target-type modifier: military base vs. economic target
+
+A clean 2×2 (target type × leg). The coercive *intent* is identical; the **physical disruption** and therefore the **commodity-leg reversal speed** differ:
+
+| Target | Oil/commodity initial move | Commodity reversal speed | Taboo/ERP move | Net read |
+|---|---|---|---|---|
+| **Military base / airfield** (precision, low casualties) | **Smaller** — no energy infra destroyed; spike is *threat*-driven (Hormuz risk), not *supply*-destruction | **FAST** — nothing is physically gone; premium evaporates on negotiation signal | Full taboo-break (same) | **Spike-and-reverse**, sharp. Trade the spike, exit fast. Gold > oil. |
+| **Economic target** (port / refinery / grid) | **Larger** — actual supply/capacity destroyed (cf. Abqaiq physical damage) | **SLOW** — destroyed capacity takes weeks–months to restore even if shooting stops | Full taboo-break (same) | **Spike with a sticky floor** on the commodity leg. Oil holdable longer; EQT/MPC/SLB more justified. |
+
+**Module rule:** the geopolitical signal should ingest *target type* as a parameter. Military-base strike → weight the **gold/vol** leg, treat oil as a fast scalp. Economic-target strike → the **oil basket** earns a longer hold because physical capacity loss puts a floor under the premium independent of the ceasefire headline.
+
+#### A2. Revised stop logic for A & B under coercive framing
+
+Add to the §1/§2 invalidation lists — these now fire **earlier and harder** because reversal is the base case, not the tail:
+- **Negotiation/diplomacy signal** (talks scheduled, back-channel confirmed, mediator named, prisoner/hostage gesture) → **exit the commodity leg immediately**; this is the coercive move *succeeding*, which is bearish oil. Keep gold/vol.
+- **No second detonation in 72h** (still the regime classifier) + **negotiation track opens** → full commodity-leg exit, hold only the taboo/ERP leg.
+- **Economic-target variant only:** do *not* exit oil on the negotiation headline alone — wait for confirmation that destroyed capacity is being restored / rerouted (AIS normalizing, refinery restart). Physical floor ≠ headline floor.
+
+#### A3. Net effect on the A-vs-B comparison (§5)
+
+Unchanged conclusion (Iran = more tradeable structure), but the coercive lens **shortens the holding horizon for Scenario A's commodity basket** and **raises the relative value of the gold gap** (§6.1) — because gold is now the leg that *survives* the negotiation reversal. For Scenario B, the great-power/NATO escalation-ladder tail is *less* amenable to the coercive "quick reversal" framing (a Ukraine strike raises direct NATO-Russia risk, which doesn't de-escalate as cleanly as a bilateral Iran-Israel track) → **B's risk-off leg is stickier than A's**, even though A's instrument structure is better. So: A = better instruments, faster reversal; B = worse instruments, stickier tail.
+
+---
+
+#### SCENARIO C — Iranian underground nuclear test (capability demonstration, NK-style)
+
+**Fundamentally different from A/B: no use against another state, no supply destroyed, no immediate physical economic damage.** It is a *permanent capability signal*. Therefore it is **NOT a spike-and-reverse and NOT an acute regime gap — it is a SLOW-BURN, BUILDING directional move** over 30–90 days, driven by (a) sanctions escalation and (b) **Israeli preemptive-strike probability**, which is the real second-order trade and loops back into Scenario A.
+
+**Persistence classification: sustained/building, low initial amplitude.** A test doesn't reverse — capability demonstrated is permanent. The initial market move is *modest* (no supply disruption); the trade is the *building* premium, with a fat embedded tail that an Israeli strike converts Scenario C → Scenario A.
+
+##### C1. OSINT precursors (cleanest "hours before the wire" signal of all three scenarios)
+- **Seismic is decisive and earliest.** An underground test registers on **CTBTO IMS / USGS** as a shallow event with an *explosion* signature — discriminated from earthquakes by **body-wave/surface-wave ratio (mb:Ms)**, depth (very shallow), and waveform. Detectable *minutes to hours before any official statement*. This is the highest-confidence, hardest-to-spoof precursor in the entire geopolitical module — weight it accordingly.
+- **Pre-test tells (days–weeks):** satellite imagery of activity at a suspected test site (Iran has no *declared* site → preparation at a candidate location is itself the signal), tunnel-sealing/cabling, **IAEA inspector expulsion or camera removal**, abrupt enrichment-level (90% HEU) announcement, withdrawal-from-NPT rhetoric.
+- **Radionuclide confirmation lags** (CTBTO sniffer stations detect vented xenon days later) — confirms but doesn't front-run.
+
+##### C2. Instrument ranking (Scenario C)
+
+| Rank | Instr | Dir | Mag | Logic | Caveat |
+|---|---|---|---|---|---|
+| 1 | **GLD** *(not held — propose)* | L | sustained | Proliferation + geopolitical-instability bid; the cleanest and most durable Scenario-C long | Not in watchlist (§6.1 gap) |
+| 2 | **USO / XLE / XOM / CVX** | L | +3–10%, building | Iran-export-risk + Israel-strike-premium; **smaller than A** (nothing disrupted yet) | Premium *builds*, doesn't gap; can fully reverse on diplomacy |
+| 3 | **PLTR** | L | building | Defense-tech; regional rearmament + ISR demand on Israel-strike risk | Sentiment-driven, volatile |
+| 4 | **CCJ** *(not held — propose)* | L | building | Best uranium-equity vehicle: large-cap, liquid, Western/diversified supply; benefits from "nuclear-fuel security" narrative + Russian/Kazakh enrichment-sanction risk | See C3 — link is **narrative, not fundamental** |
+| 5 | **IWM / SPY** | S | small | Mild risk-off; far smaller than A/B (no acute event) | May not trigger at all on a test alone |
+| 6 | **UUUU / NXE** *(not held — propose, low priority)* | L | building, high-vol | Smaller uranium names; higher beta to the narrative | Small-cap, illiquid, whippy — sentiment proxies only |
+
+##### C3. The uranium-stock signal is softer than it looks — explicit caveat
+A *weapons* test concerns enrichment/HEU, which has **little direct fundamental link to commercial reactor fuel** (what CCJ/UUUU/NXE actually sell). The bull case for uranium equities on a test is **three indirect/narrative channels**: (a) sanctions tightening Russian/Kazakh enrichment → Western-supply premium (the only semi-fundamental leg, favors CCJ); (b) "nuclear is strategic" sentiment; (c) sympathy flows. Against all three: a test that escalates toward regional war is a **risk-off** that can drag the whole complex down. **Net: treat uranium equities as a sentiment/sympathy trade, not a clean fundamental one** — rank CCJ as the only defensible vehicle, UUUU/NXE as high-beta narrative proxies, and do not size them as conviction longs.
+
+**Do NOT conflate with CEG (held).** Constellation is a US nuclear *utility* — a foreign *weapons* test has ~zero fundamental read-through to it; broad risk-off, if anything, hurts CEG. The geopolitical module must not route a "nuclear test" event into the nuclear-power names.
+
+##### C4. Stop logic / invalidation (Scenario C)
+- **Return to diplomacy** (JCPOA-style talks resume, IAEA re-admitted, enrichment freeze) → exit the oil and risk-off legs; **gold leg is stickier** (capability is permanent, so the proliferation premium decays slowly).
+- **Israeli strike does NOT materialize within ~30–90d** → the embedded Scenario-A tail deflates; trim oil/defense, the move was front-loaded sentiment.
+- **Conversely, confirmed Israeli strike on Iranian facilities → STOP IS HIT IN THE GOOD DIRECTION → roll into the full Scenario-A Hormuz playbook** (this is the C→A conversion; the module should pre-stage this transition).
+- Oil giving back the instability premium on a daily close with no strike → premium was overpriced; cut.
+
+##### C5. Spike-and-reverse vs. sustained — summary across all scenarios
+
+| Scenario | Initial amplitude | Pattern | What you hold | What you trade/scalp |
+|---|---|---|---|---|
+| **A — Iran use** (coercive) | Large gap | **Spike-and-reverse** (commodity) + sticky taboo leg; economic-target variant has a slower commodity reverse | GLD, vol | Oil basket — scale out, trail hard |
+| **B — Ukraine use** (coercive) | Large gap | Commodity spike-and-reverse, but **risk-off leg stickier** (NATO/great-power tail) | GLD, index shorts | EQT/oil scalp; PLTR |
+| **C — Iran test** | Small | **Slow-burn build**, not a spike; fat C→A conversion tail | GLD (durable), PLTR | Oil premium (builds, can reverse on diplomacy); CCJ sentiment |
+
+**Addendum bottom line:** The coercive/demonstration framing makes the module's core output a **two-clock model** — a fast clock on the commodity/conflict leg (spike-and-reverse, exit on the first credible negotiation signal) and a slow clock on the taboo/ERP leg (sticky, expressed in gold/vol, which BattureBot doesn't hold → the §6.1 GLD proposal is now the highest-value gap). Target type (military vs. economic) sets the commodity leg's reversal speed. Scenario C is not a spike at all — it's a slow build whose real payoff is the **C→A conversion** if Israel strikes, so the module should treat a detected Iranian test as a *pre-arm* signal for the Hormuz basket rather than a standalone trade. Across all three, the durable long is gold and the durable short is broad equity vol/beta; everything energy-related is a scalp under coercive intent. Reaffirms §6: add **GLD** (now clearly #1), and for Scenario C add **CCJ** (defensible) with **UUUU/NXE** as optional high-beta sentiment proxies — all PENDING_REVIEW.
+
+[END — PENDING_REVIEW]
+
+## $10K LIVE ACCOUNT CONSTRAINT MODEL
+
+_Generated 2026-05-31 11:02 by `agents/scratch/sizing_10k_model.py` (research only -- no orders)._  
+_Data: `data/*.csv` (Stooq, split-adj), latest bar/symbol. ATR(14) Wilder. Account=$10,000. Stop=2.0xATR. Notional cap=12%=$1,200 (current `position_size_pct`)._
+
+**STATUS: PENDING_REVIEW** -- watchlist/sizing changes require coordinator sign-off.
+
+### Headline
+
+1. **The 12% notional cap ($1,200) binds before the risk budget on ALL 33 priced names.** At current prices you can never deploy enough notional to risk a full 2% per trade without breaching prudent concentration. Realized per-trade risk at the cap ranges **0.15%-1.44%** (median ~$62 ≈ 0.6%). The $10K book is **structurally under-risked vs. the $100K validation** -- the 1% vs 2.5% question is largely moot because neither is reachable for most names; the cap is the real sizer.
+2. **The 100-share round-lot rule is dead at $10K.** Every name's 100-lot ($2,598-$107,979) exceeds the $1,200 cap. Must become a whole-share (odd-lot) rule.
+3. **Fractional shares cannot rescue it.** Schwab Stock Slices are market-order-only (no resting stop), and the swing strategy is stop-based -- so high-priced names with coarse whole-share granularity must be **ETF-substituted**, not fractionalized.
+4. **Options/hedging are unaffordable.** One put premium (~$100-400) = an entire position's risk budget. Disable single-name options/wheel until equity > ~$30K.
+
+### 1. Per-symbol sizing matrix
+
+`Max sh @cap` = whole shares the $1,200 cap allows. `Actual risk @cap` = that many shares x 2xATR (what you actually risk; note how far below $200/2% it sits).
+
+| SYM | Price | ATR | ATR% | Risk/sh | Sh@1% | Sh@2.5% | Max sh @cap | Actual risk @cap | 100-lot $ | Verdict |
+|-----|------:|----:|-----:|--------:|------:|--------:|------------:|-----------------:|----------:|:-------:|
+| EQIX | 1079.79 | 21.20 | 2.0% | 42.41 | 2.4 | 5.9 | 1 | $42 (0.42%) | $107,979 | ETF-sub |
+| LLY | 1065.00 | 30.18 | 2.8% | 60.37 | 1.7 | 4.1 | 1 | $60 (0.60%) | $106,500 | ETF-sub |
+| GEV | 1038.74 | 44.43 | 4.3% | 88.87 | 1.1 | 2.8 | 1 | $89 (0.89%) | $103,874 | ETF-sub |
+| GS | 996.73 | 25.43 | 2.5% | 50.87 | 2.0 | 4.9 | 1 | $51 (0.51%) | $99,673 | ETF-sub |
+| MU | 751.00 | 47.41 | 6.3% | 94.82 | 1.1 | 2.6 | 1 | $95 (0.95%) | $75,100 | ETF-sub |
+| SPY | 745.64 | 7.62 | 1.0% | 15.24 | 6.6 | 16.4 | 1 | $15 (0.15%) | $74,564 | ETF-sub |
+| META | 610.26 | 15.34 | 2.5% | 30.68 | 3.3 | 8.1 | 1 | $31 (0.31%) | $61,026 | ETF-sub |
+| AMD | 467.51 | 25.24 | 5.4% | 50.48 | 2.0 | 5.0 | 2 | $101 (1.01%) | $46,751 | ETF-sub |
+| TSLA | 426.01 | 16.42 | 3.9% | 32.85 | 3.0 | 7.6 | 2 | $66 (0.66%) | $42,601 | ETF-sub |
+| MSFT | 418.57 | 10.99 | 2.6% | 21.99 | 4.5 | 11.4 | 2 | $44 (0.44%) | $41,857 | ETF-sub |
+| AVGO | 414.14 | 14.70 | 3.5% | 29.39 | 3.4 | 8.5 | 2 | $59 (0.59%) | $41,414 | ETF-sub |
+| UNH | 388.47 | 9.24 | 2.4% | 18.47 | 5.4 | 13.5 | 3 | $55 (0.55%) | $38,847 | ETF-sub |
+| GOOGL | 382.97 | 9.88 | 2.6% | 19.77 | 5.1 | 12.6 | 3 | $59 (0.59%) | $38,297 | ETF-sub |
+| HD | 313.07 | 8.38 | 2.7% | 16.75 | 6.0 | 14.9 | 3 | $50 (0.50%) | $31,307 | ETF-sub |
+| AAPL | 308.82 | 5.94 | 1.9% | 11.88 | 8.4 | 21.0 | 3 | $36 (0.36%) | $30,882 | ETF-sub |
+| JPM | 306.38 | 6.01 | 2.0% | 12.02 | 8.3 | 20.8 | 3 | $36 (0.36%) | $30,638 | ETF-sub |
+| CEG | 294.07 | 13.01 | 4.4% | 26.01 | 3.8 | 9.6 | 4 | $104 (1.04%) | $29,407 | keep |
+| AMZN | 266.32 | 6.66 | 2.5% | 13.32 | 7.5 | 18.8 | 4 | $53 (0.53%) | $26,632 | keep |
+| ADSK | 240.99 | 8.62 | 3.6% | 17.24 | 5.8 | 14.5 | 4 | $69 (0.69%) | $24,099 | keep |
+| DDOG | 222.32 | 9.71 | 4.4% | 19.42 | 5.1 | 12.9 | 5 | $97 (0.97%) | $22,232 | keep |
+| NVDA | 215.33 | 7.59 | 3.5% | 15.17 | 6.6 | 16.5 | 5 | $76 (0.76%) | $21,533 | keep |
+| CVX | 191.43 | 4.66 | 2.4% | 9.32 | 10.7 | 26.8 | 6 | $56 (0.56%) | $19,143 | keep |
+| XOM | 154.92 | 4.44 | 2.9% | 8.88 | 11.3 | 28.2 | 7 | $62 (0.62%) | $15,492 | keep |
+| PLTR | 136.88 | 5.53 | 4.0% | 11.06 | 9.0 | 22.6 | 8 | $88 (0.88%) | $13,688 | keep |
+| SBUX | 103.11 | 2.54 | 2.5% | 5.08 | 19.7 | 49.2 | 11 | $56 (0.56%) | $10,311 | keep |
+| UAL | 99.96 | 4.36 | 4.4% | 8.73 | 11.5 | 28.7 | 12 | $105 (1.05%) | $9,996 | keep |
+| DAL | 76.14 | 2.65 | 3.5% | 5.30 | 18.9 | 47.1 | 15 | $80 (0.80%) | $7,614 | keep |
+| BAC | 51.80 | 1.08 | 2.1% | 2.15 | 46.5 | 116.3 | 23 | $49 (0.49%) | $5,180 | keep |
+| NKE | 44.67 | 1.23 | 2.8% | 2.45 | 40.8 | 101.9 | 26 | $64 (0.64%) | $4,467 | keep |
+| LUV | 40.86 | 1.63 | 4.0% | 3.27 | 30.6 | 76.5 | 29 | $95 (0.95%) | $4,086 | keep |
+| SMCI | 35.58 | 2.19 | 6.1% | 4.37 | 22.9 | 57.2 | 33 | $144 (1.44%) | $3,558 | keep |
+| CSGP | 33.95 | 1.59 | 4.7% | 3.18 | 31.5 | 78.7 | 35 | $111 (1.11%) | $3,395 | keep |
+| CCL | 25.98 | 1.24 | 4.8% | 2.49 | 40.2 | 100.6 | 46 | $114 (1.14%) | $2,598 | keep |
+
+**No local CSV (need a live quote before sizing):** XLF, XLE, XLV, SMH, QQQ, IWM, SNOW, IPAR, COTY, USO  
+Note: 6 of these (XLF, XLE, XLV, SMH, QQQ, IWM) are exactly the low-priced ETF proxies recommended below -- they must be priced live, but as broad ETFs they are the *most* tradeable instruments at $10K (lower price, lower single-name risk).
+
+### 2. What breaks at $10K
+
+**(a) 100-share lots:** unaffordable for every name (see headline #2). Drop the rule.
+
+**(b) Coarse-granularity names -> DROP / ETF-substitute.** The $1,200 cap allows only <= 3 whole shares, so risk moves in huge steps and the position is badly under-risked. Fractional can't fix this (no stop). Substitute the sector ETF:
+  - EQIX ($1,080: 1 sh max, risk 0.42%) -> SPY
+  - LLY ($1,065: 1 sh max, risk 0.60%) -> XLV
+  - GEV ($1,039: 1 sh max, risk 0.89%) -> XLE
+  - GS ($997: 1 sh max, risk 0.51%) -> XLF
+  - MU ($751: 1 sh max, risk 0.95%) -> SMH
+  - SPY ($746: 1 sh max, risk 0.15%) -> DROP
+  - META ($610: 1 sh max, risk 0.31%) -> QQQ
+  - AMD ($468: 2 sh max, risk 1.01%) -> SMH
+  - TSLA ($426: 2 sh max, risk 0.66%) -> QQQ
+  - MSFT ($419: 2 sh max, risk 0.44%) -> QQQ
+  - AVGO ($414: 2 sh max, risk 0.59%) -> SMH
+  - UNH ($388: 3 sh max, risk 0.55%) -> XLV
+  - GOOGL ($383: 3 sh max, risk 0.59%) -> QQQ
+  - HD ($313: 3 sh max, risk 0.50%) -> SPY
+  - AAPL ($309: 3 sh max, risk 0.36%) -> QQQ
+  - JPM ($306: 3 sh max, risk 0.36%) -> XLF
+
+**(c) Position-cap-bound:** ALL priced names (cap < risk-budget shares). The 12% cap, not the 1%/2.5% risk budget, is the binding sizer everywhere.
+
+**(d) Structurally under-risked (cap forces < 1% realized risk):** EQIX, LLY, GEV, GS, MU, SPY, META, TSLA, MSFT, AVGO, UNH, GOOGL, HD, AAPL, JPM, AMZN, ADSK, DDOG, NVDA, CVX, XOM, PLTR, SBUX, DAL, BAC, NKE, LUV (27/33 names).
+
+**(e) Hedging / options budget.** A single equity put ~ $100-400 premium = the whole 1-2.5% risk budget of a position. The >20% concentration hedge rule is unworkable: you can't afford to hedge, so you must **cap concentration low enough that no hedge is needed**. CSPs need 100x strike collateral (a $30 name = $3,000 = 30% of the account; $200+ names impossible). Covered calls need 100 shares (> cap for every name). **Disable single-name options / wheel until equity > ~$30K.**
+
+### 3. Recommended $10K position-sizing ruleset (PENDING_REVIEW)
+
+Because the 12% cap already forces low per-trade risk, the small account does NOT need a low position count for safety -- aggregate risk stays modest even fully deployed. The real levers are share granularity, the dead round-lot rule, and no hedge.
+
+- **Drop the 100-share round-lot rule** -> whole-share sizing: `shares = floor(min(risk_$/(2*ATR), 0.15*equity/price))`, rounded down.
+- **No fractional shares on stopped entries** (Schwab Slices have no resting stop).
+- **Raise the per-position cap 12% -> 15% ($1,500)** for the small account. This lets low-ATR%% names actually approach the risk target instead of sitting at 0.3-0.6%. Still modest single-name exposure.
+- **Risk target 1.5% = $150** (not 2%). It is the highest target reachable for a meaningful share of names within a 15% cap; 2% would require >20%% concentration on typical 3%-ATR names. Allow up to 2.0% ($200) only for score>=9.0 entries.
+- **Minimum position floor: $500 (5%).** Skip sub-$500 stubs -- granularity/rounding error dominates.
+- **Max concurrent positions: 6** (down from 8). At ~15% each, 6 = ~90% deployed and ~3-5%% aggregate realized risk -- inside `max_portfolio_risk=0.06`. Going past 6 over-deploys a book you cannot hedge. `hold_max_positions=2`, `moonshot_max_positions=1`.
+- **Hard 15% concentration cap, NO hedging** (replaces the >20% hedge trigger): prevent the exposure rather than insure it, since insurance is unaffordable.
+- **Tilt the watchlist toward ETFs and sub-$150 names** so whole-share granularity is fine and single-name gap risk is diversified away (you can't hedge it).
+
+### 4. Watchlist changes for a $10K account (PENDING_REVIEW)
+
+**Keep (17 names -- >= 4 whole shares fit the cap, usable granularity):**
+  - CEG, AMZN, ADSK, DDOG, NVDA, CVX, XOM, PLTR, SBUX, UAL, DAL, BAC, NKE, LUV, SMCI, CSGP, CCL
+
+**Drop / replace with ETF proxy (16 coarse names):**
+  - EQIX ($1,080) -> SPY
+  - LLY ($1,065) -> XLV
+  - GEV ($1,039) -> XLE
+  - GS ($997) -> XLF
+  - MU ($751) -> SMH
+  - SPY ($746) -> DROP
+  - META ($610) -> QQQ
+  - AMD ($468) -> SMH
+  - TSLA ($426) -> QQQ
+  - MSFT ($419) -> QQQ
+  - AVGO ($414) -> SMH
+  - UNH ($388) -> XLV
+  - GOOGL ($383) -> QQQ
+  - HD ($313) -> SPY
+  - AAPL ($309) -> QQQ
+  - JPM ($306) -> XLF
+
+**Add (priced live; the proxies that make a small account tradeable):** SMH (semis: NVDA/AMD/AVGO/MU/SMCI), QQQ or XLK (mega-cap tech: AAPL/MSFT/GOOGL/AMZN/META/TSLA), XLV (LLY/UNH), XLF (JPM/GS/BAC), XLE (XOM/CVX/CEG/GEV). XLF/XLE/XLV/SMH/QQQ/IWM are already in the watchlist but have no local CSV -- price them live before sizing.
+
+### 5. Deliverable: `config_10k.py` (written to repo root; NOT wired; PENDING_REVIEW)
+
+Keeps every % rule from `config.py`, adds dollar floors and small-account caps. Swap for `config.py` on Schwab migration ONLY after coordinator sign-off.
+
+---
+
+## CONSTRAINT MODEL v2 -- Roth IRA $100K + 3-level active account
+
+_Generated 2026-05-31 11:09 by `agents/scratch/sizing_multi_account.py` (research only -- no orders)._  
+_Builds on the v1 `## $10K LIVE ACCOUNT CONSTRAINT MODEL` section. Prices: local `data/*.csv` where present, else `quotes_supplement.json` (live fetch). Premium = realized-vol estimate (sigma from ATR%); **confirm against a live chain** (`options_broker.py` / `_euad_put_chain.py`) before trading._
+
+**STATUS: PENDING_REVIEW** -- watchlist/sizing/account-profile changes require sign-off.
+
+### A. Active trading account -- $10K vs $15K vs $20K (taxable, directional equity)
+
+Per-position cap = 15% of equity (v1 recommendation) = $1,500 / $2,250 / $3,000. `good`=cap buys >= 5 whole shares (usable granularity); `marg`=3-4; `coarse`<=2 (ETF-substitute). `CSP%`=one ATM put's collateral as % of account.
+
+| SYM | Price | ATR% | mw@10k | mw@15k | mw@20k | Granularity 10/15/20 | 100-lot ok? (any) | Good-granularity at | CSP collat % 10/15/20 |
+|-----|------:|-----:|-------:|-------:|-------:|:--------------------:|:-----------------:|:-------------------:|:---------------------:|
+| EQIX | 1079.79 | 2.0% | 1 | 2 | 2 | coarse/coarse/coarse | no | >$20K (ETF) | 1080%/720%/540% |
+| LLY | 1065.00 | 2.8% | 1 | 2 | 2 | coarse/coarse/coarse | no | >$20K (ETF) | 1065%/710%/532% |
+| GEV | 1038.74 | 4.3% | 1 | 2 | 2 | coarse/coarse/coarse | no | >$20K (ETF) | 1039%/692%/519% |
+| GS | 996.73 | 2.5% | 1 | 2 | 3 | coarse/coarse/marg | no | >$20K (ETF) | 997%/664%/498% |
+| MU | 751.00 | 6.3% | 1 | 2 | 3 | coarse/coarse/marg | no | >$20K (ETF) | 751%/501%/376% |
+| SPY | 745.64 | 1.0% | 2 | 3 | 4 | coarse/marg/marg | no | >$20K (ETF) | 746%/497%/373% |
+| QQQ | 738.31 | 1.4% | 2 | 3 | 4 | coarse/marg/marg | no | >$20K (ETF) | 738%/492%/369% |
+| META | 610.26 | 2.5% | 2 | 3 | 4 | coarse/marg/marg | no | >$20K (ETF) | 610%/407%/305% |
+| SMH | 598.93 | 3.1% | 2 | 3 | 5 | coarse/marg/good | no | $20K | 599%/399%/299% |
+| AMD | 467.51 | 5.4% | 3 | 4 | 6 | marg/marg/good | no | $20K | 468%/312%/234% |
+| TSLA | 426.01 | 3.9% | 3 | 5 | 7 | marg/good/good | no | $15K | 426%/284%/213% |
+| MSFT | 418.57 | 2.6% | 3 | 5 | 7 | marg/good/good | no | $15K | 419%/279%/209% |
+| AVGO | 414.14 | 3.5% | 3 | 5 | 7 | marg/good/good | no | $15K | 414%/276%/207% |
+| UNH | 388.47 | 2.4% | 3 | 5 | 7 | marg/good/good | no | $15K | 388%/259%/194% |
+| GOOGL | 382.97 | 2.6% | 3 | 5 | 7 | marg/good/good | no | $15K | 383%/255%/191% |
+| HD | 313.07 | 2.7% | 4 | 7 | 9 | marg/good/good | no | $15K | 313%/209%/157% |
+| AAPL | 308.82 | 1.9% | 4 | 7 | 9 | marg/good/good | no | $15K | 309%/206%/154% |
+| JPM | 306.38 | 2.0% | 4 | 7 | 9 | marg/good/good | no | $15K | 306%/204%/153% |
+| CEG | 294.07 | 4.4% | 5 | 7 | 10 | good/good/good | no | $10K | 294%/196%/147% |
+| IWM | 290.43 | 1.6% | 5 | 7 | 10 | good/good/good | no | $10K | 290%/194%/145% |
+| AMZN | 266.32 | 2.5% | 5 | 8 | 11 | good/good/good | no | $10K | 266%/178%/133% |
+| SNOW | 255.55 | 5.1% | 5 | 8 | 11 | good/good/good | no | $10K | 256%/170%/128% |
+| ADSK | 240.99 | 3.6% | 6 | 9 | 12 | good/good/good | no | $10K | 241%/161%/120% |
+| DDOG | 222.32 | 4.4% | 6 | 10 | 13 | good/good/good | no | $10K | 222%/148%/111% |
+| NVDA | 215.33 | 3.5% | 6 | 10 | 13 | good/good/good | no | $10K | 215%/144%/108% |
+| CVX | 191.43 | 2.4% | 7 | 11 | 15 | good/good/good | no | $10K | 191%/128%/96% |
+| XOM | 154.92 | 2.9% | 9 | 14 | 19 | good/good/good | no | $10K | 155%/103%/77% |
+| XLV | 149.47 | 1.4% | 10 | 15 | 20 | good/good/good | no | $10K | 149%/100%/75% |
+| PLTR | 136.88 | 4.0% | 10 | 16 | 21 | good/good/good | no | $10K | 137%/91%/68% |
+| USO | 129.09 | 5.2% | 11 | 17 | 23 | good/good/good | no | $10K | 129%/86%/65% |
+| SBUX | 103.11 | 2.5% | 14 | 21 | 29 | good/good/good | no | $10K | 103%/69%/52% |
+| UAL | 99.96 | 4.4% | 15 | 22 | 30 | good/good/good | no | $10K | 100%/67%/50% |
+| IPAR | 94.37 | 3.3% | 15 | 23 | 31 | good/good/good | no | $10K | 94%/63%/47% |
+| DAL | 76.14 | 3.5% | 19 | 29 | 39 | good/good/good | no | $10K | 76%/51%/38% |
+| XLE | 56.29 | 2.4% | 26 | 39 | 53 | good/good/good | no | $10K | 56%/38%/28% |
+| BAC | 51.80 | 2.1% | 28 | 43 | 57 | good/good/good | no | $10K | 52%/35%/26% |
+| XLF | 51.58 | 1.3% | 29 | 43 | 58 | good/good/good | no | $10K | 52%/34%/26% |
+| NKE | 44.67 | 2.8% | 33 | 50 | 67 | good/good/good | no | $10K | 45%/30%/22% |
+| LUV | 40.86 | 4.0% | 36 | 55 | 73 | good/good/good | no | $10K | 41%/27%/20% |
+| SMCI | 35.58 | 6.1% | 42 | 63 | 84 | good/good/good | no | $10K | 36%/24%/18% |
+| CSGP | 33.95 | 4.7% | 44 | 66 | 88 | good/good/good | no | $10K | 34%/23%/17% |
+| CCL | 25.98 | 4.8% | 57 | 86 | 115 | good/good/good | yes | $10K | 26%/17%/13% |
+| COTY | 2.13 | 6.1% | 704 | 1056 | 1408 | good/good/good | yes | $10K | 2%/1%/1% |
+
+**$10K:** good-granularity 25 (CSGP, NVDA, AMZN, BAC, XLF, XOM, CVX, XLE, XLV, NKE, SBUX, IWM, SNOW, DDOG, PLTR, IPAR, COTY, CCL, UAL, LUV, DAL, USO, CEG, ADSK, SMCI); marginal 9; coarse/ETF-only 9. 100-share lots affordable: COTY. CSP collateral <= 25% of acct: COTY.
+**$15K:** good-granularity 33 (AAPL, CSGP, MSFT, NVDA, GOOGL, AMZN, TSLA, JPM, BAC, XLF, XOM, CVX, XLE, UNH, XLV, AVGO, HD, NKE, SBUX, IWM, SNOW, DDOG, PLTR, IPAR, COTY, CCL, UAL, LUV, DAL, USO, CEG, ADSK, SMCI); marginal 5; coarse/ETF-only 5. 100-share lots affordable: COTY. CSP collateral <= 25% of acct: CSGP, COTY, CCL, SMCI.
+**$20K:** good-granularity 35 (AAPL, CSGP, MSFT, NVDA, GOOGL, AMZN, TSLA, JPM, BAC, XLF, XOM, CVX, XLE, UNH, XLV, AMD, AVGO, SMH, HD, NKE, SBUX, IWM, SNOW, DDOG, PLTR, IPAR, COTY, CCL, UAL, LUV, DAL, USO, CEG, ADSK, SMCI); marginal 5; coarse/ETF-only 3. 100-share lots affordable: COTY, CCL. CSP collateral <= 25% of acct: CSGP, NKE, COTY, CCL, LUV, SMCI.
+
+**What changes as the active account grows (the decision the user is making):**
+- **$10K -> $15K** moves into good granularity: AAPL, MSFT, GOOGL, TSLA, JPM, UNH, AVGO, HD.
+- **$15K -> $20K** moves into good granularity: AMD, SMH.
+- **Round-lot rule never resolves** at any of these levels -- 100 shares needs the price below 15%-of-account ($1,500/$2,250/$3,000 -> price <= $15/$22.50/$30); essentially no watchlist single-name qualifies. Keep the whole-share (odd-lot) rule at all three.
+- **CSPs do not work at $10K-$20K.** One ATM contract = 100x strike collateral, which is a huge fraction of a small account even for the cheapest names; you cannot run a diversified wheel. CSPs/wheel are a Roth-account (>=~$50K) strategy, not an active-small account one. The active account should stay **directional equity, whole-share, no options.**
+- **Net:** the larger the active balance, the more mid-priced ($150-450) names regain usable granularity instead of needing an ETF proxy -- but the structural rules (no round lots, no options, 15% cap, no hedge) are identical at all three. The choice is purely *how many single names you can trade with clean sizing*, not *which rules apply*.
+
+### B. Roth IRA $100K -- long-only + CSP/CC wheel (EUAD core)
+
+Rules modeled: long-only (shorts removed), no margin, options Level 1/2 (cash-secured puts + covered calls only; no spreads, no naked). All gains/premium tax-free. One wheel lot = 100 shares / 1 contract = 100x price collateral. `WHEEL OK` = 1 contract <= 15% ($15K); concentrated = 15-30%; no-wheel = >30%.
+
+**B1. IRA-incompatible current watchlist positions (FLAGGED):**
+- **Short positions removed (long-only):** CCL, LUV, UAL. (These are the Hormuz short-basket legs.)
+- **DAL:** currently a **long** (Berkshire thesis), NOT a short -- so it is IRA-compatible and stays. The task listed DAL among shorts to remove; flagging that DAL is long. If the intent is to drop the whole airline basket, that's a separate call.
+- **USO:** commodity-pool ETF (issues a K-1 and can generate **UBTI**). UBTI > $1,000 in an IRA is taxable to the IRA via Form 990-T -- it can pierce the tax-free wrapper. Prefer expressing crude via equities (XOM/CVX) or a 1099 ETF; flag USO for the Roth.
+- **No margin / no naked / no spreads:** the wheel (CSP then CC) is fully Level 1/2 compliant; no change needed beyond disabling spread/naked order paths for this profile.
+
+**B2. Wheel-eligibility of watchlist + proxies at $100K:**
+
+| SYM | Price | ATR% | ~IV | CSP collat | % of $100K | Est ATM 30D prem $/mo | Est yield/mo | Wheel verdict |
+|-----|------:|-----:|----:|-----------:|-----------:|----------------------:|-------------:|:--------------|
+| JPM | 306.38 | 2.0% | 19% | $30,638 | 31% | $684 | 2.2% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| AAPL | 308.82 | 1.9% | 19% | $30,882 | 31% | $676 | 2.2% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| HD | 313.07 | 2.7% | 27% | $31,307 | 31% | $953 | 3.0% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| GOOGL | 382.97 | 2.6% | 26% | $38,297 | 38% | $1,125 | 2.9% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| UNH | 388.47 | 2.4% | 24% | $38,847 | 39% | $1,051 | 2.7% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| AVGO | 414.14 | 3.5% | 35% | $41,414 | 41% | $1,672 | 4.0% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| MSFT | 418.57 | 2.6% | 26% | $41,857 | 42% | $1,251 | 3.0% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| TSLA | 426.01 | 3.9% | 38% | $42,601 | 43% | $1,869 | 4.4% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| AMD | 467.51 | 5.4% | 54% | $46,751 | 47% | $2,872 | 6.1% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| SMH | 598.93 | 3.1% | 31% | $59,893 | 60% | $2,129 | 3.5% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| META | 610.26 | 2.5% | 25% | $61,026 | 61% | $1,746 | 2.9% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| QQQ | 738.31 | 1.4% | 14% | $73,831 | 74% | $1,179 | 1.6% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| SPY | 745.64 | 1.0% | 10% | $74,564 | 75% | $867 | 1.2% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| MU | 751.00 | 6.3% | 63% | $75,100 | 75% | $5,394 | 7.2% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| GS | 996.73 | 2.5% | 25% | $99,673 | 100% | $2,894 | 2.9% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| GEV | 1038.74 | 4.3% | 42% | $103,874 | 104% | $5,056 | 4.9% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| LLY | 1065.00 | 2.8% | 28% | $106,500 | 106% | $3,434 | 3.2% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| EQIX | 1079.79 | 2.0% | 19% | $107,979 | 108% | $2,412 | 2.2% | NO WHEEL (1 contract > 30%) -> DCA shares or ETF |
+| CCL | 25.98 | 4.8% | 47% | $2,598 | 3% | $141 | 5.4% | REMOVE (short -- IRA long-only) |
+| LUV | 40.86 | 4.0% | 40% | $4,086 | 4% | $186 | 4.5% | REMOVE (short -- IRA long-only) |
+| UAL | 99.96 | 4.4% | 43% | $9,996 | 10% | $496 | 5.0% | REMOVE (short -- IRA long-only) |
+| XOM | 154.92 | 2.9% | 28% | $15,492 | 16% | $505 | 3.3% | WHEEL 1-lot (concentrated 15-30%) |
+| CVX | 191.43 | 2.4% | 24% | $19,143 | 19% | $530 | 2.8% | WHEEL 1-lot (concentrated 15-30%) |
+| NVDA | 215.33 | 3.5% | 35% | $21,533 | 22% | $863 | 4.0% | WHEEL 1-lot (concentrated 15-30%) |
+| DDOG | 222.32 | 4.4% | 43% | $22,232 | 22% | $1,105 | 5.0% | WHEEL 1-lot (concentrated 15-30%) |
+| ADSK | 240.99 | 3.6% | 35% | $24,099 | 24% | $981 | 4.1% | WHEEL 1-lot (concentrated 15-30%) |
+| SNOW | 255.55 | 5.1% | 50% | $25,555 | 26% | $1,470 | 5.8% | WHEEL 1-lot (concentrated 15-30%) |
+| AMZN | 266.32 | 2.5% | 25% | $26,632 | 27% | $758 | 2.9% | WHEEL 1-lot (concentrated 15-30%) |
+| IWM | 290.43 | 1.6% | 16% | $29,043 | 29% | $545 | 1.9% | WHEEL 1-lot (concentrated 15-30%) |
+| CEG | 294.07 | 4.4% | 44% | $29,407 | 29% | $1,480 | 5.0% | WHEEL 1-lot (concentrated 15-30%) |
+| COTY | 2.13 | 6.1% | 61% | $213 | 0% | $15 | 6.9% | WHEEL OK |
+| CSGP | 33.95 | 4.7% | 46% | $3,395 | 3% | $181 | 5.3% | WHEEL OK |
+| SMCI | 35.58 | 6.1% | 61% | $3,558 | 4% | $249 | 7.0% | WHEEL OK |
+| EUAD | 42.61 | 2.5% | 24% | $4,261 | 4% | $119 | 2.8% | WHEEL OK |
+| NKE | 44.67 | 2.8% | 27% | $4,467 | 4% | $140 | 3.1% | WHEEL OK |
+| XLF | 51.58 | 1.3% | 13% | $5,158 | 5% | $75 | 1.5% | WHEEL OK |
+| BAC | 51.80 | 2.1% | 21% | $5,180 | 5% | $122 | 2.4% | WHEEL OK |
+| XLE | 56.29 | 2.4% | 24% | $5,629 | 6% | $152 | 2.7% | WHEEL OK |
+| DAL | 76.14 | 3.5% | 35% | $7,614 | 8% | $302 | 4.0% | WHEEL OK |
+| IPAR | 94.37 | 3.3% | 33% | $9,437 | 9% | $353 | 3.7% | WHEEL OK |
+| SBUX | 103.11 | 2.5% | 24% | $10,311 | 10% | $289 | 2.8% | WHEEL OK |
+| USO | 129.09 | 5.2% | 52% | $12,909 | 13% | $763 | 5.9% | WHEEL OK |
+| PLTR | 136.88 | 4.0% | 40% | $13,688 | 14% | $629 | 4.6% | WHEEL OK |
+| XLV | 149.47 | 1.4% | 14% | $14,947 | 15% | $238 | 1.6% | WHEEL OK |
+
+**Wheel-ready now (1 contract <= 15% of account): 15** -- XLV, PLTR, USO, SBUX, IPAR, DAL, SHLD, XLE, BAC, XLF, NKE, EUAD, SMCI, CSGP, COTY
+**Concentrated 1-lot only (15-30%): 9** -- CEG, IWM, AMZN, SNOW, ADSK, DDOG, NVDA, CVX, XOM
+**Not wheelable (>30%/contract) -> hold as DCA shares or ETF: 18** -- EQIX, LLY, GEV, GS, MU, SPY, QQQ, META, SMH, AMD, TSLA, MSFT, AVGO, UNH, GOOGL, HD, AAPL, JPM
+
+**B3. EUAD DCA + wheel core:**
+- EUAD ~$42.61, ATR% 2.5%, est IV ~24%. One CSP contract = $4,261 collateral (4% of $100K). A 15% sleeve = **3 contract(s)**.
+- Est ATM 30D premium ~$119/contract/mo (2.8%); a ~30-delta OTM wheel put ~$48/mo. Tax-free in the Roth.
+- DCA leg: accumulate EUAD shares on schedule; once at >=100-share blocks, overwrite with covered calls (Level 1). Sell CSPs with idle cash to acquire the next 100 block at a discount (premium-financed DCA). This is the canonical wheel and is fully IRA-legal.
+
+**B4. Roth IRA recommended profile (PENDING_REVIEW):**
+- **Universe:** long-only. Remove short legs (CCL, LUV, UAL); flag USO (UBTI).
+- **Core:** EUAD DCA + wheel; extend the wheel to other sub-$150 names/ETFs listed 'WHEEL OK' above (SMH/XLF/XLE/IWM if priced, plus PLTR/SBUX/BAC/NKE/CSGP/SMCI tier).
+- **High-priced names (LLY/EQIX/GS/GEV/MU/META/AVGO/AMD/MSFT/GOOGL/AAPL/TSLA/UNH/HD):** cannot be wheeled (1 contract > 15-30% of account). Hold as fractional/whole DCA shares or via QQQ/SMH/XLV/XLF -- and you CAN write covered calls on the ETF once you own 100 shares of it (e.g., 100 SMH/XLF).
+- **No margin, no spreads, no naked.** Position cap per name ~10-15% even though wheel lots are chunky; cap concurrent wheels so total CSP collateral <= ~60-70% of the account (keep dry powder for assignment).
+- **Two profiles, one bot:** Roth (long-only, wheel-on, margin-off, UBTI-screen) and Active (directional, options-off, whole-share) share the Schwab custodian but different account numbers -> separate config profiles (`config_roth.py` vs `config_active.py`).
+

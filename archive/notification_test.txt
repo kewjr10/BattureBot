@@ -1,0 +1,15 @@
+BattureBot Notification System Test
+==================================================
+Run at: 2026-05-24 17:30:17.559201
+
+PASS: notifier imported successfully
+PASS: INFO alert fired
+PASS: WARNING alert fired
+PASS: CRITICAL alert fired
+PASS: alerts.log written (3 test lines found)
+  Log path: C:\Users\kewjr\BattureBot\logs\alerts.log
+  Last 3 test entries:
+    2026-05-24 17:30:17 [INFO] Test INFO alert from notification_test.py
+    2026-05-24 17:30:17 [WARNING] Test WARNING alert: risk score elevated
+    2026-05-24 17:30:17 [CRITICAL] Test CRITICAL alert: TRADE ENTRY AAPL BUY x10 @ $175.00
+INFO: no toast library installed (plyer/win10toast) — toasts silently skipped (install with: pip install plyer)

@@ -1,0 +1,59 @@
+Downloading forex data…
+Loading OHLCV data…
+2026-05-28 16:28:31,161 [INFO] Loading 512 CSVs from C:\Users\kewjr\BattureBot\data…
+2026-05-28 16:28:36,495 [INFO] Loaded 512 tickers
+Precomputing indicators…
+2026-05-28 16:29:29,893 [INFO] Loading dividend data for 494 symbols…
+2026-05-28 16:29:30,050 [INFO]   Dividend download: 100/494
+2026-05-28 16:29:30,192 [INFO]   Dividend download: 200/494
+2026-05-28 16:29:30,339 [INFO]   Dividend download: 300/494
+2026-05-28 16:29:30,495 [INFO]   Dividend download: 400/494
+2026-05-28 16:29:30,663 [INFO] Dividend histories: 417 symbols with data
+Scanning HOLD signals…
+  HOLD signal days: 5,751
+Scanning MOONSHOT signals…
+Building SWING calendar…
+  SWING signal days: 3,551
+2026-05-28 16:34:54,815 [INFO] Dividend capture signal days: 2,139
+
+=== KAIZEN S-001 — BASELINE simulation (SWING_TIME_STOP=15) ===
+2026-05-28 16:34:54,845 [INFO]   [$    25,000] *** $     100,000 on 1994-03-31 (#13) ***
+2026-05-28 16:34:54,865 [INFO]   [$    25,000] *** $     500,000 on 1994-11-21 (#25) ***
+2026-05-28 16:34:54,865 [INFO]   [$    25,000] *** $   1,000,000 on 1994-11-21 (#25) ***
+2026-05-28 16:34:54,873 [INFO]   [$    25,000] *** $   5,000,000 on 1995-01-27 (#37) ***
+2026-05-28 16:34:56,286 [INFO]   [$    25,000] Done — 2063 trades, final $395,178,011,608,100,285,213,244,027,870,856,085,504.00
+
+=== KAIZEN S-001 — TEST simulation (SWING_TIME_STOP=20) ===
+2026-05-28 16:34:56,316 [INFO]   [$    25,000] *** $     100,000 on 1994-03-31 (#12) ***
+2026-05-28 16:34:56,337 [INFO]   [$    25,000] *** $     500,000 on 1994-11-21 (#26) ***
+2026-05-28 16:34:56,337 [INFO]   [$    25,000] *** $   1,000,000 on 1994-11-21 (#26) ***
+2026-05-28 16:34:56,345 [INFO]   [$    25,000] *** $   5,000,000 on 1995-01-27 (#37) ***
+2026-05-28 16:34:58,106 [INFO]   [$    25,000] Done — 1922 trades, final $743,037,260,755,187,037,681,570,698,756,096.00
+
+====================================================================
+  KAIZEN S-001 — SWING_TIME_STOP Test Results
+  Hypothesis: SWING_TIME_STOP 15 -> 20 (5 more days for slow trades)
+====================================================================
+  Metric                         BASELINE         TEST      DELTA
+  -------------------------- ------------ ------------ ----------
+  Sharpe (annual)                  0.2008       0.2028    +0.0020
+  CAGR                             956.48%       611.94%
+  Max Drawdown                      28.7%        39.8%     +11.1%
+  Win Rate (all)                    56.2%        54.2%      -2.0%
+  SWING Win Rate                    55.8%        53.1%      -2.7%
+  SWING Avg Hold (days)              6.7d         7.7d      +1.0d
+  SWING time-stop exits               379          288        -91
+  SWING trades                      1,693        1,583
+  Total trades                      2,063        1,922
+
+  KAIZEN GATE CHECK (per KAIZEN.md Step 5):
+Traceback (most recent call last):
+  File "C:\Users\kewjr\BattureBot\kaizen_swing_extract.py", line 237, in <module>
+    print(f"  Sharpe >= baseline * 1.05 : {'\u2713 PASS' if sharpe_ok else '\u2717 FAIL'}"
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+          f"  (need {base['sharpe']*1.05:.4f}, got {test['sharpe']:.4f})")
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\kewjr\AppData\Local\Programs\Python\Python313\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\u2717' in position 30: character maps to <undefined>

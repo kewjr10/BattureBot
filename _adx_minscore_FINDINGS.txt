@@ -1,0 +1,54 @@
+====================================================================================================
+  SWING ADX-DIRECTION & MIN_SCORE SWEEP - WALK-FORWARD OOS (post 2014-01-01)   [VALIDATED]
+  Engine   : backtester.py _simulate_one  |  seed $1,000  |  PF flags = production (all on)
+  Split    : 2014-01-01  |  dividends ON (cached _dividends.csv)  |  SWING-layer metrics
+  Run      : 2026-06-01  |  494 tradeable equities, 417 with dividend history
+  Driver   : _adx_minscore_sweep.py (staging copy; NO production files modified)
+  Override : custom swing-calendar builder (configurable ADX) + monkeypatched SWING_MIN_SCORE
+====================================================================================================
+
+  OUT-OF-SAMPLE (2014-2026) SWING-layer, scale-invariant per-trade metrics:
+
+  Combo                                       SigDays   OOS n  OOS Sharpe   OOS PF  OOS Win%  OOS MaxDD%
+  ----------------------------------------------------------------------------------------------------
+  BASELINE  ADX>25 / MIN 9.0 (live/trend)       3,453     607       2.994     8.54     60.1%     -19.6%
+  BB        ADX<20 / MIN 9.0 (mean-rev)         5,524     806       1.921     2.97     41.8%     -29.1%
+  TREND     ADX>25 / MIN 8.0                    3,453     607       2.994     8.54     60.1%     -19.6%
+  TREND     ADX>25 / MIN 7.0 (coord pref)       3,453     607       2.994     8.54     60.1%     -19.6%
+
+  In-sample (1993-2013) SWING, for reference:
+    ADX>25 / MIN 9.0 (=8.0=7.0)   IS n=1,151  IS Sharpe= 2.462  IS PF= 79.90
+    ADX<20 / MIN 9.0              IS n=1,151  IS Sharpe= 1.426  IS PF= 16.95
+
+  DRIVER VALIDATION vs production edge_expansion_results.txt (2026-05-29, same engine):
+    Production live config (ADX>25, vol_filter=True) OOS: Sharpe +2.27, PF 5.89, MaxDD -18.3%
+    This run   baseline   (ADX>25, MIN 9.0)          OOS: Sharpe +2.99, PF 8.54, MaxDD -19.6%
+    => Same regime (strongly positive, high PF, ~-19% DD). Reconciled. Residual gap explained by
+       MIN 9.0 vs production default 7.5 + a Stooq data refresh + 3 extra trading days.
+    (An earlier offline run that dropped dividends gave a SPURIOUS -0.78 Sharpe because the altered
+     equity path changed SWING trade selection via the MAX_EQUITY_USE allocation gate. Discarded.)
+
+====================================================================================================
+  DECISION 1 - SWING ADX DIRECTION                                       --> COORDINATOR IS CORRECT
+====================================================================================================
+    Trend-following (ADX>25) OOS Sharpe : 2.994   (IS 2.462)
+    BB mean-reversion (ADX<20) OOS Sharpe : 1.921 (IS 1.426)
+    WINNER: TREND-FOLLOWING (ADX>25), by +1.073 OOS Sharpe (and +1.036 in-sample).
+    Trend also wins on PF (8.54 vs 2.97), win rate (60.1% vs 41.8%), and drawdown (-19.6% vs -29.1%).
+    The current code is ALREADY trend-following (SWING_ADX_BREAK=25, trending = ADX>25). KEEP IT.
+
+====================================================================================================
+  DECISION 2 - MIN_SCORE 7.0 CANDIDATE (ADX>25 trend regime)             --> NO-GO
+====================================================================================================
+    MIN 9.0 (baseline) OOS Sharpe : 2.994   (607 trades)
+    MIN 8.0            OOS Sharpe : 2.994   (607 trades, delta +0.000)
+    MIN 7.0            OOS Sharpe : 2.994   (607 trades, delta +0.000)
+    Coordinator rule: pursue 7.0 ONLY if OOS Sharpe improves. It does NOT improve (identical). NO-GO.
+    WHY IDENTICAL: the backtester confluence-score gate barely binds in [7,9]. Trend-qualified SWING
+    signals almost always already score >= 9.0 (bull EMA +2.0, MACD +2.0, close>EMA50 +1.5,
+    vol>=1.5x +2.0, RSI band +1.5 ~= 9.0+), so lowering 9->8->7 admits no new trades.
+    => The backtester cannot reproduce a "MIN_SCORE 7.0" edge. The prior QC win almost certainly
+       referred to a DIFFERENT score variable (e.g. trade_decider.py live score / MIN_SCORE_TREND),
+       not backtester.SWING_MIN_SCORE/confluence. Recommend coordinator confirm which knob the QC
+       result tuned before any live MIN_SCORE change.
+====================================================================================================

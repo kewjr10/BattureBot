@@ -1,0 +1,114 @@
+Session Summary: GPS Jamming + Forex/Dividend/Tax Layer
+========================================================
+Date: 2026-05-23
+Files modified: macro_sentinel.py (created at target path), backtester.py
+
+════════════════════════════════════════════════════════════════════════════
+TASK 1: macro_sentinel.py — GPS Jamming Detection
+════════════════════════════════════════════════════════════════════════════
+
+New function: fetch_gps_jamming() -> list
+  Location: after fetch_adsb_anomalies(), before AIS section
+
+  Algorithm (Osiris-inspired NACp analysis):
+  1. Fetches aircraft from https://api.adsb.lol/v2/mil (same endpoint as
+     fetch_adsb_anomalies, no additional API key required)
+  2. Filters for aircraft where `nacp` field is present AND nacp < 7
+     (NACp 0–6 = poor GPS accuracy / degraded signal)
+  3. Groups low-NACp aircraft into 1-degree lat/lon grid buckets
+     (cell_lat = int(lat), cell_lon = int(lon))
+  4. Flags grid cells with 3+ low-NACp aircraft as jamming zones
+  5. Returns list of dicts:
+       {"lat": float, "lon": float, "region": str,
+        "aircraft_count": int, "avg_nacp": float}
+     where lat/lon is the cell center (cell + 0.5) and region comes from
+     the existing _classify_region() helper
+  6. Caches result to data/gps_jamming_cache.json with 5-minute TTL
+     (uses existing _load_cache / _save_cache helpers)
+
+  Wired into get_signal_block():
+  - Inner wrapper _run_gps_jamming() added alongside _run_gdelt, etc.
+  - Added to fetchers dict: "gps_jamming": _run_gps_jamming
+  - Runs in parallel with all other fetchers (15s shared timeout)
+  - Added to return dict: "gps_jamming_zones": results.get("gps_jamming", [])
+  - Log line updated: "... N GPS jamming zones"
+
+════════════════════════════════════════════════════════════════════════════
+TASK 2: backtester.py — Forex, Dividend Capture, Tax Filter
+════════════════════════════════════════════════════════════════════════════
+
+─────────────────────────────────────────────────────────────────────
+2a: Forex Layer
+─────────────────────────────────────────────────────────────────────
+New constants added after FOREX_SYMBOLS (line ~96):
+  FOREX_BB_WIDTH_MAX   = 0.0015   # 0.15% — tighter squeeze gate for forex
+  FOREX_SWING_MAX      = 2        # max concurrent forex SWING positions
+
+Note: existing FOREX_PAIRS dict and SWING_BB_W_FX = 0.15 retained as-is.
+FOREX_BB_WIDTH_MAX is a finer-grained gate (0.15% absolute) vs the
+existing SWING_BB_W_FX (15% ratio) — distinct semantic use.
+
+New function: scan_forex_signals(equity: float) -> list
+  Stub only — logs "FOREX: no data available, skipping" and returns [].
+  Architecture placeholder for when forex CSV data is present.
+  Location: after download_forex_data()
+
+─────────────────────────────────────────────────────────────────────
+2b: Dividend Capture Layer
+─────────────────────────────────────────────────────────────────────
+New constants added after Tax model section:
+  DIV_MIN_YIELD         = 0.005   # 0.5% min yield per event
+  DIV_MIN_SCORE         = 7.0     # confluence score gate
+  DIV_ENTRY_DAYS_BEFORE = 3       # enter N days before ex-date
+  DIV_EXIT_DAYS_AFTER   = 2       # exit N days after ex-date
+  DIV_MAX               = 2       # max concurrent dividend captures
+
+Note: these constants name the thresholds already hardcoded in the
+existing _build_div_capture_calendar() implementation (0.005 yield,
+7.0 confluence, 3 days before, 2 days after). The named constants
+make them discoverable and easy to tune without hunting the code.
+
+New function: scan_dividend_captures(date, equity: float) -> list
+  Stub only — logs "DIV: no ex-date data, skipping" and returns [].
+  Architecture placeholder for when ex-date data is available.
+  Location: after load_all_dividends()
+
+─────────────────────────────────────────────────────────────────────
+2c: Tax Filter
+─────────────────────────────────────────────────────────────────────
+New constants added after TAX_LTCG_WINDOW:
+  TAX_STCG_RATE        = 0.37    # short-term cap gains (<= 365 days)
+  TAX_LTCG_RATE        = 0.20    # long-term cap gains (> 365 days)
+  TAX_PREFER_LTCG_WINDOW = 10    # if within 10 days of threshold, prefer hold
+
+Note: TAX_STCG_RATE / TAX_LTCG_RATE are named aliases of the existing
+TAX_STCG / TAX_LTCG constants. TAX_PREFER_LTCG_WINDOW is an alias of
+TAX_LTCG_WINDOW. All existing references preserved (no regressions).
+
+New function: apply_tax_filter(trade, current_date) -> Tuple[Optional[str], float]
+  - Calculates days_held = (current_date - trade.entry_date).days
+  - If (TAX_LTCG_DAYS - TAX_PREFER_LTCG_WINDOW) <= days_held < TAX_LTCG_DAYS:
+      returns ("HOLD_FOR_LTCG", 0.05)
+  - Otherwise returns (None, 0.0)
+  - Informational only — never overrides stop-loss or macro exit
+  Location: after _apply_tax()
+
+Wired into exit logic (advisory — trade still closes):
+  SWING BUY  — SWING_TARGET: log.debug advisory before _close_trade
+  SWING BUY  — SWING_TIME:   log.debug advisory before _close_trade
+  SWING SELL — SWING_TARGET: log.debug advisory before _close_trade
+  SWING SELL — SWING_TIME:   log.debug advisory before _close_trade
+  HOLD       — HOLD_TRAIL:   log.debug advisory before _close_trade
+               (inside the else-branch of the existing LTCG defer block,
+                so the advisory fires when the defer condition is NOT met)
+
+  Not wired into: SWING_STOP, SWING_ADX_BREAK, HOLD_SPY_MACRO,
+                  MOON_WIN, MOON_LOSS, MOON_TIME (protective/macro exits)
+
+════════════════════════════════════════════════════════════════════════════
+Syntax Verification
+════════════════════════════════════════════════════════════════════════════
+  python -m py_compile backtester.py      → OK (no errors)
+  python -m py_compile macro_sentinel.py  → OK (no errors)
+
+No data downloaded. No full backtest run.

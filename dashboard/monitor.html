@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BATTUREBOT // TERMINAL</title>
+<style>
+/* ════════════════════════════════════════════════════════════════════════
+   BATTUREBOT MONITOR — Palantir AIP × Bloomberg Terminal
+   Single-file. Reads dashboard/BattureData.inc (http/Electron) or
+   BattureData.js (file://), both written by fetch_dashboard_data.py.
+════════════════════════════════════════════════════════════════════════ */
+:root{
+  --bg:#0a0a0f;
+  --bg-2:#0d0d14;
+  --panel:#0c0c12;
+  --panel-2:#10111a;
+  --line:#1a1f2e;
+  --line-2:#252b3d;
+  --text:#e8e8f0;
+  --text-2:#a8b0c0;
+  --muted:#4a5568;
+  --blue:#00d4ff;
+  --green:#00ff88;
+  --gold:#ffb800;
+  --red:#ff3b3b;
+  --mono:'JetBrains Mono','SF Mono','Consolas','Courier New',monospace;
+  --sans:'Inter','Segoe UI',-apple-system,system-ui,sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg);
+  color:var(--text);
+  font-family:var(--mono);
+  font-size:13px;
+  line-height:1.35;
+  overflow:hidden;
+  -webkit-font-smoothing:antialiased;
+  /* layered terminal texture: faint grid + corner vignette */
+  background-image:
+    radial-gradient(circle at 12% -10%, rgba(0,212,255,.05), transparent 45%),
+    radial-gradient(circle at 105% 110%, rgba(255,184,0,.035), transparent 40%),
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size:auto,auto,40px 40px,40px 40px;
+  background-position:0 0,0 0,-1px -1px,-1px -1px;
+}
+body::after{ /* subtle scanline overlay */
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:9999;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,0) 0,rgba(0,0,0,0) 2px,rgba(0,0,0,.12) 3px);
+  opacity:.35;mix-blend-mode:multiply;
+}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+
+.num{font-variant-numeric:tabular-nums;letter-spacing:-.3px}
+.pos{color:var(--green)}
+.neg{color:var(--red)}
+.flat{color:var(--text-2)}
+.lbl{font-family:var(--sans);text-transform:uppercase;letter-spacing:1.5px;
+     font-size:9px;color:var(--muted);font-weight:600}
+
+/* ── grid shell ───────────────────────────────────────────────────────── */
+#terminal{
+  display:grid;height:100vh;
+  grid-template-rows:auto minmax(0,1fr) auto auto;
+  gap:8px;padding:9px;
+}
+
+/* ── TOP BAR ──────────────────────────────────────────────────────────── */
+#topbar{
+  display:flex;align-items:stretch;gap:10px;
+  background:linear-gradient(180deg,var(--panel-2),var(--panel));
+  border:1px solid var(--line);border-radius:6px;
+  padding:9px 14px;position:relative;overflow:hidden;
+}
+#topbar::before{ /* accent hairline */
+  content:"";position:absolute;top:0;left:0;right:0;height:2px;
+  background:linear-gradient(90deg,var(--blue),transparent 60%);opacity:.7;
+}
+.brand{display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:200px}
+.brand .wm{display:flex;align-items:center;gap:9px;font-size:17px;font-weight:700;
+  letter-spacing:2px;color:var(--blue);text-shadow:0 0 14px rgba(0,212,255,.4)}
+.live-dot{width:8px;height:8px;border-radius:50%;background:var(--green);
+  box-shadow:0 0 8px var(--green);animation:pulse 2s infinite}
+.live-dot.stale{background:var(--gold);box-shadow:0 0 8px var(--gold)}
+.live-dot.off{background:var(--red);box-shadow:0 0 8px var(--red);animation:none}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+.layers{display:flex;gap:5px}
+.layer-chip{font-family:var(--sans);font-size:8px;font-weight:700;letter-spacing:1px;
+  padding:2px 6px;border-radius:3px;border:1px solid var(--line-2);color:var(--text-2)}
+.layer-chip.s{border-color:#10464f;color:var(--blue)}
+.layer-chip.h{border-color:#3d4a1f;color:#c8e06a}
+.layer-chip.m{border-color:#4a2f0a;color:var(--gold)}
+
+.tb-spacer{flex:1}
+.metric{display:flex;flex-direction:column;justify-content:center;
+  padding:0 16px;border-left:1px solid var(--line);min-width:120px}
+.metric .lbl{margin-bottom:3px}
+.metric .v{font-size:20px;font-weight:700}
+.metric.small .v{font-size:14px;font-weight:600;color:var(--text-2)}
+.metric .sub{font-size:10px;color:var(--muted);margin-top:1px}
+
+.bot-pill{display:flex;align-items:center;gap:7px;align-self:center;
+  padding:7px 13px;border-radius:5px;border:1px solid var(--line-2);
+  background:#0c0c12;font-weight:700;letter-spacing:1px;font-size:12px}
+.bot-pill .d{width:9px;height:9px;border-radius:50%}
+.bot-pill.run{border-color:#0c5b3a;color:var(--green);box-shadow:inset 0 0 14px rgba(0,255,136,.08)}
+.bot-pill.run .d{background:var(--green);box-shadow:0 0 8px var(--green)}
+.bot-pill.stop{border-color:#5b1414;color:var(--red);box-shadow:inset 0 0 14px rgba(255,59,59,.08)}
+.bot-pill.stop .d{background:var(--red);box-shadow:0 0 8px var(--red)}
+.bot-pill.unk{border-color:#5b4514;color:var(--gold)}
+.bot-pill.unk .d{background:var(--gold);box-shadow:0 0 8px var(--gold)}
+
+.clock{align-self:center;text-align:right;padding-left:14px;border-left:1px solid var(--line)}
+.clock .t{font-size:17px;font-weight:700;color:var(--text)}
+.clock .d{font-size:9px;color:var(--muted);letter-spacing:1px}
+
+/* ── MAIN 3-COLUMN ────────────────────────────────────────────────────── */
+.main{display:grid;grid-template-columns:370px minmax(0,1fr) 390px;gap:8px;min-height:0}
+
+.panel{display:flex;flex-direction:column;min-height:0;
+  background:var(--panel);border:1px solid var(--line);border-radius:6px;position:relative}
+.panel::before,.panel::after{ /* terminal corner ticks */
+  content:"";position:absolute;width:7px;height:7px;border:1px solid var(--line-2);
+  pointer-events:none}
+.panel::before{top:-1px;left:-1px;border-right:0;border-bottom:0}
+.panel::after{bottom:-1px;right:-1px;border-left:0;border-top:0}
+.p-head{display:flex;align-items:center;gap:8px;padding:8px 11px;
+  border-bottom:1px solid var(--line);background:linear-gradient(180deg,var(--panel-2),transparent)}
+.p-head .tt{font-family:var(--sans);font-size:10px;font-weight:700;letter-spacing:2px;
+  text-transform:uppercase;color:var(--text-2)}
+.p-head .ic{color:var(--blue);font-size:11px}
+.p-head .cnt{font-size:10px;color:var(--muted);margin-left:auto;font-family:var(--sans);letter-spacing:1px}
+.p-body{flex:1;overflow:auto;min-height:0}
+
+/* ── tables ───────────────────────────────────────────────────────────── */
+table{width:100%;border-collapse:collapse}
+thead th{position:sticky;top:0;z-index:2;background:var(--panel-2);
+  font-family:var(--sans);font-size:8.5px;font-weight:700;letter-spacing:1px;
+  text-transform:uppercase;color:var(--muted);text-align:right;padding:7px 9px;
+  border-bottom:1px solid var(--line)}
+thead th:first-child{text-align:left}
+tbody td{padding:7px 9px;text-align:right;border-bottom:1px solid rgba(26,31,46,.5);font-size:12px}
+tbody td:first-child{text-align:left}
+tbody tr:hover{background:rgba(0,212,255,.04)}
+.sym{color:var(--text);font-weight:700;letter-spacing:.3px}
+.sym .u{color:var(--muted);font-weight:400;font-size:10px}
+.side-b{color:var(--green);font-size:10px;font-family:var(--sans);font-weight:700;letter-spacing:1px}
+.side-s{color:var(--red);font-size:10px;font-family:var(--sans);font-weight:700;letter-spacing:1px}
+.chip{display:inline-block;font-family:var(--sans);font-size:8px;font-weight:700;
+  letter-spacing:.5px;padding:1px 5px;border-radius:3px;border:1px solid var(--line-2);color:var(--text-2)}
+.chip.put{border-color:#5b1414;color:var(--red)}
+.chip.call{border-color:#0c5b3a;color:var(--green)}
+.chip.short{border-color:#5b4514;color:var(--gold)}
+.chip.none{color:var(--muted);border-color:var(--line)}
+
+/* ── scanner ──────────────────────────────────────────────────────────── */
+.scan-sum{display:flex;gap:14px;padding:7px 11px;border-bottom:1px solid var(--line);
+  font-family:var(--sans);font-size:9px;letter-spacing:1px;color:var(--muted);
+  background:rgba(0,0,0,.2)}
+.scan-sum b{font-family:var(--mono);font-size:12px;font-weight:700}
+.scan-sum .a b{color:var(--green)} .scan-sum .w b{color:var(--gold)} .scan-sum .i b{color:var(--text-2)}
+.scan-sum .thr{margin-left:auto;color:var(--text-2)}
+.scan-sum .thr b{color:var(--blue)}
+.scan-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line)}
+@media (max-width:1500px){.scan-grid{grid-template-columns:1fr}}
+.scan-row{display:grid;grid-template-columns:58px 1fr 42px 56px;align-items:center;
+  gap:9px;padding:7px 11px;background:var(--panel);transition:background .15s}
+.scan-row:hover{background:var(--panel-2)}
+.scan-row .s{font-weight:700;letter-spacing:.3px}
+.scan-row.armed .s{color:var(--green)}
+.scan-row.watch .s{color:var(--gold)}
+.scan-row.idle .s{color:var(--text-2)}
+.bar{position:relative;height:7px;background:#0a0a10;border:1px solid var(--line);border-radius:2px;overflow:visible}
+.bar .fill{position:absolute;top:0;left:0;bottom:0;border-radius:1px;transition:width .6s cubic-bezier(.2,.7,.2,1)}
+.scan-row.armed .fill{background:linear-gradient(90deg,#00b86a,var(--green));box-shadow:0 0 7px rgba(0,255,136,.5)}
+.scan-row.watch .fill{background:linear-gradient(90deg,#b88200,var(--gold))}
+.scan-row.idle .fill{background:#2a3145}
+.bar .thr{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--blue);
+  box-shadow:0 0 5px var(--blue);opacity:.9}
+.scan-row .val{text-align:right;font-weight:700;font-size:13px}
+.scan-row.armed .val{color:var(--green)}
+.scan-row.watch .val{color:var(--gold)}
+.scan-row.idle .val{color:var(--muted)}
+.state-tag{font-family:var(--sans);font-size:8px;font-weight:700;letter-spacing:1px;
+  text-align:center;padding:2px 0;border-radius:3px;border:1px solid var(--line-2)}
+.scan-row.armed .state-tag{color:var(--green);border-color:#0c5b3a;background:rgba(0,255,136,.06)}
+.scan-row.watch .state-tag{color:var(--gold);border-color:#5b4514}
+.scan-row.idle .state-tag{color:var(--muted)}
+
+/* ── activity feed ────────────────────────────────────────────────────── */
+.feed{display:flex;flex-direction:column}
+.feed-row{display:grid;grid-template-columns:46px 1fr auto;gap:9px;align-items:baseline;
+  padding:7px 11px;border-bottom:1px solid rgba(26,31,46,.5)}
+.feed-row:hover{background:rgba(0,212,255,.04)}
+.feed-row .tm{font-size:9px;color:var(--muted);font-family:var(--sans);letter-spacing:.5px}
+.feed-row .mid{display:flex;flex-direction:column;gap:2px;min-width:0}
+.feed-row .ln1{display:flex;align-items:center;gap:7px}
+.feed-row .act{font-family:var(--sans);font-size:8px;font-weight:700;letter-spacing:1px;
+  padding:1px 5px;border-radius:3px}
+.act.buy{color:var(--green);background:rgba(0,255,136,.08);border:1px solid #0c5b3a}
+.act.exit{color:var(--text-2);background:rgba(74,85,104,.12);border:1px solid var(--line-2)}
+.feed-row .det{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.feed-row .lyr{font-family:var(--sans);font-size:7.5px;font-weight:700;letter-spacing:.5px;
+  color:var(--blue);opacity:.8}
+.feed-row .rt{text-align:right;font-weight:700;font-size:12px;white-space:nowrap}
+
+/* ── alerts bar ───────────────────────────────────────────────────────── */
+#alerts{background:var(--panel);border:1px solid var(--line);border-radius:6px;
+  display:flex;flex-direction:column;max-height:152px}
+.al-head{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line)}
+.al-head .tt{font-family:var(--sans);font-size:10px;font-weight:700;letter-spacing:2px;color:var(--text-2)}
+.al-head .ic{color:var(--gold)}
+.al-track{display:flex;gap:8px;overflow-x:auto;padding:9px 12px;align-items:stretch}
+.al-card{flex:0 0 340px;min-width:340px;background:var(--panel-2);border:1px solid var(--line);
+  border-left:3px solid var(--muted);border-radius:4px;padding:8px 11px;display:flex;flex-direction:column;gap:4px}
+.al-card.high{border-left-color:var(--red)}
+.al-card.high.risk{border-left-color:var(--gold)}
+.al-card.med{border-left-color:var(--blue)}
+.al-card .top{display:flex;align-items:center;gap:7px}
+.al-card .tag{font-family:var(--sans);font-size:8px;font-weight:700;letter-spacing:.8px;
+  padding:2px 6px;border-radius:3px;white-space:nowrap}
+.al-card.high .tag{color:var(--red);background:rgba(255,59,59,.1);border:1px solid #5b1414}
+.al-card.high.risk .tag{color:var(--gold);background:rgba(255,184,0,.1);border:1px solid #5b4514}
+.al-card.med .tag{color:var(--blue);background:rgba(0,212,255,.1);border:1px solid #10464f}
+.al-card .dt{font-size:9px;color:var(--muted);margin-left:auto;font-family:var(--sans)}
+.al-card .ti{font-size:12px;font-weight:700;color:var(--text)}
+.al-card .sm{font-size:10.5px;color:var(--text-2);line-height:1.4;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.al-card .sec{font-size:8.5px;color:var(--muted);font-family:var(--sans);letter-spacing:.5px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ── footer status ────────────────────────────────────────────────────── */
+#status{display:flex;align-items:center;gap:16px;padding:5px 14px;
+  background:var(--panel);border:1px solid var(--line);border-radius:6px;
+  font-family:var(--sans);font-size:9.5px;letter-spacing:.8px;color:var(--muted)}
+#status .seg{display:flex;align-items:center;gap:6px}
+#status .k{color:var(--muted)}
+#status .v{color:var(--text-2);font-family:var(--mono)}
+#status .ok{color:var(--green)} #status .stale{color:var(--gold)} #status .off{color:var(--red)}
+#status .right{margin-left:auto;display:flex;gap:16px}
+#status .ring{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green)}
+#status .ring.stale{background:var(--gold);box-shadow:0 0 6px var(--gold)}
+#status .ring.off{background:var(--red);box-shadow:0 0 6px var(--red)}
+
+.empty{display:flex;height:100%;align-items:center;justify-content:center;
+  color:var(--muted);font-size:11px;letter-spacing:2px;font-family:var(--sans);
+  text-transform:uppercase}
+
+@media (max-width:1180px){
+  .main{grid-template-columns:1fr;grid-auto-rows:minmax(180px,auto);overflow:auto}
+  #terminal{grid-template-rows:auto auto auto auto;height:auto;overflow:auto}
+  body{overflow:auto}
+}
+</style>
+</head>
+<body>
+<div id="terminal">
+
+  <!-- ══ TOP BAR ══ -->
+  <header id="topbar">
+    <div class="brand">
+      <div class="wm"><span class="live-dot" id="liveDot"></span>BATTUREBOT</div>
+      <div class="layers">
+        <span class="layer-chip s">SWING</span>
+        <span class="layer-chip h">HOLD</span>
+        <span class="layer-chip m">MOONSHOT</span>
+      </div>
+    </div>
+    <div class="tb-spacer"></div>
+
+    <div class="metric">
+      <span class="lbl">Account Equity</span>
+      <span class="v num" id="mEquity">—</span>
+      <span class="sub" id="mEquitySub">awaiting feed</span>
+    </div>
+    <div class="metric">
+      <span class="lbl">Day P&amp;L</span>
+      <span class="v num" id="mPnl">—</span>
+      <span class="sub num" id="mPnlPct">—</span>
+    </div>
+    <div class="metric small">
+      <span class="lbl">Buying Power</span>
+      <span class="v num" id="mBp">—</span>
+      <span class="sub" id="mAlerts">—</span>
+    </div>
+
+    <div class="bot-pill unk" id="botPill"><span class="d"></span><span id="botTxt">UNKNOWN</span></div>
+
+    <div class="clock">
+      <div class="t num" id="clk">--:--:--</div>
+      <div class="d" id="clkD">—</div>
+    </div>
+  </header>
+
+  <!-- ══ MAIN ══ -->
+  <div class="main">
+
+    <!-- LEFT: positions -->
+    <section class="panel">
+      <div class="p-head"><span class="ic">◧</span><span class="tt">Open Positions</span>
+        <span class="cnt" id="posCnt">0</span></div>
+      <div class="p-body" id="posBody"><div class="empty">no feed</div></div>
+    </section>
+
+    <!-- CENTER: scanner -->
+    <section class="panel">
+      <div class="p-head"><span class="ic">⊹</span><span class="tt">Signal Scanner</span>
+        <span class="cnt" id="scanCnt">watchlist</span></div>
+      <div class="scan-sum" id="scanSum">
+        <span class="a">ARMED <b>0</b></span><span class="w">WATCH <b>0</b></span>
+        <span class="i">IDLE <b>0</b></span>
+        <span class="thr">ENTRY THRESHOLD <b id="thrVal">7.80</b></span>
+      </div>
+      <div class="p-body"><div class="scan-grid" id="scanBody"></div></div>
+    </section>
+
+    <!-- RIGHT: activity -->
+    <section class="panel">
+      <div class="p-head"><span class="ic">≡</span><span class="tt">Activity Log</span>
+        <span class="cnt" id="actCnt">trade_log</span></div>
+      <div class="p-body"><div class="feed" id="actBody"><div class="empty">no activity</div></div></div>
+    </section>
+  </div>
+
+  <!-- ══ ALERTS ══ -->
+  <section id="alerts">
+    <div class="al-head"><span class="ic">▲</span><span class="tt">Macro Alerts</span>
+      <span class="cnt" style="margin-left:auto;font-family:var(--sans);font-size:9px;color:var(--muted);letter-spacing:1px"
+        id="alCnt">night queue · HIGH_CONVICTION</span></div>
+    <div class="al-track" id="alBody"><div class="empty" style="height:60px">queue clear</div></div>
+  </section>
+
+  <!-- ══ STATUS ══ -->
+  <footer id="status">
+    <div class="seg"><span class="ring" id="ring"></span><span class="v ok" id="connTxt">connecting…</span></div>
+    <div class="seg"><span class="k">SRC</span><span class="v" id="srcTxt">—</span></div>
+    <div class="seg"><span class="k">DATA TS</span><span class="v" id="tsTxt">—</span></div>
+    <div class="right">
+      <div class="seg"><span class="k">REFRESH</span><span class="v" id="nextTxt">30s</span></div>
+      <div class="seg"><span class="k">MODE</span><span class="v" id="modeTxt">—</span></div>
+    </div>
+  </footer>
+</div>
+
+<script>
+/* ════════════════════════════════════════════════════════════════════════
+   DATA LOADING — dual mode
+   · file://      → inject <script src="BattureData.js"> (CORS-free)
+   · http/Electron→ fetch BattureData.inc, decode base64 DataJSON line
+════════════════════════════════════════════════════════════════════════ */
+const REFRESH_MS = 30_000;
+const STALE_MS   = 90_000;       // data older than this → stale badge
+const IS_FILE    = location.protocol === 'file:';
+let lastData = null, lastOkAt = 0, countdown = REFRESH_MS/1000;
+
+function decodeB64Utf8(b64){
+  const bin = atob(b64.trim());
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+/* http/Electron path */
+async function loadViaFetch(){
+  try{
+    const r = await fetch('BattureData.inc?t=' + Date.now(), {cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const txt = await r.text();
+    const m = txt.match(/^DataJSON=(.*)$/m);
+    if(!m) throw new Error('no DataJSON in .inc');
+    applyData(JSON.parse(decodeB64Utf8(m[1])));
+  }catch(e){ setConn('off', e.message); }
+}
+
+/* file:// path — JSONP via script tag */
+window.__battureUpdate = (d) => applyData(d);
+function loadViaScript(){
+  const old = document.getElementById('bDataScript');
+  if(old) old.remove();
+  const s = document.createElement('script');
+  s.id = 'bDataScript';
+  s.src = 'BattureData.js?t=' + Date.now();
+  s.onerror = () => setConn('off', 'BattureData.js not found — run fetch_dashboard_data.py');
+  document.head.appendChild(s);
+}
+
+function load(){ IS_FILE ? loadViaScript() : loadViaFetch(); }
+
+/* ════════════════════════════════════════════════════════════════════════
+   FORMAT HELPERS
+════════════════════════════════════════════════════════════════════════ */
+const C = (n)=> n>0?'pos':n<0?'neg':'flat';
+function money(n,dec=2){
+  if(n===null||n===undefined||isNaN(n)) return '—';
+  return '$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:dec,maximumFractionDigits:dec});
+}
+function signedMoney(n,dec=2){
+  if(n===null||n===undefined||isNaN(n)) return '—';
+  return (n>=0?'+':'−')+'$'+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:dec,maximumFractionDigits:dec});
+}
+function signedPct(n,dec=2){
+  if(n===null||n===undefined||isNaN(n)) return '—';
+  return (n>=0?'+':'−')+Math.abs(n).toFixed(dec)+'%';
+}
+function compact(n){
+  if(n===null||n===undefined||isNaN(n)) return '—';
+  const a=Math.abs(n);
+  if(a>=1e6) return '$'+(n/1e6).toFixed(2)+'M';
+  if(a>=1e3) return '$'+(n/1e3).toFixed(1)+'K';
+  return '$'+n.toFixed(0);
+}
+const esc = (s)=> String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ════════════════════════════════════════════════════════════════════════
+   RENDER
+════════════════════════════════════════════════════════════════════════ */
+function applyData(d){
+  if(!d) return;
+  lastData = d; lastOkAt = Date.now();
+  renderTopbar(d); renderPositions(d); renderScanner(d);
+  renderActivity(d); renderAlerts(d); renderStatus(d, 'ok');
+  countdown = REFRESH_MS/1000;
+}
+
+function renderTopbar(d){
+  const a = d.account||{};
+  document.getElementById('mEquity').textContent = money(a.equity);
+  document.getElementById('mEquitySub').textContent = a.source || '—';
+
+  const pnl = a.day_pnl, pnlEl = document.getElementById('mPnl');
+  pnlEl.textContent = signedMoney(pnl);
+  pnlEl.className = 'v num '+C(pnl||0);
+  const pctEl = document.getElementById('mPnlPct');
+  pctEl.textContent = signedPct(a.day_pnl_pct) + '  ·  ' + (a.pnl_source||'');
+  pctEl.className = 'sub num '+C(pnl||0);
+
+  document.getElementById('mBp').textContent = a.buying_power!=null ? compact(a.buying_power) : '—';
+  const ac = (d.alerts||[]).length;
+  document.getElementById('mAlerts').textContent = ac+' macro alert'+(ac===1?'':'s');
+
+  const st = (d.bot&&d.bot.status)||'UNKNOWN';
+  const pill = document.getElementById('botPill');
+  pill.className = 'bot-pill '+(st==='RUNNING'?'run':st==='STOPPED'?'stop':'unk');
+  document.getElementById('botTxt').textContent = 'BOT '+st;
+}
+
+function renderPositions(d){
+  const body = document.getElementById('posBody');
+  document.getElementById('posCnt').textContent = d.pos_error ? 'ERR' : (d.pos_count||0);
+  if(d.pos_error){ body.innerHTML = '<div class="empty">broker unreachable</div>'; return; }
+  const pos = d.positions||[];
+  if(!pos.length){ body.innerHTML = '<div class="empty">flat — no open positions</div>'; return; }
+
+  const rows = pos.map(p=>{
+    const plc = C(p.unrealized_pl);
+    const sideCls = (p.side==='short')?'side-s':'side-b';
+    const hedge = p.hedge
+      ? `<span class="chip ${p.hedge.toLowerCase()}">${esc(p.hedge)}</span>`
+      : `<span class="chip none">—</span>`;
+    const symHtml = p.is_option
+      ? `<span class="sym">${esc(p.underlying)}<span class="u"> ${esc(p.display.replace(p.underlying,'').trim())}</span></span>`
+      : `<span class="sym">${esc(p.symbol)}</span>`;
+    return `<tr>
+      <td>${symHtml}</td>
+      <td class="${sideCls}">${esc((p.side||'').toUpperCase())}</td>
+      <td class="num flat">${p.qty}</td>
+      <td class="num flat">${p.entry_price?money(p.entry_price):'—'}</td>
+      <td class="num">${p.current_price?money(p.current_price):'—'}</td>
+      <td class="num ${plc}">${signedMoney(p.unrealized_pl)}</td>
+      <td class="num ${plc}">${signedPct(p.unrealized_pct,1)}</td>
+      <td>${hedge}</td>
+    </tr>`;
+  }).join('');
+
+  body.innerHTML = `<table>
+    <thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Last</th>
+      <th>P&amp;L $</th><th>P&amp;L %</th><th>Hedge</th></tr></thead>
+    <tbody>${rows}</tbody></table>`;
+}
+
+function renderScanner(d){
+  const body = document.getElementById('scanBody');
+  const sig = d.signals||[];
+  const thr = d.threshold||7.8;
+  document.getElementById('thrVal').textContent = thr.toFixed(2);
+  document.getElementById('scanCnt').textContent = sig.length+' symbols';
+
+  let armed=0,watch=0,idle=0;
+  const rows = sig.map(s=>{
+    if(s.state==='armed')armed++; else if(s.state==='watch')watch++; else idle++;
+    const sc = s.score;
+    const pct = sc!=null ? Math.max(4,Math.min(100, sc/10*100)) : 0;
+    const thrPct = thr/10*100;
+    const tag = s.state==='armed'?'ARMED':s.state==='watch'?'WATCH':'IDLE';
+    return `<div class="scan-row ${s.state}">
+      <span class="s">${esc(s.symbol)}</span>
+      <div class="bar"><div class="fill" style="width:${pct}%"></div>
+        <div class="thr" style="left:${thrPct}%"></div></div>
+      <span class="val num">${sc!=null?sc.toFixed(1):'—'}</span>
+      <span class="state-tag">${tag}</span>
+    </div>`;
+  }).join('');
+  body.innerHTML = rows || '<div class="empty" style="grid-column:1/-1">no watchlist</div>';
+
+  const sum = document.getElementById('scanSum');
+  sum.querySelector('.a b').textContent = armed;
+  sum.querySelector('.w b').textContent = watch;
+  sum.querySelector('.i b').textContent = idle;
+}
+
+function renderActivity(d){
+  const body = document.getElementById('actBody');
+  const act = d.activity||[];
+  if(!act.length){ body.innerHTML = '<div class="empty">no recent activity</div>'; return; }
+  body.innerHTML = act.map(a=>{
+    const t = (a.ts||'').slice(5); // MM-DD
+    const isBuy = a.kind==='entry';
+    const actCls = isBuy?'buy':'exit';
+    const actTxt = isBuy ? (a.side||'BUY') : 'EXIT';
+    let right = '';
+    if(a.kind==='exit' && a.pnl!=null){
+      right = `<span class="rt ${C(a.pnl)}">${signedMoney(a.pnl)}</span>`;
+    } else if(a.score!=null){
+      right = `<span class="rt flat" style="font-size:11px;color:var(--blue)">${a.score.toFixed(1)}</span>`;
+    }
+    return `<div class="feed-row">
+      <span class="tm">${esc(t)}</span>
+      <div class="mid">
+        <div class="ln1"><span class="act ${actCls}">${esc(actTxt)}</span>
+          <span class="sym">${esc(a.symbol)}</span><span class="lyr">${esc(a.layer||'')}</span></div>
+        <div class="det">${esc(a.detail||'')}</div>
+      </div>
+      ${right}
+    </div>`;
+  }).join('');
+}
+
+function renderAlerts(d){
+  const body = document.getElementById('alBody');
+  const al = d.alerts||[];
+  document.getElementById('alCnt').textContent =
+    al.length ? `${al.length} flagged · night queue` : 'night queue · HIGH_CONVICTION';
+  if(!al.length){ body.innerHTML = '<div class="empty" style="height:60px">queue clear — no high-conviction flags</div>'; return; }
+  body.innerHTML = al.map(a=>{
+    const sev = a.severity==='high' ? 'high' : a.severity==='med' ? 'med' : '';
+    const risk = /RISK/.test(a.tag||'') ? 'risk' : '';
+    return `<div class="al-card ${sev} ${risk}">
+      <div class="top"><span class="tag">${esc(a.tag||'FLAG')}</span>
+        <span class="dt">${esc(a.date||'')}</span></div>
+      <div class="ti">${esc(a.title||'')}</div>
+      <div class="sm">${esc(a.summary||'')}</div>
+      <div class="sec">${esc(a.section||'')}</div>
+    </div>`;
+  }).join('');
+}
+
+function renderStatus(d, kind){
+  const ts = d && d.ts;
+  document.getElementById('srcTxt').textContent = (d&&d.account&&d.account.source)||'—';
+  document.getElementById('tsTxt').textContent = ts||'—';
+  document.getElementById('modeTxt').textContent = IS_FILE?'file:// (JS)':'http (.inc)';
+  setConn(kind);
+}
+
+/* connection + staleness */
+function setConn(kind, msg){
+  const ring = document.getElementById('ring');
+  const txt  = document.getElementById('connTxt');
+  const dot  = document.getElementById('liveDot');
+  // upgrade ok→stale if data aged out
+  if(kind==='ok' && lastOkAt && Date.now()-lastOkAt > STALE_MS) kind='stale';
+  ring.className = 'ring '+(kind==='ok'?'':kind);
+  dot.className  = 'live-dot '+(kind==='ok'?'':kind==='stale'?'stale':'off');
+  txt.className  = 'v '+(kind==='ok'?'ok':kind==='stale'?'stale':'off');
+  txt.textContent = kind==='ok' ? 'LIVE · 30s refresh'
+                  : kind==='stale' ? 'STALE · data aging'
+                  : 'OFFLINE · '+(msg||'no data');
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   CLOCK + LOOP
+════════════════════════════════════════════════════════════════════════ */
+function tick(){
+  const n = new Date();
+  document.getElementById('clk').textContent = n.toLocaleTimeString('en-US',{hour12:false});
+  document.getElementById('clkD').textContent =
+    n.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'2-digit'}).toUpperCase();
+  // countdown + staleness recheck
+  countdown = Math.max(0, countdown-1);
+  document.getElementById('nextTxt').textContent = countdown+'s';
+  if(lastOkAt && Date.now()-lastOkAt > STALE_MS) setConn('stale');
+}
+setInterval(tick, 1000); tick();
+
+/* keyboard: r = manual refresh */
+addEventListener('keydown', e=>{ if(e.key==='r'||e.key==='R'){ countdown=REFRESH_MS/1000; load(); }});
+
+/* boot */
+load();
+setInterval(load, REFRESH_MS);
+</script>
+</body>
+</html>

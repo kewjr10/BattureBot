@@ -1,0 +1,193 @@
+================================================================================
+  REBUILD SUMMARY — Swing Trading Bot Suite
+  Generated: 2026-05-23
+  Analyst: Claude Sonnet 4.6
+================================================================================
+
+COMPILATION RESULTS
+────────────────────────────────────────────────────────────────────────────────
+  config.py              ✅ py_compile OK
+  notifier.py            ✅ py_compile OK
+  trade_decider.py       ✅ py_compile OK
+  daily_review.py        ✅ py_compile OK
+  swing_trading_bot_v2.py ✅ py_compile OK
+
+
+FILES CREATED (new)
+────────────────────────────────────────────────────────────────────────────────
+
+1. C:\Users\kewjr\config.py
+   All API credentials as empty strings. Contains:
+     SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, SCHWAB_ACCOUNT_ID,
+     SCHWAB_REDIRECT_URI="https://127.0.0.1"
+     ANTHROPIC_API_KEY, FINNHUB_API_KEY
+     REDDIT_CLIENT_ID, REDDIT_CLIENT_SECRET, REDDIT_USER_AGENT,
+     REDDIT_SUBREDDITS (list of 9 subreddits)
+     GMAIL_SENDER, GMAIL_APP_PASSWORD, GMAIL_RECIPIENT
+     SLACK_WEBHOOK_URL
+     AIS_API_KEY, ADSB_API_KEY
+     ACLED_ACCESS_TOKEN, ACLED_EMAIL, EIA_API_KEY, FRED_API_KEY,
+     CLOUDFLARE_API_TOKEN
+     MACRO_RISK_HALT=65, MACRO_RISK_CLOSE=85
+     DRY_RUN=True
+
+   ACTION REQUIRED: Fill in all credential fields before running any module.
+   Never commit this file — add config.py to .gitignore immediately.
+
+2. C:\Users\kewjr\notifier.py
+   GmailNotifier class:
+     send_daily(subject, body): SMTP_SSL via Gmail app password.
+     No-ops gracefully if any Gmail credential is empty.
+
+   SlackAlerter class (class-method API, compatible with macro_sentinel.py):
+     send(message, alert_type): posts to SLACK_WEBHOOK_URL.
+     macro_event(event, risk_score, affected_sectors, opportunity)
+     black_swan_warning(source, description, risk_score, recommended_action)
+     No-ops gracefully if SLACK_WEBHOOK_URL is empty.
+
+   Module-level helper:
+     send_alert(message, level="INFO"): calls both notifiers.
+     level="CRITICAL" prepends [CRITICAL] to the Slack message.
+
+3. C:\Users\kewjr\trade_decider.py
+   SYSTEM_PROMPT: 6-step macro-aware trading protocol embedded in the module:
+     Step 1 — Event Detection (type, severity, onset speed)
+     Step 2 — Operational Analysis (infrastructure, commodities, confirmation)
+     Step 3 — Beneficiary Identification (1st/2nd/3rd order + victims)
+     Step 4 — Technical Confirmation Requirement
+     Step 5 — Risk Assessment (tail risk, correlation, reversal speed)
+     Step 6 — Structured JSON decision output
+
+   ClaudeDecider class:
+     decide_batch(signal_block) -> list:
+       Sends full signal block JSON to claude-opus-4-6.
+       Parses JSON response, extracts candidates/halt_trading/macro_alert.
+       If halt_trading=True: logs, sends Slack CRITICAL alert, returns [].
+       Returns only BUY/SELL with HIGH or MEDIUM confidence.
+       Sets self.halt_trading for caller inspection.
+       Gracefully returns [] (simulation mode) if ANTHROPIC_API_KEY is empty.
+
+   structural_filter(candidate, technical_score) -> bool:
+     Returns False if technical_score < 7.5. Prevents macro thesis from
+     overriding an insufficient technical setup.
+
+4. C:\Users\kewjr\daily_review.py
+   Self-improvement loop. Reads C:\Users\kewjr\data\trade_log.jsonl.
+
+   Functions:
+     load_trade_log() -> list
+     analyze_losses(trades) -> dict
+       Groups by exit_reason, regime, signal frequency; identifies worst trades.
+     analyze_wins(trades) -> dict
+       Groups by regime, top signal combos, best trades.
+     compute_signal_accuracy(trades) -> dict
+       Per-signal: win_rate, count, avg_pnl_pct.
+     generate_review_prompt(...) -> str
+       5-question structured prompt for Claude.
+     run_daily_review():
+       Orchestrates all steps, calls claude-opus-4-6, writes output to:
+       C:\Users\kewjr\data\daily_review_YYYY-MM-DD.txt
+       If no trades: writes "No trades to review." and exits.
+       If ANTHROPIC_API_KEY empty: writes raw analysis without Claude commentary.
+     if __name__ == "__main__": run_daily_review()
+
+
+FILES MODIFIED (targeted edits)
+────────────────────────────────────────────────────────────────────────────────
+
+5. C:\Users\kewjr\swing_trading_bot_v2.py (was 1067 lines; edits add ~120 lines)
+
+   a) SECURITY FIX — Hardcoded credentials removed (lines formerly ~1043-1045):
+      CLIENT_ID, CLIENT_SECRET, ACCOUNT_ID now read from config.py.
+      The live Schwab credentials that were in plain text have been replaced.
+      ACTION REQUIRED: Rotate those credentials via Schwab developer portal.
+
+   b) New imports at top:
+      import trade_decider, macro_sentinel, notifier
+      from config import DRY_RUN, SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET,
+                         SCHWAB_ACCOUNT_ID
+
+   c) Position dataclass — three new fields (with defaults, backward-compatible):
+      signals_at_entry: dict = field(default_factory=dict)
+      macro_state_at_entry: dict = field(default_factory=dict)
+      score: float = 0.0
+
+   d) New module-level function log_trade(trade_data: dict):
+      Appends one JSON line to C:\Users\kewjr\data\trade_log.jsonl.
+      Creates the data\ directory if it doesn't exist.
+
+   e) SwingTradingBot.__init__ — four new daily circuit-breaker attributes:
+      self._today, self.daily_start_equity, self.daily_realized_pnl,
+      self.daily_halt
+
+   f) place_bracket_order() — simulation mode replaced with DRY_RUN logic:
+      DRY_RUN=True (default): logs "[DRY_RUN]" and returns True (no POST).
+      DRY_RUN=False: executes actual Schwab TRADER_URL POST.
+      Previously the live POST was commented out; it is now active code
+      gated behind the DRY_RUN flag in config.py.
+
+   g) scan_market() — macro layer wired in:
+      - Daily circuit-breaker reset on new trading day.
+      - Checks self.daily_halt before scanning (skips if True).
+      - Calls macro_sentinel.get_signal_block(watchlist) once per cycle.
+      - Passes signal_block to trade_decider.ClaudeDecider().decide_batch().
+      - If decider.halt_trading: skips entire scan cycle (logged + Slack alert
+        already sent inside decide_batch).
+      - macro_approved dict maps Claude-approved symbols to conviction data.
+      - Position creation now populates signals_at_entry, macro_state_at_entry,
+        score from TradeSignal and Claude metadata.
+      - On Macro/Claude layer exception: logs error and continues without filter
+        (fail-safe: macro unavailability doesn't halt the technical scan).
+
+   h) New method SwingTradingBot._close_position(symbol, pos, exit_price, reason):
+      Centralises all position exit logic:
+      - Computes P&L and pnl_pct.
+      - Calls log_trade() with full context.
+      - Updates self.daily_realized_pnl.
+      - Deletes position from self.open_positions.
+      - If daily_realized_pnl < -5% of daily_start_equity: sets self.daily_halt=True,
+        calls notifier.send_alert(..., "CRITICAL").
+
+   i) monitor_positions() — all five exit points updated:
+      time_stop      → _close_position(symbol, pos, close,              "time_stop")
+      stop_loss BUY  → _close_position(symbol, pos, close,              "stop_loss")
+      full_tp BUY    → _close_position(symbol, pos, pos.take_profit_full,"full_tp")
+      stop_loss SELL → _close_position(symbol, pos, close,              "stop_loss")
+      full_tp SELL   → _close_position(symbol, pos, pos.take_profit_full,"full_tp")
+
+
+WHAT REMAINS NOT DONE (out of scope per task specification)
+────────────────────────────────────────────────────────────────────────────────
+  The following gaps from system_review.txt were noted but NOT addressed in
+  this rebuild (they require additional design decisions or are architectural):
+
+  • Position persistence across restarts (open_positions still in-memory only)
+  • get_positions() reconciliation on bot startup
+  • Scale-in second order still not submitted via place_bracket_order()
+  • _is_valid_trading_time() still uses local clock, not pytz ET
+  • EarningsChecker still uses yfinance (reliability caveat from original)
+  • capital_per_trade = 750.0 is still dead code on SwingTradingBot
+  • backtester.py stubs (scan_forex_signals, scan_dividend_captures) unchanged
+  • macro_sentinel.py AircraftMonitor orphaned class unchanged
+  • No order confirmation / partial fill handling even in live mode
+  • No retry logic on order failures
+
+
+KNOWN RUNTIME REQUIREMENTS
+────────────────────────────────────────────────────────────────────────────────
+  Install before running:
+    pip install anthropic requests schedule yfinance pandas numpy
+
+  Config credentials to fill before any module will work end-to-end:
+    SCHWAB_CLIENT_ID / SCHWAB_CLIENT_SECRET / SCHWAB_ACCOUNT_ID
+    ANTHROPIC_API_KEY       (required for trade_decider + daily_review)
+    SLACK_WEBHOOK_URL       (required for Slack alerts)
+    GMAIL_*                 (required for email alerts)
+    FINNHUB_API_KEY         (required for macro_sentinel news sentiment)
+    REDDIT_CLIENT_ID/SECRET (required for macro_sentinel Reddit monitor)
+
+  All credentials default to empty string → graceful no-ops throughout.
+
+================================================================================
+  End of rebuild summary
+================================================================================

@@ -1,0 +1,120 @@
+SESSION SUMMARY — f949d159
+Generated: 2026-05-23
+Task: Update trade_decider.py and macro_sentinel.py for macro-aware signal block architecture
+
+ALL FILES MODIFIED SUCCESSFULLY. Syntax check (python -m py_compile) passed clean on all three.
+
+═══════════════════════════════════════════════════════════════
+FILE: config.py
+Path: ...\TradingBot\config.py
+═══════════════════════════════════════════════════════════════
+ADDED:
+  - AIS_API_KEY = ""    # AISstream.io (required for fetch_ais_anomalies)
+  - ADSB_API_KEY = ""   # adsb.lol (optional — public endpoints work without key)
+
+═══════════════════════════════════════════════════════════════
+FILE: trade_decider.py
+Path: ...\TradingBot\trade_decider.py
+═══════════════════════════════════════════════════════════════
+ADDED:
+  1. Import: `from notifier import SlackAlerter`
+
+  2. Module-level constant `SYSTEM_PROMPT` — full macro-aware swing trading
+     system prompt covering: ROLE, MENTAL MODEL, DATA SOURCES, REASONING
+     PROTOCOL (6-step), OUTPUT FORMAT (JSON with candidates list), RISK RULES,
+     and SIGNAL PRIORITIZATION.
+
+  3. `ClaudeDecider.decide_batch(signal_block: dict) -> list`
+     - Sends full signal block dict to Claude using SYSTEM_PROMPT
+     - Parses structured JSON response: extracts candidates, halt_trading, macro_alert
+     - If halt_trading is True: logs warning, sends Slack alert via SlackAlerter, returns []
+     - Filters candidates to only those with decision in ("BUY", "SELL")
+       AND confidence in ("HIGH", "MEDIUM")
+     - Returns filtered list
+
+  4. Module-level `structural_filter(candidate: dict, technical_score: float) -> bool`
+     - Returns False (and logs) if technical_score < 7.5
+     - Hard gate: blocks candidate regardless of macro conviction or signal strength
+
+CHANGED:
+  - Removed old class-level `ClaudeDecider.SYSTEM_PROMPT` attribute
+    (replaced by module-level SYSTEM_PROMPT)
+  - Updated existing `ClaudeDecider.decide()` API call:
+    "system": ClaudeDecider.SYSTEM_PROMPT  →  "system": SYSTEM_PROMPT
+
+═══════════════════════════════════════════════════════════════
+FILE: macro_sentinel.py
+Path: ...\TradingBot\macro_sentinel.py
+═══════════════════════════════════════════════════════════════
+ADDED — Imports:
+  - os, concurrent.futures, xml.etree.ElementTree, collections.defaultdict
+  - AIS_API_KEY, ADSB_API_KEY from config
+
+ADDED — Cache helpers:
+  - _load_cache(path, ttl_seconds) -> Optional[dict]
+  - _save_cache(path, data) -> None
+
+ADDED — Shared utility:
+  - _classify_region(lat, lon) -> str
+    Maps coordinates to named geopolitical region string
+    (Strait of Hormuz, Bab el-Mandeb, Suez Canal, Taiwan Strait,
+    Middle East, Eastern Europe, East Asia, Other)
+
+ADDED — fetch_adsb_anomalies() -> list
+  - Sources: adsb.lol /v2/mil (public) + OpenSky /api/states/all
+  - Flags military callsign prefixes: RCH, REACH, VENUS, IRON, JAKE, TOPAZ, DOOM, GHOST
+  - Returns: [{callsign, lat, lon, altitude, speed, region, anomaly_type, source}]
+  - Cache: data/adsb_cache.json, 5-minute TTL
+  - Fails gracefully: each source caught independently; returns [] on total failure
+
+ADDED — fetch_ais_anomalies() -> list
+  - Source: AISstream.io REST API /v0/vessel-positions
+  - Chokepoints monitored:
+      Strait of Hormuz  lat(26.0-27.5)  lon(56.0-57.5)
+      Bab el-Mandeb     lat(11.5-13.0)  lon(43.0-45.0)
+      Suez Canal        lat(29.5-31.5)  lon(32.0-33.0)
+      Taiwan Strait     lat(22.0-26.0)  lon(119.0-121.5)
+  - Returns: [{mmsi, name, type, lat, lon, chokepoint, anomaly_type}]
+  - Cache: data/ais_cache.json, 10-minute TTL
+  - Returns [] with logged warning if AIS_API_KEY is empty
+
+ADDED — fetch_satellite_positioning() -> dict
+  - Source: CelesTrak TLE catalog + SOCRATES close-approach endpoint
+  - Counts military satellites by name markers: USA, NROL, MILSTAR, WGS, AEHF, SBIRS, DSP
+  - Returns: {total_military_sats, total_tracked, new_launches_7d, coverage_anomalies}
+  - Cache: data/satellite_cache.json, 1-hour TTL
+  - Fails gracefully per endpoint
+
+ADDED — fetch_conflict_infrastructure() -> dict
+  - Sources:
+      USGS /earthquakes/feed/v1.0/summary/significant_week.geojson  (M5.5+)
+      GDACS /xml/rss.xml  (RED/ORANGE level events)
+  - Proximity-checks M5.5+ quakes against 6 energy infrastructure sites
+    (Ras Tanura, Kuwait Oil Fields, Oman LNG, Hormuz Terminal, UK North Sea, Ahmadi)
+  - Returns: {seismic_alerts, gdacs_alerts, infrastructure_at_risk}
+  - Cache: data/infrastructure_cache.json, 30-minute TTL
+
+ADDED — fetch_news_sentiment() -> dict
+  - RSS sources: Al Jazeera, NHK World, GDACS, Defense One, Breaking Defense
+  - Scores each headline 0-1 for: conflict_relevance, commodity_relevance, financial_relevance
+  - HIGH_VELOCITY detection: same keyword, 3+ distinct sources, within 30 minutes
+  - Returns: {headlines (capped 50), high_velocity_topics, sentiment_by_region}
+  - sentiment_by_region keys: Middle East, East Asia, Global Defense
+
+ADDED — get_signal_block(symbols: list) -> dict
+  - Runs all 9 fetchers in parallel (ThreadPoolExecutor)
+  - Wall-clock timeout: 15 s (concurrent.futures.wait); timed-out fetchers return empty defaults
+  - Assembles structured dict expected by ClaudeDecider.decide_batch():
+      timestamp, symbols, geopolitical_events, aviation_anomalies,
+      maritime_anomalies, satellite_intelligence, infrastructure_alerts, news_sentiment
+
+═══════════════════════════════════════════════════════════════
+ISSUES / NOTES
+═══════════════════════════════════════════════════════════════
+  - No issues found. All three files passed `python -m py_compile` with exit code 0.
+  - AIS_API_KEY must be filled in config.py for fetch_ais_anomalies to return data.
+  - ADSB_API_KEY is optional; adsb.lol public endpoints work without it.
+  - Cache directory `data/` is created automatically on first write.
+  - sgp4 library is not required; satellite fetcher degrades gracefully without it.
+  - SlackAlerter.send() is called with alert_type="critical" on halt_trading — verify
+    that notifier.py accepts that kwarg (existing calls in macro_sentinel use "warning").

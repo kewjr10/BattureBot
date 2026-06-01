@@ -1,0 +1,9 @@
+2026-05-29 19:27:18,477 [INFO] Loading 512 CSVs from C:\Users\kewjr\BattureBot\data…
+2026-05-29 19:27:23,639 [INFO] Loaded 512 tickers
+Total signal days: 5,221
+Max concurrent signals on one day: 54
+Days with >= 3 signals: 2,124
+Days with >= 4 signals: 1,307
+Days with >= 5 signals: 840
+Pct days where HOLD_MAX=3 may be binding (>=3 signals): 40.7%
+EXIT=0

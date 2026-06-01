@@ -1,0 +1,19 @@
+﻿BattureBot-SmartResume Task — Autostart Configuration
+======================================================
+Updated : 2026-05-25 11:21:49
+State   : Ready
+
+TRIGGERS
+  - LogonTrigger: fires at logon for user DESKTOP\kewjr
+  - RepeatTrigger: fires every 2 hours starting 2026-05-25T11:21:02-05:00
+
+RESTART / RESILIENCE SETTINGS
+  RestartCount    : 3  (retries on failure)
+  RestartInterval : PT5M  (5 min between retries)
+  MultipleInstances: IgnoreNew  (won't spawn duplicates)
+  AllowOnBattery  : 
+  StopOnBattery   : False
+
+ACTION
+  Execute : powershell.exe
+  Args    : -WindowStyle Normal -ExecutionPolicy Bypass -File "C:\Users\kewjr\BattureBot\claude-smart-resume.ps1"

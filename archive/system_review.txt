@@ -1,0 +1,566 @@
+================================================================================
+  SYSTEM GAP ANALYSIS — Swing Trading Bot Suite
+  Generated: 2026-05-23
+  Analyst: Claude Sonnet 4.6
+================================================================================
+
+FILES REQUESTED vs FILES FOUND
+────────────────────────────────────────────────────────────────────────────────
+  daily_review.py          ❌ MISSING — does not exist on disk
+  swing_trading_bot_v2.py  ✅ exists (1067 lines)
+  trade_decider.py         ❌ MISSING — does not exist on disk
+  macro_sentinel.py        ✅ exists (1281 lines)
+  backtester.py            ✅ exists (1382 lines)
+  hold_classifier.py       ✅ exists (294 lines)
+  execution_score.py       ✅ exists (241 lines)
+  contrarian_monitor.py    ✅ exists (782 lines)
+  notifier.py              ❌ MISSING — does not exist on disk
+  config.py                ❌ MISSING — does not exist on disk
+
+Four of ten requested files are entirely absent. This is not a "partial
+implementation" situation — these missing files represent whole system layers
+(decision engine, alerting, configuration, self-improvement) that exist only
+as references or imports, not as working code.
+
+
+⚠️  CRITICAL SECURITY ISSUE — READ BEFORE ANYTHING ELSE  ⚠️
+────────────────────────────────────────────────────────────────────────────────
+swing_trading_bot_v2.py:1043-1045 contains hardcoded Schwab API credentials
+in plain source code:
+
+    CLIENT_ID     = "pa1dMzW0BUrmDM6wAVELEYYmrrgA0hUakGrJr07AzAfWPR2T"
+    CLIENT_SECRET = "HYTebc20BcutCLtYwFKGp5hXtYGNp6GQnSflEjwt7uM421veVy46dpcWNHP7K0TM"
+    ACCOUNT_ID    = "15355489"
+
+These credentials grant access to real brokerage account funds. If this file
+is ever committed to git, shared, or synced to cloud storage, the account is
+compromised. Rotate these credentials immediately if they have been used for
+anything other than local testing. Move them to environment variables or a
+.env file excluded from version control.
+
+
+────────────────────────────────────────────────────────────────────────────────
+FILE SUMMARIES
+────────────────────────────────────────────────────────────────────────────────
+
+swing_trading_bot_v2.py
+  Entry point for the live bot. Contains: SchwabAPI (market data, balance,
+  positions, order placement), TechnicalAnalysis (ATR, RSI, MACD, BB, ADX),
+  RegimeDetector, SignalScorer (trending + ranging), EarningsChecker,
+  TradeCalculator (ATR-based stops, 2% equity sizing), SwingTradingBot
+  (scan_market, monitor_positions, scheduled run loop). Imports contrarian_monitor
+  and execution_score for threshold bumps. Does NOT import macro_sentinel,
+  trade_decider, notifier, or config.
+  What's missing: actual order submission (commented out), position
+  reconciliation, trade logging, macro integration, daily loss limits.
+
+macro_sentinel.py
+  Alternative data aggregator. Monitors GDELT, NASA FIRMS, Reddit, SEC EDGAR
+  (insider selling), Finnhub news velocity, ADS-B flight tracking (adsb.lol +
+  OpenSky), GPS jamming (NACp analysis), AIS maritime vessels (AISstream.io),
+  CelesTrak satellite catalog, USGS earthquakes, GDACS disaster alerts, and
+  multi-source RSS. Outputs a get_signal_block() dict designed for trade_decider.
+  Imports from config.py and notifier.py, both of which are missing.
+  What's missing: trade_decider to consume its output; config.py; notifier.py;
+  integration with the live bot.
+
+backtester.py
+  Three-layer simulation engine (SWING, HOLD, MOONSHOT) with dividend capture,
+  simplified US tax model (STCG 37%, LTCG 20%), wash-sale tracking, SPY regime
+  filter, and multi-scenario runs ($1K, $10K, $25K, $100K starting capital).
+  Reads CSVs from C:\Users\kewjr\data\. Uses contrarian_monitor,
+  execution_score, and hold_classifier internally.
+  What's missing: scan_forex_signals() is a stub; scan_dividend_captures() is
+  a stub; no ex-date data source for dividend capture.
+
+hold_classifier.py
+  Identifies "generational winner" inflection points. Two patterns: ATH_BREAKOUT
+  (near all-time high, RSI 60-85, vol 1.8x+) and BASE_SLEEPER (far from ATH,
+  long base 400+ days, reclaiming 52wH). Composite 0-10 score. Well-implemented
+  with working validation harness against NVDA/MNST/AMZN/NFLX/TSLA.
+  What's missing: nothing functionally; self-contained and complete.
+
+execution_score.py
+  Measures management execution via SEC EDGAR 8-K filings. Downloads 8-K dates,
+  computes 90-day stock vs SPY excess return per filing, produces recency-
+  weighted yearly scores cached in execution_scores.json. Used by backtester
+  and live bot to raise entry thresholds for poorly-executing companies.
+  What's missing: KNOWN_CIKS covers only 9 large-caps; dynamic CIK lookup
+  path works but is slow for new tickers.
+
+contrarian_monitor.py
+  Tracks short-seller research (Hindenburg, Citron, MuddyWaters, SprucePoint,
+  and 8 others) and institutional 13F PUT positions (Burry/Scion, Einhorn,
+  Ackman). Uses accuracy + outlier multiplier + recency weighting to produce
+  threshold bumps that raise entry requirements when active bearish theses exist.
+  Persists to contrarian_theses.json. Auto-loads on import.
+  What's missing: scraper reliability depends on each site's HTML structure;
+  no monitoring for when sites change layouts.
+
+daily_review.py    — ENTIRELY ABSENT
+  Per the request, this was supposed to be the self-improvement loop: analyzing
+  trade outcomes, updating model weights, feeding back into the Claude system
+  prompt. Nothing exists.
+
+trade_decider.py   — ENTIRELY ABSENT
+  Per the request, this was supposed to be the decision layer sitting between
+  macro_sentinel.get_signal_block() and swing_trading_bot_v2.scan_market().
+  macro_sentinel.py is designed around this file existing and consuming its
+  get_signal_block() output.
+
+notifier.py        — ENTIRELY ABSENT
+  macro_sentinel.py:35 imports SlackAlerter from notifier. The import line is:
+      from notifier import SlackAlerter
+  Used in MacroSentinel._handle_alerts() via SlackAlerter.macro_event(),
+  SlackAlerter.black_swan_warning(), and SlackAlerter.send(). Without this
+  file, macro_sentinel.py fails to import entirely.
+
+config.py          — ENTIRELY ABSENT
+  macro_sentinel.py:29-33 imports:
+      from config import (
+          FINNHUB_API_KEY, REDDIT_CLIENT_ID, REDDIT_CLIENT_SECRET,
+          REDDIT_USER_AGENT, REDDIT_SUBREDDITS, MACRO_RISK_HALT,
+          MACRO_RISK_CLOSE, AIS_API_KEY, ADSB_API_KEY,
+      )
+  Without this file, macro_sentinel.py fails to import entirely.
+  The live bot does NOT import config.py, so it can run without it.
+
+
+================================================================================
+## SELF-IMPROVEMENT LOOP
+================================================================================
+
+QUESTION: Does daily_review.py actually learn from trade outcomes and update
+          the model?
+
+ANSWER: No. daily_review.py does not exist. There is no self-improvement loop
+of any kind. This is the single largest architectural gap in the suite.
+
+The live bot (swing_trading_bot_v2.py) logs trade decisions to trading_bot_v2.log
+as human-readable text lines, e.g.:
+    "Position opened: AAPL BUY x12 @ 182.50 (half-position)"
+    "AAPL: Full target hit @ 198.35 — closing."
+But this log is append-only, unstructured, and never read back programmatically.
+There is no JSON trade log, no database, and no code that parses this output.
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: Is there a trade log with enough context (signals at entry, macro
+          state, outcome) to analyze?
+
+ANSWER: No. The bot's in-memory Position dataclass (swing_trading_bot_v2.py:77)
+stores: symbol, action, entry_price, stop_loss, take_profit_partial,
+take_profit_full, position_size, partial_exited, scale_in_done, half_shares,
+entry_time.
+
+Critically absent from what is logged:
+  - signals_triggered (list of which indicators fired)
+  - confluence_score at entry
+  - regime (TRENDING/RANGING)
+  - macro risk score from MacroSentinel at time of entry
+  - SPY regime at entry
+  - exit_price and outcome P&L
+  - exit_reason (stop, target, time-stop)
+
+The TradeSignal dataclass does carry signals_triggered and confluence_score
+(swing_trading_bot_v2.py:61-74), but these fields are NOT transferred to the
+Position object when a trade is opened (scan_market():891-904). The signal
+context is discarded at the moment of entry.
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: Is there any mechanism to feed outcomes back into scoring weights
+          or the Claude system prompt?
+
+ANSWER: None whatsoever. There is no:
+  - Claude API call anywhere in the live bot or any existing file
+  - Feedback loop that modifies MIN_SCORE_TREND, ATR_MULT_STOP, or any other
+    parameter based on win/loss history
+  - File or database accumulating outcomes for periodic review
+  - Mechanism to adjust signal weights in SignalScorer based on which signals
+    (EMA alignment, MACD crossover, volume, etc.) historically preceded wins vs losses
+
+execution_score.py does update entry thresholds based on 8-K filing outcomes,
+but this measures company management execution quality using SEC public data —
+it does not measure the bot's own trading decisions or adapt to its P&L history.
+
+contrarian_monitor.py tracks analyst accuracy over time, which adjusts threshold
+bumps. Again, this is external signal quality, not the bot's own learning.
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: What's missing for true self-improvement?
+
+ANSWER: Everything. A minimum viable self-improvement loop requires:
+
+1. Structured trade log: On every trade open and close, write a JSON record
+   containing entry signal context (all fields from TradeSignal), macro state
+   at entry, SPY regime, and on exit: exit_price, exit_reason, P&L, hold_days.
+   Currently none of this is persisted.
+
+2. Outcome analysis: A daily_review.py that reads the trade log, groups trades
+   by which signals fired, computes win rate and average R-multiple by signal
+   combination, identifies which confluence factors are predictive vs noise.
+
+3. Weight update mechanism: Either (a) adjust MIN_SCORE_TREND and per-signal
+   weights in SignalScorer based on outcome analysis, or (b) feed the outcome
+   summary to a Claude API call that proposes updated thresholds and signal
+   weights, which are then written to a config file the bot reads on startup.
+
+4. Claude integration: No file in the suite calls the Anthropic API. If the
+   goal is to use Claude to reason about trade outcomes, the API client needs
+   to be built and a prompt template designed that includes recent trade history,
+   current macro state, and requests parameter recommendations.
+
+
+================================================================================
+## LIVE EXECUTION
+================================================================================
+
+QUESTION: Does swing_trading_bot_v2.py actually place orders via Schwab API?
+
+ANSWER: No. The bot is in permanent SIMULATION MODE. In place_bracket_order()
+at lines 304-307:
+
+    # ── SIMULATION MODE ──────────────────────────────────────
+    # Remove these two lines to enable live order placement.
+    logger.info(f"[SIM] Would place bracket order: {json.dumps(order, indent=2)}")
+    return True
+    # ─────────────────────────────────────────────────────────
+
+The actual HTTP POST to Schwab is commented out at lines 311-323. No real
+orders are ever submitted regardless of confluence score or account balance.
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: Are there order confirmation checks, partial fills handling,
+          slippage tracking?
+
+ANSWER: None of these exist.
+
+Order confirmation: Even if the commented-out POST were enabled, the code at
+lines 317-318 only checks status_code in (200, 201) and logs success — it does
+not capture the order ID returned by Schwab, cannot check order status, cannot
+determine if the order was filled, partially filled, or rejected.
+
+Partial fills: No handling. The bracket order (lines 244-302) submits a
+TRIGGER order with two LIMIT child orders (half at 6%, remainder at 12%) but
+there is no code to track fill confirmations or handle the case where only
+one leg fills.
+
+Slippage: Not tracked. Entry price used in Position is df["close"].iloc[-1]
+(the prior daily close), not the actual fill price. In reality a limit order
+at the prior close price may not fill, or may fill at a different price during
+gap opens.
+
+Scale-in order: monitor_positions() (lines 935-949) updates pos.position_size
+in memory when scale-in is triggered, but does NOT call place_bracket_order()
+or any order submission function. The second half of the position is tracked
+in memory only.
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: Is there position reconciliation (bot's view vs actual Schwab positions)?
+
+ANSWER: No. get_positions() exists in SchwabAPI (lines 222-233) and would
+return actual Schwab account positions. It is NEVER called anywhere in the
+bot's main execution path — not in run(), scan_market(), or monitor_positions().
+
+The bot's open_positions dict (a Dict[str, Position] on the SwingTradingBot
+instance) is purely in-memory. If the bot restarts, all position state is lost.
+If an order is rejected or partially filled in live mode, the bot's in-memory
+view will diverge silently from the actual account. There is no startup
+reconciliation that reads Schwab positions and reconstructs open_positions.
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: What happens if a trade fails to execute?
+
+ANSWER: In simulation mode, place_bracket_order() always returns True (line 307),
+so the failure case never occurs during testing.
+
+In the commented-out live code path, if the POST returns a non-200/201 status
+(lines 319-322), place_bracket_order() returns False. scan_market() at line 890
+only adds a position if place_bracket_order() returns True:
+
+    if self.api.place_bracket_order(signal):
+        self.open_positions[signal.symbol] = Position(...)
+
+So a clean rejection is handled correctly. However:
+  - No retry logic
+  - No alert/notification on order failure (notifier.py is missing anyway)
+  - No differentiation between transient errors (network timeout) vs hard
+    rejections (insufficient buying power, invalid symbol)
+  - If the initial entry fails but a child stop-loss order somehow was
+    partially submitted, there is no cleanup mechanism
+
+
+================================================================================
+## SIGNAL → DECISION → EXECUTION FLOW
+================================================================================
+
+QUESTION: Trace the full path: macro_sentinel → trade_decider → swing_trading_bot_v2
+
+ANSWER:
+  macro_sentinel.py provides get_signal_block(symbols) → dict
+  trade_decider.py  MISSING — would consume get_signal_block() and produce
+                    trade decisions informed by macro context
+  swing_trading_bot_v2.py runs scan_market() independently, calling
+                    contrarian_monitor.contrarian_threshold_bump() and
+                    execution_score.execution_threshold_bump() for threshold
+                    adjustments, but NO macro data
+
+The designed flow exists only in macro_sentinel.get_signal_block()'s docstring:
+"Assemble full signal block for trade_decider.py reasoning cycle." (line 1175).
+That consuming module is absent.
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: Are all three actually wired together end-to-end, or are they
+          standalone modules?
+
+ANSWER: They are standalone. The wiring that exists:
+
+  swing_trading_bot_v2.py imports:
+    - contrarian_monitor  (used: contrarian_threshold_bump at line 781)
+    - execution_score     (used: execution_threshold_bump at line 782)
+    - NOT macro_sentinel
+
+  backtester.py imports:
+    - contrarian_monitor  (contrarian_threshold_bump at lines 824-825)
+    - execution_score     (get_score at line 819, execution_threshold_bump at 829)
+    - hold_classifier     (HoldSignal dataclass)
+    - NOT macro_sentinel, NOT trade_decider
+
+  macro_sentinel.py imports:
+    - config (MISSING)
+    - notifier (MISSING)
+    - NOT swing_trading_bot_v2, NOT trade_decider
+
+MacroSentinel has halt_trading and close_all flags in MacroState (lines 56-60),
+generated when risk_score crosses MACRO_RISK_HALT or MACRO_RISK_CLOSE thresholds.
+These flags are NEVER read by the live bot. Even if macro_sentinel were running
+concurrently, its halt signal has no path to SwingTradingBot.scan_market().
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: Is get_signal_block() called from the live bot or only designed to be?
+
+ANSWER: Only designed to be. get_signal_block() (macro_sentinel.py:1174) is
+not called anywhere in swing_trading_bot_v2.py or any other existing file.
+A search of all available Python files confirms no call site for get_signal_block
+exists except within macro_sentinel.py itself (it's defined but never invoked
+from outside).
+
+
+================================================================================
+## RISK MANAGEMENT
+================================================================================
+
+QUESTION: Is there a portfolio-level daily loss limit (e.g., halt if down 5%
+          in a day)?
+
+ANSWER: No. There is no code anywhere in the suite that:
+  - Tracks portfolio value at start of day
+  - Computes intraday drawdown against that baseline
+  - Halts scan_market() or closes positions if a daily loss threshold is crossed
+
+The only loss-related check is per-position stop-loss (close_val <= pos.stop_loss
+in monitor_positions()). Portfolio-level risk is absent.
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: Is there a max drawdown circuit breaker?
+
+ANSWER: No. No equity tracking across sessions exists. Since open_positions
+is an in-memory dict that resets on restart and there is no trade log, the bot
+has no way to compute historical high-water mark or drawdown.
+
+The backtester (backtester.py:1240-1245) does compute max drawdown from its
+equity_curve for reporting, but this is purely a simulation metric and has no
+connection to the live bot's runtime behavior.
+
+────────────────────────────────────────────────────────────────────────────────
+QUESTION: Is position sizing actually enforced, or is it calculated but not
+          applied?
+
+ANSWER: Partially applied, with gaps.
+
+TradeCalculator.calculate() (lines 651-705) correctly computes position size
+as int(equity * 0.02 / risk_per_share) — 2% of account equity per trade, which
+is appropriate risk management.
+
+This calculation IS used in scan_symbol() (line 799-800):
+    levels = TradeCalculator.calculate(entry, direction, atr_val, equity, symbol)
+    ...
+    signal.position_size = initial  # half position for scale-in
+
+The equity value comes from self.api.get_account_balance() (line 868), which
+reads actual Schwab buying power. So when Schwab data is available, sizing is
+grounded in real account balance.
+
+However:
+  1. scale_in_done logic (monitor_positions():935-949) increments pos.position_size
+     by pos.half_shares in memory but DOES NOT place a second order. The scale-in
+     is tracked numerically but never executed.
+
+  2. capital_per_trade = 750.0 (line 715) is defined on SwingTradingBot but
+     never used in any actual sizing calculation. TradeCalculator uses equity
+     from the API, not capital_per_trade. This variable is dead.
+
+  3. No enforcement of total portfolio heat (sum of all open position risk).
+     MAX_POSITIONS = 3 limits position count, but three simultaneous 2%-risk
+     positions = 6% total, and there is no check that open positions' combined
+     capital doesn't exceed a portfolio limit. The only guard is
+     len(self.open_positions) >= self.max_positions at scan_market():861.
+
+
+================================================================================
+## MISSING DATA / DEAD STUBS
+================================================================================
+
+STUBS AND PLACEHOLDERS:
+────────────────────────────────────────────────────────────────────────────────
+
+1. swing_trading_bot_v2.py:304-307 — SIMULATION MODE guard
+   The entire order submission is a stub:
+       logger.info(f"[SIM] Would place bracket order: ...")
+       return True
+   Actual Schwab POST is commented out. Bot cannot place live orders.
+
+2. swing_trading_bot_v2.py:740 — local time assumption
+   Comment reads: "Simplified — assumes local time is ET. Use pytz in production."
+   If the machine running the bot is not in Eastern Time, all trading window
+   checks (_is_valid_trading_time) will be wrong.
+
+3. swing_trading_bot_v2.py:629 — EarningsChecker
+   Comment reads: "Uses yfinance calendar (swap for a more reliable data source
+   in production)." yfinance earnings dates are frequently wrong or missing.
+
+4. backtester.py:161-164 — scan_forex_signals() is an explicit stub:
+       def scan_forex_signals(equity: float) -> list:
+           """Stub — forex signal scan. Architecture placeholder; no CSV data available yet."""
+           log.info("FOREX: no data available, skipping")
+           return []
+   Forex layer never runs despite FOREX_PAIRS being fully defined.
+
+5. backtester.py:254-257 — scan_dividend_captures() is an explicit stub:
+       def scan_dividend_captures(date, equity: float) -> list:
+           """Stub — dividend capture scan. Architecture placeholder; no ex-date data available yet."""
+           log.info("DIV: no ex-date data, skipping")
+           return []
+   Note: dividend capture IS implemented in _build_div_capture_calendar() and
+   _simulate_one() — this stub appears to be an older, superseded version that
+   was never removed.
+
+6. macro_sentinel.py:513-521 — AircraftMonitor.detect_unusual_movements() stub:
+       logger.info("ADS-B Monitor: Requires RapidAPI key for full functionality")
+       return []
+   The class comment says it uses "free ADS-B Exchange API" but the implementation
+   requires a RapidAPI key. The real ADS-B work is in fetch_adsb_anomalies() which
+   uses adsb.lol (no key required), making this class redundant.
+
+MISSING FILES (complete absences):
+────────────────────────────────────────────────────────────────────────────────
+
+7. daily_review.py — ENTIRE FILE MISSING
+   Referenced in the system design but does not exist. Zero code for self-
+   improvement, outcome analysis, or Claude feedback loop.
+
+8. trade_decider.py — ENTIRE FILE MISSING
+   Referenced in macro_sentinel.get_signal_block() docstring (line 1175-1176):
+   "Assemble full signal block for trade_decider.py reasoning cycle."
+   No implementation exists. macro_sentinel has no consumer.
+
+9. notifier.py — ENTIRE FILE MISSING
+   macro_sentinel.py:35: from notifier import SlackAlerter
+   macro_sentinel.py cannot be imported without this file. The Slack alerting
+   system is entirely absent. Called at lines 602, 614, 618.
+
+10. config.py — ENTIRE FILE MISSING
+    macro_sentinel.py:29-33 imports FINNHUB_API_KEY, REDDIT_CLIENT_ID,
+    REDDIT_CLIENT_SECRET, REDDIT_USER_AGENT, REDDIT_SUBREDDITS, MACRO_RISK_HALT,
+    MACRO_RISK_CLOSE, AIS_API_KEY, ADSB_API_KEY from config.
+    macro_sentinel.py cannot be imported without this file.
+
+CREDENTIALS: REQUIRED vs OPTIONAL
+────────────────────────────────────────────────────────────────────────────────
+
+To run swing_trading_bot_v2.py (live bot):
+  REQUIRED (bot exits at authenticate() if absent):
+    CLIENT_ID       — Schwab OAuth2 app client ID
+    CLIENT_SECRET   — Schwab OAuth2 app client secret
+    ACCOUNT_ID      — Schwab brokerage account number
+    (All three are currently hardcoded in plain text at lines 1043-1045 — ROTATE NOW)
+
+  Not required by the live bot:
+    config.py, notifier.py — live bot does not import them
+    FINNHUB_API_KEY, REDDIT_* — only used by macro_sentinel which is disconnected
+
+To run macro_sentinel.py:
+  REQUIRED (ImportError without config.py):
+    FINNHUB_API_KEY         — Finnhub market news/sentiment
+    REDDIT_CLIENT_ID        — Reddit API OAuth2 app ID
+    REDDIT_CLIENT_SECRET    — Reddit API OAuth2 secret
+    REDDIT_USER_AGENT       — Reddit API user agent string
+    REDDIT_SUBREDDITS       — list of subreddits to monitor
+    MACRO_RISK_HALT         — risk score threshold to halt new entries
+    MACRO_RISK_CLOSE        — risk score threshold to close all positions
+  REQUIRED (notifier.py must exist):
+    SlackAlerter class with methods: macro_event(), black_swan_warning(), send()
+    (implies Slack webhook or bot token in notifier.py)
+
+  OPTIONAL (code degrades gracefully without):
+    AIS_API_KEY             — AISstream.io REST key; logs warning, returns []
+    ADSB_API_KEY            — Listed in config imports but not checked in
+                              fetch_adsb_anomalies(); adsb.lol requires no key
+
+To run backtester.py:
+  REQUIRED:
+    C:\Users\kewjr\data\SPY.csv — exits with log.error() if missing
+    contrarian_monitor.py       — ✅ exists
+    execution_score.py          — ✅ exists
+    hold_classifier.py          — ✅ exists
+  OPTIONAL:
+    yfinance (pip install) — for forex and dividend download; degrades gracefully
+    Additional CSV files in C:\Users\kewjr\data\ — more CSVs = more tradeable symbols
+
+DEAD CODE:
+────────────────────────────────────────────────────────────────────────────────
+
+  swing_trading_bot_v2.py:715 — capital_per_trade = 750.0
+    Defined on SwingTradingBot and passed to constructor, but never referenced
+    in any sizing calculation. All sizing uses equity from get_account_balance().
+
+  backtester.py:86-87 — TAX_STCG_RATE and TAX_LTCG_RATE
+    Both defined but never used. The active tax constants are TAX_STCG (line 83)
+    and TAX_LTCG (line 84). Lines 86-87 are duplicate dead definitions.
+
+  macro_sentinel.py:510-521 — AircraftMonitor class
+    Never called by MacroSentinel.run_scan() or get_signal_block(). Real aviation
+    logic lives in fetch_adsb_anomalies(). This class is orphaned.
+
+================================================================================
+SUMMARY: WHAT NEEDS TO BE BUILT TO HAVE A WORKING SYSTEM
+================================================================================
+
+Priority 1 — The bot cannot function safely without these:
+  □ Rotate Schwab credentials out of source code into environment variables
+  □ Enable live order submission (uncomment lines 311-323, remove lines 306-307)
+  □ Add position persistence (write/read open positions to JSON on shutdown/startup)
+  □ Add get_positions() reconciliation on bot startup
+
+Priority 2 — The macro layer is completely disconnected:
+  □ Create config.py with all required keys
+  □ Create notifier.py with SlackAlerter stub (even if no-op initially)
+  □ Create trade_decider.py that calls macro_sentinel.get_signal_block() and
+    either gates or modifies swing_trading_bot_v2 scan results
+  □ Wire MacroState.halt_trading and close_all into scan_market() and
+    monitor_positions()
+
+Priority 3 — Self-improvement requires a foundation first:
+  □ Add structured trade log: at every entry write TradeSignal fields + macro
+    state + SPY regime; at every exit write exit_price + exit_reason + P&L
+  □ Create daily_review.py to read the trade log, compute per-signal win rates,
+    and either update config or call Claude API with outcome summary
+
+Priority 4 — Risk management gaps:
+  □ Implement daily loss limit: compare current equity vs start-of-day equity
+    in monitor_positions(); halt scan_market() if drawdown > threshold
+  □ Remove or use capital_per_trade (currently dead)
+  □ Fix _is_valid_trading_time() to use pytz for timezone-correct ET
+
+================================================================================
+  End of gap analysis
+================================================================================

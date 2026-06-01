@@ -1,0 +1,211 @@
+================================================================================
+BATTURE BOT — ORDER FLOW TEST REPORT
+Run date: 2026-05-24  17:27 CT
+================================================================================
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 1 — FIX APPLIED BEFORE TESTING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+BUG: config.py line 11 — SyntaxError (missing opening quote on ANTHROPIC_API_KEY)
+
+  BEFORE:  ANTHROPIC_API_KEY = sk-ant-api03-...AAA"
+  AFTER:   ANTHROPIC_API_KEY = "sk-ant-api03-...AAA"
+
+IMPACT: Would cause an ImportError for every module that imports config.py,
+meaning the ENTIRE bot would refuse to start. This is a show-stopper bug.
+
+STATUS: Fixed. All imports now succeed.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 2 — ALPACA BRACKET ORDER TEST (Live paper API)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Test: Submit SPY bracket order (1 share, buy, +2% target, -1% stop)
+      via direct Alpaca paper API call.
+
+Order parameters:
+  Symbol:         SPY
+  Side:           buy
+  Qty:            1
+  Type:           limit
+  Limit entry:    $746.99  (mid of $723.82 bid / $768.65 ask + tiny buffer)
+  Take profit:    $761.16  (+2%)
+  Stop loss:      $738.78  (-1%)
+  order_class:    bracket
+
+Result:
+  HTTP status:    200 OK
+  Order ID:       b8bb2ae6-4540-43ab-be17-60d0a1d294bc
+  Alpaca status:  "accepted"
+  Legs present:   YES (take_profit leg + stop_loss leg confirmed in response)
+  Cancel:         HTTP 204 — order cancelled immediately after confirmation
+
+VERDICT: Alpaca paper API accepts and processes bracket orders correctly.
+         The API endpoint works. The issue is the bot never calls it (see Part 4).
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 3 — FULL IMPORT CHAIN TEST
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+All modules imported successfully after the config.py fix:
+
+  [OK]  config
+  [OK]  broker
+  [OK]  trade_decider
+  [OK]  macro_sentinel
+  [OK]  contrarian_monitor
+  [OK]  execution_score
+  [OK]  notifier
+  [OK]  schwab_auth
+
+SwingTradingBot instantiation:
+  [OK]  Bot instantiated with PAPER mode → AlpacaBroker selected
+  [OK]  AlpacaBroker connected → equity: $100,000.00
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 4 — SIGNAL → BROKER CHAIN TRACE  (CRITICAL BROKEN LINK)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Full pipeline path:
+
+  scan_market()                       [swing_trading_bot_v2.py:881]
+    → _spy_is_bull()                  [fetches SPY regime via yfinance fallback]
+    → macro_sentinel.get_signal_block()  [parallel alt-data fetchers, 15s timeout]
+    → trade_decider.ClaudeDecider.decide_batch()  [Claude API call]
+    → scan_symbol(symbol)             [technical score + ATR levels]
+        → EarningsChecker.is_near_earnings()
+        → api.get_market_data()       [Schwab → yfinance fallback]
+        → RegimeDetector.detect()     [ADX + EMA alignment]
+        → SignalScorer.score_trending/ranging()
+        → contrarian_monitor.contrarian_threshold_bump()
+        → execution_score.execution_threshold_bump()
+        → TradeCalculator.calculate() [entry, stop, targets, position size]
+    → BROKER CALL: broker.place_order(symbol, qty, side)  ← LINE 954
+
+BROKEN LINK:
+
+  broker.place_order() in AlpacaBroker [broker.py:73] submits a SIMPLE order:
+    {"symbol": "SPY", "qty": "1", "side": "buy", "type": "market", ...}
+
+  Signal fields stop_loss, take_profit_partial, take_profit_full are computed
+  by TradeCalculator but NEVER passed to the broker call.
+
+  SchwabAPI.place_bracket_order() [swing_trading_bot_v2.py:260] exists and
+  correctly assembles a 3-leg TRIGGER order, but it is NEVER called anywhere
+  in scan_market() or anywhere else in the active code path.
+
+  AlpacaBroker has no place_bracket_order() method.
+
+RESULT: Every live paper trade enters with NO stop loss and NO take profit.
+        The bot's entire risk management (3–5% stop, 6%/12% targets, R/R ≥ 2.0)
+        is calculated but silently discarded at execution time.
+
+FIX REQUIRED:
+  Add place_bracket_order(signal: TradeSignal) to AlpacaBroker in broker.py:
+
+    def place_bracket_order(self, signal) -> dict:
+        payload = {
+            "symbol":        signal.symbol,
+            "qty":           str(signal.position_size),
+            "side":          signal.action.lower(),
+            "type":          "market",
+            "time_in_force": "day",
+            "order_class":   "bracket",
+            "take_profit":   {"limit_price": str(signal.take_profit_full)},
+            "stop_loss":     {"stop_price":  str(signal.stop_loss)},
+        }
+        resp = requests.post(f"{self.BASE_URL}/v2/orders",
+                             headers=self._headers, json=payload, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        return {"id": data["id"], "status": data["status"],
+                "filled_qty": 0, "filled_avg_price": 0.0}
+
+  Then in scan_market() replace:
+    result = self.broker.place_order(signal.symbol, signal.position_size, signal.action)
+  with:
+    result = self.broker.place_bracket_order(signal)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 5 — 30-SECOND SCAN CYCLE TEST
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+scan_market() called at 17:27 local (outside ET market hours).
+
+Log output:
+  [INFO]  Broker mode: PAPER
+  [INFO]  Alpaca connected — equity: 100000.0
+  [INFO]  Outside valid trading window — scan skipped.
+
+Result: Completed in 0.0s. No crash. Time gate worked correctly.
+
+scan_symbol("SPY") called directly (bypasses time gate):
+  - Schwab data unavailable (no token) → yfinance fallback used
+  - SPY earnings check: OK (ETF, no calendar)
+  - RegimeDetector: RANGING (ADX or EMA alignment not met)
+  - Result: No signal generated (score below threshold or RANGING — correct behavior)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PART 6 — SECONDARY OBSERVATIONS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. AlpacaBroker.place_order() result["status"] is taken from Alpaca's order status
+   field (e.g., "accepted", "pending_new"). The bot at line 955 checks:
+     if result.get("status") == "filled"
+   Alpaca returns "accepted" not "filled" for limit orders. The filled check will
+   ALWAYS be False for limit entries, meaning positions are NEVER recorded in
+   open_positions even when a signal fires. This is a second broken link.
+   Fix: also accept "accepted" and "new" as valid statuses, or switch to market
+   orders with a confirmed fill callback.
+
+2. Partial take-profit (6% target) architecture: The monitor_positions() daily bar
+   approach is sound conceptually but trade_decider only sends one-leg orders. The
+   partial exit logic at monitor_positions() [line:1093] is pure software-side
+   tracking — it never sends a real broker order to sell the partial shares.
+   This means partial exits also require a broker call implementation.
+
+3. schwab_auth error at startup ("No valid tokens. Run: python schwab_auth.py")
+   is expected in PAPER mode and safely swallowed. Not a crash risk.
+
+4. yfinance SPY earnings check produces a 404 ("No fundamentals data found").
+   EarningsChecker returns False safely — ETFs have no earnings calendar.
+   Not a bug but produces noisy error logs.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SUMMARY — WHAT WORKS / WHAT'S BROKEN
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+WORKS:
+  ✓  All module imports (after config.py fix)
+  ✓  AlpacaBroker connectivity ($100K paper account)
+  ✓  Alpaca bracket order API — accepts, creates legs, cancels
+  ✓  SwingTradingBot instantiation
+  ✓  scan_market() time gate
+  ✓  scan_symbol() technical pipeline (regime, scoring, ATR levels)
+  ✓  yfinance fallback when Schwab token absent
+  ✓  Daily circuit breaker initialization
+  ✓  trade_decider / macro_sentinel import chain
+
+BROKEN:
+  ✗  config.py line 11 — SyntaxError (FIXED in this session)
+  ✗  scan_market() calls broker.place_order() instead of place_bracket_order()
+       → stop_loss and take_profit levels are computed but never submitted
+  ✗  broker.place_order() status "accepted" != "filled" check
+       → positions are never added to open_positions dict after a signal fires
+  ✗  AlpacaBroker missing place_bracket_order() method entirely
+  ✗  monitor_positions() partial exit never sends a real sell order
+
+PRIORITY FIXES:
+  1. Add AlpacaBroker.place_bracket_order() [broker.py]
+  2. Change scan_market() line 954 to call place_bracket_order()
+  3. Change fill-check to accept "accepted"/"new" in addition to "filled"
+  4. Add broker.place_order() call in monitor_positions() for partial/full exits
+
+================================================================================

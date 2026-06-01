@@ -1,0 +1,132 @@
+================================================================================
+  BROKER ABSTRACTION SUMMARY — Batture Trading Bot
+  Generated: 2026-05-24
+  Analyst: Claude Sonnet 4.6
+================================================================================
+
+COMPILATION RESULTS
+────────────────────────────────────────────────────────────────────────────────
+  broker.py              ✅ py_compile OK
+  swing_trading_bot_v2.py ✅ py_compile OK
+  config.py              ✅ py_compile OK
+
+
+FILES CREATED
+────────────────────────────────────────────────────────────────────────────────
+
+1. C:\Users\kewjr\broker.py  (NEW — 243 lines)
+
+   BrokerMode class
+     String constants: BACKTEST, PAPER, LIVE
+
+   SimBroker class (pure in-memory, no network)
+     __init__(starting_equity=10_000.0): sets self.equity, self.positions={},
+       self.orders=[]
+     place_order(symbol, qty, side, order_type="market") -> dict
+       Logs "[SIM]", appends to self.orders, returns
+       {"id": uuid4, "status": "filled", "filled_qty": qty, "filled_avg_price": 0.0}
+     get_positions() -> dict  (returns self.positions)
+     get_account() -> dict    ({"equity": ..., "buying_power": equity*2})
+     cancel_all()             (clears self.orders)
+
+   AlpacaBroker class (Alpaca paper trading, https://paper-api.alpaca.markets)
+     __init__: reads config.ALPACA_API_KEY / ALPACA_SECRET_KEY via getattr.
+       Calls get_account() to verify connectivity; sets self.connected=False
+       with a warning if it fails (graceful no-op on missing credentials).
+     place_order(symbol, qty, side, order_type="market") -> dict
+       POST /v2/orders — returns normalised {id, status, filled_qty,
+       filled_avg_price} from Alpaca response.
+     get_positions() -> list   GET /v2/positions
+     get_account() -> dict     GET /v2/account  → {equity, buying_power}
+     cancel_all()              DELETE /v2/orders
+
+   SchwabBroker class (Schwab live account — REAL MONEY)
+     __init__: raises RuntimeError if config.TRADING_MODE != "LIVE"
+       OR if config.EXPECTED_ACCOUNT_SUFFIX is set and does not match the
+       last 4 digits of the account returned by GET /accounts.
+       Logs "*** LIVE TRADING ACTIVE ***" prominently on success.
+     Uses SchwabTokenManager (schwab_auth.py) for bearer-token auth.
+     place_order(symbol, qty, side, order_type="market") -> dict
+       POST /trader/v1/accounts/{id}/orders — simple SINGLE-leg market/limit
+       order. Returns {id, status, filled_qty, filled_avg_price} on 200/201,
+       or {status:"rejected"} on failure.
+     get_positions() -> list   GET /trader/v1/accounts/{id}/positions
+     get_account() -> dict     GET /trader/v1/accounts/{id}
+                               → {equity, buying_power} from currentBalances
+     cancel_all()              DELETE /trader/v1/accounts/{id}/orders
+
+   get_broker(starting_equity=10_000.0) factory
+     Reads config.BROKER_MODE; returns SimBroker, AlpacaBroker, or SchwabBroker.
+     Logs "Broker mode: {mode}". Defaults to SimBroker on unrecognised mode.
+
+
+FILES MODIFIED
+────────────────────────────────────────────────────────────────────────────────
+
+2. C:\Users\kewjr\config.py  (5 fields added)
+
+   ALPACA_API_KEY    = ""   — Alpaca paper-trading key
+   ALPACA_SECRET_KEY = ""   — Alpaca paper-trading secret
+   BROKER_MODE       = "PAPER"   — controls get_broker() selection
+   EXPECTED_ACCOUNT_SUFFIX = ""  — last 4 digits of live Schwab account; ""=skip
+   TRADING_MODE      = "PAPER"   — must be "LIVE" to activate SchwabBroker
+   DRY_RUN           = True      — retained for backward compat; superseded by broker
+
+   ACTION REQUIRED: Fill in ALPACA_API_KEY / ALPACA_SECRET_KEY for paper trading.
+   Set BROKER_MODE="LIVE", TRADING_MODE="LIVE", and EXPECTED_ACCOUNT_SUFFIX
+   only after thorough paper-trading validation.
+
+3. C:\Users\kewjr\swing_trading_bot_v2.py  (5 targeted edits)
+
+   a) Import line (line ~34)
+      Removed: DRY_RUN from "from config import DRY_RUN, ..."
+      Added:   "import broker"
+
+   b) SwingTradingBot.__init__ (after self.is_running = False)
+      Added:
+        self.equity = capital_per_trade
+        self.broker = broker.get_broker(starting_equity=self.equity)
+
+   c) scan_market() — account equity fetch
+      Before: equity = self.api.get_account_balance()
+      After:  equity = self.broker.get_account().get("equity", 0.0)
+
+   d) scan_market() — order placement loop
+      Before: if self.api.place_bracket_order(signal):
+      After:  result = self.broker.place_order(signal.symbol,
+                  signal.position_size, signal.action)
+              if result.get("status") == "filled":
+
+   e) SchwabAPI.place_bracket_order() — DRY_RUN block removed
+      The three-line "if DRY_RUN: … return True" guard was removed.
+      place_bracket_order() is now dead code (no longer called from scan_market),
+      but remains intact for potential direct use or future removal.
+
+
+DESIGN NOTES
+────────────────────────────────────────────────────────────────────────────────
+  • SimBroker.starting_equity is fed from self.equity = capital_per_trade (750.0
+    default). For realistic backtest, pass a proper starting capital via
+    capital_per_trade when constructing SwingTradingBot.
+  • AlpacaBroker and SchwabBroker ignore starting_equity — they read live balances
+    from the respective APIs.
+  • SchwabBroker.place_order submits a simple SINGLE-leg market/limit order,
+    replacing the complex bracket order (stops/targets are already managed in
+    software by monitor_positions). This is intentional: the bracket order was
+    redundant with the Python-side position monitoring.
+  • All broker calls that fail return a "rejected" status dict or an empty
+    list/dict — callers should check result.get("status") == "filled".
+
+
+WHAT REMAINS NOT DONE (out of scope per task specification)
+────────────────────────────────────────────────────────────────────────────────
+  • AlpacaBroker connectivity is not tested end-to-end (credentials empty).
+  • SchwabBroker not tested end-to-end (live trading disabled).
+  • No retry logic on order failures (rejected orders are logged and skipped).
+  • Partial fill handling not implemented.
+  • cancel_all is wired but not called automatically on daily halt.
+  • All prior gaps from rebuild_summary.txt remain unchanged.
+
+================================================================================
+  End of broker summary
+================================================================================

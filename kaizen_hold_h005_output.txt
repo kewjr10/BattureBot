@@ -1,0 +1,76 @@
+Downloading forex data…
+Loading OHLCV data…
+2026-05-29 19:03:43,755 [INFO] Loading 512 CSVs from C:\Users\kewjr\BattureBot\data…
+2026-05-29 19:03:51,369 [INFO] Loaded 512 tickers
+Precomputing indicators…
+2026-05-29 19:04:56,273 [INFO] Loading dividend data for 494 symbols…
+2026-05-29 19:04:56,432 [INFO]   Dividend download: 100/494
+2026-05-29 19:04:56,596 [INFO]   Dividend download: 200/494
+2026-05-29 19:04:56,778 [INFO]   Dividend download: 300/494
+2026-05-29 19:04:56,953 [INFO]   Dividend download: 400/494
+2026-05-29 19:04:57,170 [INFO] Dividend histories: 417 symbols with data
+
+PRE-CHECK: RSI at known compounders' inflection dates (must be <= 76)
+  Symbol  Date             RSI    <= 76?
+  ------  ------------  ------  --------
+  NVDA    1999-08-31      73.7      PASS
+  NFLX    2003-03-17      69.4      PASS
+  TSLA    2019-12-16      76.1      PASS
+  All known compounders PASS the 78 ceiling. Safe to proceed.
+
+Scanning MOONSHOT signals…
+
+Scanning HOLD signals — BASELINE (ATH rsi <= 85 [hard gate])…
+  BASELINE HOLD signal days: 5,751
+  ATH_BREAKOUT: 12,343  BASE_SLEEPER: 4,266
+
+Scanning HOLD signals — TEST (ATH rsi <= 78)…
+  TEST HOLD signal days: 5,503
+  ATH_BREAKOUT: 10,020  BASE_SLEEPER: 4,266
+  Filtered ATH signals (RSI 78-85 band): 2,323
+
+Building BASELINE swing calendar…
+2026-05-29 19:21:32,204 [INFO] Dividend capture signal days: 2,139
+Building TEST swing calendar…
+2026-05-29 19:23:23,764 [INFO] Dividend capture signal days: 2,139
+
+=== KAIZEN H-005 — BASELINE simulation (ATH rsi <= 85 [hard gate]) ===
+2026-05-29 19:23:23,792 [INFO]   [$    25,000] *** $     100,000 on 1994-03-31 (#13) ***
+2026-05-29 19:23:23,812 [INFO]   [$    25,000] *** $     500,000 on 1994-11-21 (#25) ***
+2026-05-29 19:23:23,812 [INFO]   [$    25,000] *** $   1,000,000 on 1994-11-21 (#25) ***
+2026-05-29 19:23:23,820 [INFO]   [$    25,000] *** $   5,000,000 on 1995-01-27 (#37) ***
+2026-05-29 19:23:25,063 [INFO]   [$    25,000] Done — 2063 trades, final $396,248,310,018,353,003,223,950,224,486,303,793,152.00
+
+=== KAIZEN H-005 — TEST simulation (ATH rsi <= 78) ===
+2026-05-29 19:23:25,089 [INFO]   [$    25,000] *** $     100,000 on 1994-05-25 (#9) ***
+2026-05-29 19:23:25,102 [INFO]   [$    25,000] *** $     500,000 on 1994-11-22 (#22) ***
+2026-05-29 19:23:25,105 [INFO]   [$    25,000] *** $   1,000,000 on 1995-01-03 (#23) ***
+2026-05-29 19:23:25,109 [INFO]   [$    25,000] *** $   5,000,000 on 1995-01-27 (#30) ***
+2026-05-29 19:23:26,380 [INFO]   [$    25,000] Done — 2145 trades, final $128,863,862,372,054,158,248,856,147,630,418,296,832.00
+
+========================================================================
+  KAIZEN H-005 -- ATH_BREAKOUT RSI Ceiling: 85 -> 78
+  Hypothesis: tighter RSI ceiling filters overbought ATH entries
+  Signal delta: 2,323 ATH signals filtered (RSI 78-85 band)
+========================================================================
+  Metric                           BASELINE         TEST      DELTA
+  ---------------------------- ------------ ------------ ----------
+  Sharpe (annual)                    0.2008       0.1867    -0.0141
+  CAGR                               956.37%       921.43%
+  Max Drawdown                        28.7%        28.7%      -0.0%
+  Win Rate (all)                      56.2%        56.8%      +0.6%
+  HOLD Win Rate                       85.5%        83.9%      -1.6%
+  HOLD_TRAIL Win Rate                 82.4%        80.5%      -1.8%
+  HOLD_TRAIL exits                       85           77         -8
+  HOLD_SPY_MACRO exits                   37           39
+  HOLD trades                           124          118         -6
+  Total trades                        2,063        2,145
+
+  KAIZEN GATE CHECK:
+  Sharpe >= baseline * 1.05 : FAIL  (need 0.2108, got 0.1867)
+  Drawdown <= baseline      : PASS  (need <= 28.7%, got 28.7%)
+  CAGR >= baseline * 0.98   : FAIL
+
+  STATUS: REJECTED
+========================================================================
+EXIT_CODE=0

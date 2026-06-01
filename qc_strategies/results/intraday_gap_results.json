@@ -1,0 +1,596 @@
+{
+  "gap0.005_exit1030_rr1.5": {
+    "params": {
+      "gap": 0.005,
+      "exit": "10:30",
+      "rr": 1.5
+    },
+    "projectId": 32302649,
+    "backtestId": "3975148f2735f747f62f4332b4861eb2",
+    "metrics": {
+      "sharpe": -0.57,
+      "psr": 1.402,
+      "cagr": -1.13,
+      "net_profit": -3.353,
+      "max_dd": 13.9,
+      "win_rate": 50.0,
+      "loss_rate": 50.0,
+      "total_trades": 4602.0,
+      "pl_ratio": 0.99,
+      "expectancy": -0.008
+    },
+    "status": "ok"
+  },
+  "gap0.003_exit1000_rr1.0": {
+    "params": {
+      "gap": 0.003,
+      "exit": "10:00",
+      "rr": 1.0
+    },
+    "projectId": 32302649,
+    "backtestId": "5c27ec5fcc70591a0e187d0c6d054197",
+    "metrics": {
+      "sharpe": -0.9,
+      "psr": 0.554,
+      "cagr": -2.152,
+      "net_profit": -6.323,
+      "max_dd": 16.6,
+      "win_rate": 50.0,
+      "loss_rate": 50.0,
+      "total_trades": 5908.0,
+      "pl_ratio": 0.98,
+      "expectancy": -0.019
+    },
+    "status": "ok"
+  },
+  "gap0.003_exit1000_rr1.5": {
+    "params": {
+      "gap": 0.003,
+      "exit": "10:00",
+      "rr": 1.5
+    },
+    "projectId": 32302649,
+    "backtestId": "0367e37ee33de5cc4ce8520640754396",
+    "metrics": {
+      "sharpe": -0.986,
+      "psr": 0.28,
+      "cagr": -3.197,
+      "net_profit": -9.293,
+      "max_dd": 18.0,
+      "win_rate": 49.0,
+      "loss_rate": 51.0,
+      "total_trades": 5908.0,
+      "pl_ratio": 0.99,
+      "expectancy": -0.028
+    },
+    "status": "ok"
+  },
+  "gap0.003_exit1000_rr2.0": {
+    "params": {
+      "gap": 0.003,
+      "exit": "10:00",
+      "rr": 2.0
+    },
+    "projectId": 32302649,
+    "backtestId": "89b234d9de8e7e5133245ba89de9adb8",
+    "metrics": {
+      "sharpe": -1.002,
+      "psr": 0.253,
+      "cagr": -3.335,
+      "net_profit": -9.682,
+      "max_dd": 18.2,
+      "win_rate": 49.0,
+      "loss_rate": 51.0,
+      "total_trades": 5908.0,
+      "pl_ratio": 0.98,
+      "expectancy": -0.029
+    },
+    "status": "ok"
+  },
+  "gap0.003_exit1030_rr1.0": {
+    "params": {
+      "gap": 0.003,
+      "exit": "10:30",
+      "rr": 1.0
+    },
+    "projectId": 32302649,
+    "backtestId": "fdbdc048e065e592d130cf17ed9eccbd",
+    "metrics": {
+      "sharpe": -0.601,
+      "psr": 1.224,
+      "cagr": -1.4,
+      "net_profit": -4.144,
+      "max_dd": 15.7,
+      "win_rate": 50.0,
+      "loss_rate": 50.0,
+      "total_trades": 5908.0,
+      "pl_ratio": 0.97,
+      "expectancy": -0.008
+    },
+    "status": "ok"
+  },
+  "gap0.003_exit1030_rr1.5": {
+    "params": {
+      "gap": 0.003,
+      "exit": "10:30",
+      "rr": 1.5
+    },
+    "projectId": 32302649,
+    "backtestId": "375ce3d3481f16cb19665724b0f4dc0f",
+    "metrics": {
+      "sharpe": -0.65,
+      "psr": 0.792,
+      "cagr": -2.514,
+      "net_profit": -7.358,
+      "max_dd": 17.0,
+      "win_rate": 49.0,
+      "loss_rate": 51.0,
+      "total_trades": 5908.0,
+      "pl_ratio": 1.02,
+      "expectancy": -0.016
+    },
+    "status": "ok"
+  },
+  "gap0.003_exit1030_rr2.0": {
+    "params": {
+      "gap": 0.003,
+      "exit": "10:30",
+      "rr": 2.0
+    },
+    "projectId": 32302649,
+    "backtestId": "b2b5df466052301f11c8c3e922f67d0e",
+    "metrics": {
+      "sharpe": -0.682,
+      "psr": 0.643,
+      "cagr": -3.026,
+      "net_profit": -8.81,
+      "max_dd": 17.3,
+      "win_rate": 49.0,
+      "loss_rate": 51.0,
+      "total_trades": 5908.0,
+      "pl_ratio": 1.01,
+      "expectancy": -0.019
+    },
+    "status": "ok"
+  },
+  "gap0.003_exit1100_rr1.0": {
+    "params": {
+      "gap": 0.003,
+      "exit": "11:00",
+      "rr": 1.0
+    },
+    "projectId": 32302649,
+    "backtestId": "be5cad152f1d7780e941cb2517f0ab99",
+    "metrics": {
+      "sharpe": -0.496,
+      "psr": 1.518,
+      "cagr": -1.13,
+      "net_profit": -3.353,
+      "max_dd": 20.8,
+      "win_rate": 51.0,
+      "loss_rate": 49.0,
+      "total_trades": 5908.0,
+      "pl_ratio": 0.96,
+      "expectancy": -0.006
+    },
+    "status": "ok"
+  },
+  "gap0.003_exit1100_rr1.5": {
+    "params": {
+      "gap": 0.003,
+      "exit": "11:00",
+      "rr": 1.5
+    },
+    "projectId": 32302649,
+    "backtestId": "9bb89af98749dd81ed6f727c07585035",
+    "metrics": {
+      "sharpe": -0.558,
+      "psr": 0.944,
+      "cagr": -2.488,
+      "net_profit": -7.285,
+      "max_dd": 23.2,
+      "win_rate": 49.0,
+      "loss_rate": 51.0,
+      "total_trades": 5908.0,
+      "pl_ratio": 1.02,
+      "expectancy": -0.014
+    },
+    "status": "ok"
+  },
+  "gap0.003_exit1100_rr2.0": {
+    "params": {
+      "gap": 0.003,
+      "exit": "11:00",
+      "rr": 2.0
+    },
+    "projectId": 32302649,
+    "backtestId": "ba9f16163e947ca8b0fce731dc7882db",
+    "metrics": {
+      "sharpe": -0.61,
+      "psr": 0.688,
+      "cagr": -3.329,
+      "net_profit": -9.664,
+      "max_dd": 23.2,
+      "win_rate": 49.0,
+      "loss_rate": 51.0,
+      "total_trades": 5908.0,
+      "pl_ratio": 1.02,
+      "expectancy": -0.019
+    },
+    "status": "ok"
+  },
+  "gap0.005_exit1000_rr1.0": {
+    "params": {
+      "gap": 0.005,
+      "exit": "10:00",
+      "rr": 1.0
+    },
+    "projectId": 32302649,
+    "backtestId": "23be06a1d616771f4717615bc29b4460",
+    "metrics": {
+      "sharpe": -0.803,
+      "psr": 1.208,
+      "cagr": -0.916,
+      "net_profit": -2.723,
+      "max_dd": 13.3,
+      "win_rate": 51.0,
+      "loss_rate": 49.0,
+      "total_trades": 4602.0,
+      "pl_ratio": 0.96,
+      "expectancy": -0.009
+    },
+    "status": "ok"
+  },
+  "gap0.005_exit1000_rr1.5": {
+    "params": {
+      "gap": 0.005,
+      "exit": "10:00",
+      "rr": 1.5
+    },
+    "projectId": 32302649,
+    "backtestId": "5fcb888daa582659045e03eec030f4c7",
+    "metrics": {
+      "sharpe": -0.862,
+      "psr": 0.784,
+      "cagr": -1.592,
+      "net_profit": -4.704,
+      "max_dd": 14.4,
+      "win_rate": 50.0,
+      "loss_rate": 50.0,
+      "total_trades": 4602.0,
+      "pl_ratio": 0.96,
+      "expectancy": -0.016
+    },
+    "status": "ok"
+  },
+  "gap0.005_exit1000_rr2.0": {
+    "params": {
+      "gap": 0.005,
+      "exit": "10:00",
+      "rr": 2.0
+    },
+    "projectId": 32302649,
+    "backtestId": "efb60e22b61876934e13036e15ea2441",
+    "metrics": {
+      "sharpe": -0.879,
+      "psr": 0.708,
+      "cagr": -1.744,
+      "net_profit": -5.146,
+      "max_dd": 14.9,
+      "win_rate": 50.0,
+      "loss_rate": 50.0,
+      "total_trades": 4602.0,
+      "pl_ratio": 0.96,
+      "expectancy": -0.017
+    },
+    "status": "ok"
+  },
+  "gap0.005_exit1030_rr1.0": {
+    "params": {
+      "gap": 0.005,
+      "exit": "10:30",
+      "rr": 1.0
+    },
+    "projectId": 32302649,
+    "backtestId": "d09b216cebff2480f120f293bc82766a",
+    "metrics": {
+      "sharpe": -0.545,
+      "psr": 1.885,
+      "cagr": -0.392,
+      "net_profit": -1.171,
+      "max_dd": 13.0,
+      "win_rate": 51.0,
+      "loss_rate": 49.0,
+      "total_trades": 4602.0,
+      "pl_ratio": 0.96,
+      "expectancy": -0.002
+    },
+    "status": "ok"
+  },
+  "gap0.005_exit1030_rr2.0": {
+    "params": {
+      "gap": 0.005,
+      "exit": "10:30",
+      "rr": 2.0
+    },
+    "projectId": 32302649,
+    "backtestId": "4e1aa8701342eded1f03c123d0127967",
+    "metrics": {
+      "sharpe": -0.579,
+      "psr": 1.306,
+      "cagr": -1.312,
+      "net_profit": -3.887,
+      "max_dd": 14.2,
+      "win_rate": 50.0,
+      "loss_rate": 50.0,
+      "total_trades": 4602.0,
+      "pl_ratio": 0.98,
+      "expectancy": -0.009
+    },
+    "status": "ok"
+  },
+  "gap0.005_exit1100_rr1.0": {
+    "params": {
+      "gap": 0.005,
+      "exit": "11:00",
+      "rr": 1.0
+    },
+    "projectId": 32302649,
+    "backtestId": "2db4bf8e9550a7a1d4018ae44abfa862",
+    "metrics": {
+      "sharpe": -0.418,
+      "psr": 2.477,
+      "cagr": 0.18,
+      "net_profit": 0.543,
+      "max_dd": 16.4,
+      "win_rate": 52.0,
+      "loss_rate": 48.0,
+      "total_trades": 4602.0,
+      "pl_ratio": 0.92,
+      "expectancy": 0.003
+    },
+    "status": "ok"
+  },
+  "gap0.005_exit1100_rr1.5": {
+    "params": {
+      "gap": 0.005,
+      "exit": "11:00",
+      "rr": 1.5
+    },
+    "projectId": 32302649,
+    "backtestId": "ad562e6177b407600157c86dbddee6c7",
+    "metrics": {
+      "sharpe": -0.472,
+      "psr": 1.648,
+      "cagr": -0.951,
+      "net_profit": -2.826,
+      "max_dd": 18.4,
+      "win_rate": 51.0,
+      "loss_rate": 49.0,
+      "total_trades": 4602.0,
+      "pl_ratio": 0.96,
+      "expectancy": -0.005
+    },
+    "status": "ok"
+  },
+  "gap0.005_exit1100_rr2.0": {
+    "params": {
+      "gap": 0.005,
+      "exit": "11:00",
+      "rr": 2.0
+    },
+    "projectId": 32302649,
+    "backtestId": "64ffe9b2c34f05083c9992f63bd9b4a0",
+    "metrics": {
+      "sharpe": -0.508,
+      "psr": 1.344,
+      "cagr": -1.5,
+      "net_profit": -4.435,
+      "max_dd": 18.9,
+      "win_rate": 51.0,
+      "loss_rate": 49.0,
+      "total_trades": 4602.0,
+      "pl_ratio": 0.95,
+      "expectancy": -0.009
+    },
+    "status": "ok"
+  },
+  "gap0.0075_exit1000_rr1.0": {
+    "params": {
+      "gap": 0.0075,
+      "exit": "10:00",
+      "rr": 1.0
+    },
+    "projectId": 32302649,
+    "backtestId": "fc720d66dd80816896c7992a87d985dd",
+    "metrics": {
+      "sharpe": -0.883,
+      "psr": 1.487,
+      "cagr": -0.491,
+      "net_profit": -1.466,
+      "max_dd": 12.0,
+      "win_rate": 51.0,
+      "loss_rate": 49.0,
+      "total_trades": 3372.0,
+      "pl_ratio": 0.94,
+      "expectancy": -0.005
+    },
+    "status": "ok"
+  },
+  "gap0.0075_exit1000_rr1.5": {
+    "params": {
+      "gap": 0.0075,
+      "exit": "10:00",
+      "rr": 1.5
+    },
+    "projectId": 32302649,
+    "backtestId": "b4e465c52e9e4ec89324461fa319ebd2",
+    "metrics": {
+      "sharpe": -0.949,
+      "psr": 0.952,
+      "cagr": -1.105,
+      "net_profit": -3.281,
+      "max_dd": 13.3,
+      "win_rate": 51.0,
+      "loss_rate": 49.0,
+      "total_trades": 3372.0,
+      "pl_ratio": 0.94,
+      "expectancy": -0.014
+    },
+    "status": "ok"
+  },
+  "gap0.0075_exit1000_rr2.0": {
+    "params": {
+      "gap": 0.0075,
+      "exit": "10:00",
+      "rr": 2.0
+    },
+    "projectId": 32302649,
+    "backtestId": "ca4fa818aaf90a4b34b3c08e7ed445f9",
+    "metrics": {
+      "sharpe": -0.981,
+      "psr": 0.798,
+      "cagr": -1.331,
+      "net_profit": -3.941,
+      "max_dd": 14.0,
+      "win_rate": 51.0,
+      "loss_rate": 49.0,
+      "total_trades": 3372.0,
+      "pl_ratio": 0.93,
+      "expectancy": -0.017
+    },
+    "status": "ok"
+  },
+  "gap0.0075_exit1030_rr1.0": {
+    "params": {
+      "gap": 0.0075,
+      "exit": "10:30",
+      "rr": 1.0
+    },
+    "projectId": 32302649,
+    "backtestId": "33f2c3c567f0e06953744e43054e80b3",
+    "metrics": {
+      "sharpe": -0.512,
+      "psr": 3.202,
+      "cagr": 0.782,
+      "net_profit": 2.365,
+      "max_dd": 10.6,
+      "win_rate": 52.0,
+      "loss_rate": 48.0,
+      "total_trades": 3372.0,
+      "pl_ratio": 0.93,
+      "expectancy": 0.009
+    },
+    "status": "ok"
+  },
+  "gap0.0075_exit1030_rr1.5": {
+    "params": {
+      "gap": 0.0075,
+      "exit": "10:30",
+      "rr": 1.5
+    },
+    "projectId": 32302649,
+    "backtestId": "5ab7040b8819148249f761e8a42e005c",
+    "metrics": {
+      "sharpe": -0.534,
+      "psr": 2.352,
+      "cagr": 0.135,
+      "net_profit": 0.407,
+      "max_dd": 10.9,
+      "win_rate": 52.0,
+      "loss_rate": 48.0,
+      "total_trades": 3372.0,
+      "pl_ratio": 0.95,
+      "expectancy": 0.003
+    },
+    "status": "ok"
+  },
+  "gap0.0075_exit1030_rr2.0": {
+    "params": {
+      "gap": 0.0075,
+      "exit": "10:30",
+      "rr": 2.0
+    },
+    "projectId": 32302649,
+    "backtestId": "acc1dce13769e633adf61df6efd680cd",
+    "metrics": {
+      "sharpe": -0.527,
+      "psr": 2.361,
+      "cagr": 0.146,
+      "net_profit": 0.438,
+      "max_dd": 11.1,
+      "win_rate": 51.0,
+      "loss_rate": 49.0,
+      "total_trades": 3372.0,
+      "pl_ratio": 0.95,
+      "expectancy": 0.003
+    },
+    "status": "ok"
+  },
+  "gap0.0075_exit1100_rr1.0": {
+    "params": {
+      "gap": 0.0075,
+      "exit": "11:00",
+      "rr": 1.0
+    },
+    "projectId": 32302649,
+    "backtestId": "5a07d94856b11591050e76b194815185",
+    "metrics": {
+      "sharpe": -0.315,
+      "psr": 5.106,
+      "cagr": 2.054,
+      "net_profit": 6.293,
+      "max_dd": 13.8,
+      "win_rate": 54.0,
+      "loss_rate": 46.0,
+      "total_trades": 3372.0,
+      "pl_ratio": 0.89,
+      "expectancy": 0.019
+    },
+    "status": "ok"
+  },
+  "gap0.0075_exit1100_rr1.5": {
+    "params": {
+      "gap": 0.0075,
+      "exit": "11:00",
+      "rr": 1.5
+    },
+    "projectId": 32302649,
+    "backtestId": "e74b978bd9c10c33fa85259df44d281f",
+    "metrics": {
+      "sharpe": -0.376,
+      "psr": 3.364,
+      "cagr": 1.011,
+      "net_profit": 3.067,
+      "max_dd": 15.3,
+      "win_rate": 53.0,
+      "loss_rate": 47.0,
+      "total_trades": 3372.0,
+      "pl_ratio": 0.91,
+      "expectancy": 0.01
+    },
+    "status": "ok"
+  },
+  "gap0.0075_exit1100_rr2.0": {
+    "params": {
+      "gap": 0.0075,
+      "exit": "11:00",
+      "rr": 2.0
+    },
+    "projectId": 32302649,
+    "backtestId": "4e216847c02f86574cbad19d1788da58",
+    "metrics": {
+      "sharpe": null,
+      "psr": null,
+      "cagr": null,
+      "net_profit": null,
+      "max_dd": null,
+      "win_rate": null,
+      "loss_rate": null,
+      "total_trades": null,
+      "pl_ratio": null,
+      "expectancy": null
+    },
+    "status": "ok"
+  }
+}

@@ -1,0 +1,35 @@
+Startup Test Results — 2026-05-24 12:15 ET
+==========================================
+
+Task 1: Import Verification
+---------------------------
+Command: python -c "import swing_trading_bot_v2, macro_sentinel, trade_decider, broker, notifier, daily_review, config"
+
+Missing dependency found: anthropic
+  Fix applied: pip install anthropic
+  Result: All imports resolved successfully (exit 0, no errors)
+
+Task 2: Paper Trading Bot Startup
+----------------------------------
+Command: python swing_trading_bot_v2.py (run 15s, then killed)
+
+Startup log (stderr):
+  [INFO]  Broker mode: PAPER                                ✅
+  [INFO]  Alpaca connected — equity: 100000.0               ✅  (connects + prints equity)
+  [INFO]  === Swing Trading Bot v2 Starting ===
+  [INFO]  Schwab auth skipped (BROKER_MODE=PAPER)
+  [INFO]  Bot running. Scheduled scans at 10:00, 11:30, 14:00 ET.
+  [INFO]  Watchlist: ['SPY', 'AAPL', 'MSFT', 'GOOGL']
+
+Startup error fixed:
+  Problem: run() called self.api.authenticate() (Schwab) unconditionally,
+           causing immediate exit in PAPER mode (no Schwab tokens configured).
+  Fix:     swing_trading_bot_v2.py — added BROKER_MODE to config import;
+           wrapped Schwab authenticate() call in `if BROKER_MODE == "LIVE":`
+           so PAPER/BACKTEST modes skip it entirely.
+
+All checks passed:
+  [✅] Logs "Broker mode: PAPER"
+  [✅] Connects to Alpaca paper endpoint
+  [✅] Prints account equity ($100,000.00)
+  [✅] Enters scheduler loop without errors
