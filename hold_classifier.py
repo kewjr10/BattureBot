@@ -5,11 +5,12 @@ hold_classifier.py
 is_hold_candidate(): identifies generational winner inflection points.
 
 Two sub-patterns detected from inflection analysis:
-  A) ATH Breakout  — price at/near ATH, days-since-ATH < 100, RSI 65-76
-  B) Base Sleeper  — long consolidation (500+ days from ATH), reclaiming 52wH,
-                     high volume (3x+), lower RSI (55-70)
+  A) ATH Breakout  — price within 2% of ATH (no days_ath restriction), RSI 60-85,
+                     vol_ratio >= 1.8x
+  B) Base Sleeper  — long consolidation (400+ days from ATH), still > 10% below ATH,
+                     reclaiming 52wH (within 3%), vol_ratio >= 2.0x, RSI 52-85
 
-Both require: ADX 25-40, +DI > -DI by 12+, within 3% of 52-week high.
+Both require: ADX 25-50, +DI > -DI by 12+, within 4% of 52-week high, RSI 50-85.
 """
 
 import numpy as np

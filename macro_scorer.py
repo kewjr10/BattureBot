@@ -600,6 +600,37 @@ def check_ceasefire_score(thesis_key: str, *, force_refresh: bool = False) -> Di
     return result
 
 
+_SPR_SOUR_CACHE_PATH = os.path.join(_REPO_ROOT, "data", "spr_sour_signal_cache.json")
+_SPR_SOUR_CACHE_TTL = 86_400  # 24 hours
+
+
+def _fetch_spr_sour_runway() -> Tuple[Optional[dict], bool]:
+    """
+    Fetch SPR sour crude runway from data_sources/spr_sour_signal.py.
+    Returns (runway_dict, ok). Caches result at _SPR_SOUR_CACHE_PATH for 24h.
+    Runway dict keys: runway_days, sour_total_mb, sour_usable_mb, alert, warning, confidence, ...
+    """
+    cached = _generic_cache_get(_SPR_SOUR_CACHE_PATH, _SPR_SOUR_CACHE_TTL)
+    if cached is not None:
+        return cached, True
+    try:
+        import importlib.util, sys as _sys
+        spec = importlib.util.spec_from_file_location(
+            "spr_sour_signal",
+            os.path.join(_REPO_ROOT, "data_sources", "spr_sour_signal.py"),
+        )
+        if spec is None or spec.loader is None:
+            raise ImportError("Could not locate data_sources/spr_sour_signal.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+        runway = mod.compute_sour_runway()
+        _generic_cache_set(_SPR_SOUR_CACHE_PATH, runway)
+        return runway, True
+    except Exception as e:
+        logger.warning(f"SPR sour runway fetch failed: {e}")
+        return None, False
+
+
 def _evaluate_criterion(criterion: dict, overrides: Dict[str, Any], fetch_cache: Dict[str, Any]) -> Dict[str, Any]:
     name = criterion["name"]
     weight = float(criterion["weight"])
@@ -687,6 +718,25 @@ def _evaluate_criterion(criterion: dict, overrides: Dict[str, Any], fetch_cache:
         if not ok or payload is None:
             out["error"] = "maritime-insurance fetch failed"; return out
         out["passed"] = not bool(payload.get("premium_collapsing"))
+
+    elif source == "spr:sour_runway":
+        # SPR sour crude runway tracker (data_sources/spr_sour_signal.py)
+        # Both spr_sour_runway_imminent (< 90d) and spr_sour_runway_warning (< 180d)
+        # share the same data fetch; criterion name controls the threshold.
+        runway, ok = fetch_cache.setdefault("spr:sour_runway", _fetch_spr_sour_runway())
+        out["value"] = runway
+        if not ok or runway is None:
+            out["error"] = "SPR sour runway fetch failed"; return out
+        runway_days = runway.get("runway_days")
+        if runway_days is None:
+            out["error"] = "runway_days not in SPR data"; return out
+        if name == "spr_sour_runway_imminent":
+            out["passed"] = int(runway_days) < 90
+        elif name == "spr_sour_runway_warning":
+            out["passed"] = int(runway_days) < 180
+        else:
+            # Generic: fire on alert flag
+            out["passed"] = bool(runway.get("alert", False))
 
     else:
         out["error"] = f"unknown fetch_source: {source}"

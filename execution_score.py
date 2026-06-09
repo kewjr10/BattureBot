@@ -40,9 +40,6 @@ KNOWN_CIKS: Dict[str, str] = {
 # {ticker: {str(year): float score 0-1}}
 _cache: Dict[str, Dict[str, float]] = {}
 
-# Tracks trades blocked per ticker this run
-blocks: Dict[str, int] = {}
-
 
 def load():
     global _cache
@@ -229,10 +226,6 @@ def summary(as_of: Optional[date] = None) -> str:
         bump = execution_threshold_bump(ticker, as_of)
         yr_range = f"{min(_cache[ticker])}-{max(_cache[ticker])}" if _cache[ticker] else "n/a"
         lines.append(f"  {ticker:<6}  score={sc:.3f}  bump=+{bump:.2f}  years={yr_range}")
-    if blocks:
-        lines.append("Trades blocked this run by execution filter:")
-        for tk, n in sorted(blocks.items()):
-            lines.append(f"    {tk}: {n}")
     return "\n".join(lines)
 
 

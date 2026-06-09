@@ -46,6 +46,29 @@ logger = logging.getLogger(__name__)
 TRADE_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "trade_log.jsonl")
 REVIEW_DIR     = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 
+# Daily review is routine descriptive analysis — Sonnet is adequate and far
+# cheaper. Reserve Opus for a materially bad day worth a deeper post-mortem:
+# real losses whose aggregate P&L is worse than REVIEW_OPUS_LOSS_PNL. This is
+# the historical source of off-hours Opus spend (was hardcoded to Opus for
+# every review).
+REVIEW_MODEL_ROUTINE = "claude-sonnet-4-6"
+REVIEW_MODEL_OPUS    = "claude-opus-4-6"
+REVIEW_OPUS_LOSS_PNL = -500.0   # total losing-trade P&L below this escalates
+
+
+def select_review_model(loss_analysis: dict) -> str:
+    """Choose the model for the daily-review commentary.
+
+    Opus only when the day had actual losses AND their aggregate P&L is worse
+    than REVIEW_OPUS_LOSS_PNL; otherwise Sonnet. loss_analysis is the dict
+    returned by analyze_losses (total_losses, total_loss_pnl, ...).
+    """
+    costly_day = (
+        loss_analysis.get("total_losses", 0) > 0
+        and loss_analysis.get("total_loss_pnl", 0.0) < REVIEW_OPUS_LOSS_PNL
+    )
+    return REVIEW_MODEL_OPUS if costly_day else REVIEW_MODEL_ROUTINE
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 1. Load
@@ -115,6 +138,7 @@ def analyze_losses(trades: List[dict]) -> dict:
 
     return {
         "total_losses": len(losses),
+        "total_loss_pnl": sum(t.get("pnl", 0.0) for t in losses),
         "by_exit_reason": {k: len(v) for k, v in by_exit_reason.items()},
         "by_regime": regime_summary,
         "signal_loss_freq": dict(sorted(signal_loss_freq.items(), key=lambda x: -x[1])),
@@ -386,9 +410,15 @@ def run_daily_review() -> None:
         )
     else:
         client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        review_model = select_review_model(loss_analysis)
+        logger.info(
+            f"Daily review model: {review_model} "
+            f"(losses={loss_analysis.get('total_losses', 0)}, "
+            f"loss_pnl={loss_analysis.get('total_loss_pnl', 0.0):.2f})"
+        )
         try:
             response = client.messages.create(
-                model="claude-opus-4-6",
+                model=review_model,
                 max_tokens=2048,
                 messages=[{"role": "user", "content": prompt}],
             )

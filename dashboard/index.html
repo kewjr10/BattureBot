@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BattureBot</title>
+<style>
+/* ═══════════════════════════════════════════════════
+   TOKENS — match monitor.html terminal palette
+═══════════════════════════════════════════════════ */
+:root {
+  --bg:       #0a0a0f;
+  --surface:  #0d0d14;
+  --surface2: #111118;
+  --border:   #1a1f2e;
+  --border2:  #252b3d;
+  --text:     #e8e8f0;
+  --text2:    #a8b0c0;
+  --muted:    #4a5568;
+  --green:    #00ff88;
+  --red:      #ff3b3b;
+  --blue:     #00d4ff;
+  --gold:     #ffb800;
+  --mono: 'JetBrains Mono','SF Mono','Consolas','Courier New',monospace;
+}
+
+/* ═══════════════════════════════════════════════════
+   BASE
+═══════════════════════════════════════════════════ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  /* terminal grid texture */
+  background-image:
+    linear-gradient(rgba(26,31,46,.45) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(26,31,46,.45) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+/* scanline */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(0deg,
+    rgba(0,0,0,0) 0, rgba(0,0,0,0) 2px, rgba(0,0,0,.07) 3px);
+  opacity: .5;
+}
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+/* ═══════════════════════════════════════════════════
+   LAYOUT
+═══════════════════════════════════════════════════ */
+#app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px 16px 36px;
+  gap: 14px;
+}
+
+/* ═══════════════════════════════════════════════════
+   HEADER
+═══════════════════════════════════════════════════ */
+.header {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.brand-block { display: flex; flex-direction: column; gap: 5px; }
+.brand-name {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  color: var(--blue);
+  text-shadow: 0 0 14px rgba(0,212,255,.35);
+}
+.layers { display: flex; gap: 4px; }
+.lchip {
+  font-size: 7px; font-weight: 700; letter-spacing: 1px;
+  padding: 1px 5px; border-radius: 3px;
+  border: 1px solid var(--border2); color: var(--text2);
+}
+.lchip.s { border-color: #10464f; color: var(--blue); }
+.lchip.h { border-color: #3d4a1f; color: #c8e06a; }
+.lchip.m { border-color: #4a2f0a; color: var(--gold); }
+
+.bot-pill {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 5px;
+  border: 1px solid var(--border2);
+  font-size: 10px; font-weight: 700; letter-spacing: 1px;
+  transition: color .3s, border-color .3s;
+}
+.bot-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  transition: background .3s, box-shadow .3s;
+}
+.bot-pill.running  { color: var(--green); border-color: #0c5b3a; }
+.bot-pill.running .bot-dot { background: var(--green); box-shadow: 0 0 5px var(--green); animation: blink 2s infinite; }
+.bot-pill.stopped  { color: var(--red);   border-color: #5b1414; }
+.bot-pill.stopped .bot-dot { background: var(--red); box-shadow: 0 0 5px var(--red); }
+.bot-pill.unknown  { color: var(--gold);  border-color: #5b4514; }
+.bot-pill.unknown .bot-dot { background: var(--gold); box-shadow: 0 0 5px var(--gold); animation: blink 2s infinite; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.25} }
+
+/* ═══════════════════════════════════════════════════
+   DIAL
+═══════════════════════════════════════════════════ */
+.dial-wrap {
+  position: relative;
+  width: 280px;
+  height: 280px;
+  flex-shrink: 0;
+}
+.dial-svg {
+  width: 100%; height: 100%;
+  transform: rotate(-90deg);          /* start arc at 12 o'clock */
+  overflow: visible;
+}
+.ring-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 14;
+}
+.ring-arc {
+  fill: none;
+  stroke-width: 14;
+  stroke-linecap: round;
+  transition:
+    stroke-dashoffset 1.4s cubic-bezier(.4,0,.2,1),
+    stroke .5s ease;
+  /* circumference set inline on element */
+}
+.ring-arc.profit {
+  stroke: var(--green);
+  filter: drop-shadow(0 0 7px rgba(0,255,136,.55));
+}
+.ring-arc.loss {
+  stroke: var(--red);
+  filter: drop-shadow(0 0 7px rgba(255,59,59,.55));
+}
+.ring-arc.neutral {
+  stroke: var(--muted);
+  filter: none;
+}
+
+/* hub overlay (div over SVG) */
+.hub {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.hub::before {
+  content: "";
+  position: absolute;
+  width: 206px; height: 206px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 40% 35%, var(--surface2) 0%, var(--surface) 100%);
+  transition: border-color .5s, box-shadow .5s;
+}
+.hub.profit::before {
+  border-color: rgba(0,255,136,.18);
+  box-shadow: 0 0 32px rgba(0,255,136,.08), inset 0 0 22px rgba(0,255,136,.04);
+}
+.hub.loss::before {
+  border-color: rgba(255,59,59,.18);
+  box-shadow: 0 0 32px rgba(255,59,59,.08), inset 0 0 22px rgba(255,59,59,.04);
+}
+.hub-inner {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.hub-lbl {
+  font-size: 8px;
+  letter-spacing: 2.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.hub-eq {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -1px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition: color .5s;
+}
+.hub-eq.profit { color: var(--green); text-shadow: 0 0 18px rgba(0,255,136,.3); }
+.hub-eq.loss   { color: var(--red);   text-shadow: 0 0 18px rgba(255,59,59,.3); }
+.hub-eq.neutral { color: var(--text); }
+.hub-pnl {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -.3px;
+  font-variant-numeric: tabular-nums;
+  transition: color .5s;
+}
+.hub-pnl.profit { color: var(--green); }
+.hub-pnl.loss   { color: var(--red); }
+.hub-pnl.neutral { color: var(--muted); }
+.hub-pct {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  transition: color .5s;
+}
+.hub-pct.profit { color: rgba(0,255,136,.72); }
+.hub-pct.loss   { color: rgba(255,59,59,.72); }
+.hub-pct.neutral { color: var(--muted); }
+
+/* ═══════════════════════════════════════════════════
+   ACCOUNT TOGGLE BUTTONS
+═══════════════════════════════════════════════════ */
+.toggles {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  max-width: 440px;
+}
+.acct-btn {
+  flex: 1;
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  padding: 11px 13px;
+  cursor: pointer;
+  font-family: var(--mono);
+  color: var(--text);
+  text-align: left;
+  transition: border-color .2s, background .2s, box-shadow .2s;
+}
+.acct-btn:hover {
+  border-color: var(--blue);
+  box-shadow: 0 0 10px rgba(0,212,255,.08);
+}
+.acct-btn.open {
+  border-color: var(--blue);
+  background: rgba(0,212,255,.04);
+  box-shadow: 0 0 14px rgba(0,212,255,.1);
+}
+.acct-row1 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.acct-lbl {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--blue);
+  text-transform: uppercase;
+}
+.acct-chevron {
+  font-size: 9px;
+  color: var(--muted);
+  transition: transform .2s;
+  line-height: 1;
+}
+.acct-btn.open .acct-chevron { transform: rotate(180deg); }
+.acct-eq {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  margin-bottom: 3px;
+}
+.acct-pnl {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: color .4s;
+}
+.acct-pnl.profit { color: var(--green); }
+.acct-pnl.loss   { color: var(--red); }
+.acct-pnl.neutral { color: var(--muted); }
+
+/* ═══════════════════════════════════════════════════
+   POSITIONS PANEL (CSS grid height collapse)
+═══════════════════════════════════════════════════ */
+.pos-panel {
+  width: 100%;
+  max-width: 440px;
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows .32s cubic-bezier(.4,0,.2,1);
+  margin-top: -4px; /* close gap while collapsed */
+}
+.pos-panel.open {
+  grid-template-rows: 1fr;
+  margin-top: 0;
+}
+.pos-panel-inner { overflow: hidden; min-height: 0; }
+
+.pos-box {
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 4px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+.pos-head {
+  position: sticky; top: 0; z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 13px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface2);
+}
+.pos-head-lbl {
+  font-size: 9px; font-weight: 700; letter-spacing: 2px;
+  color: var(--text2); text-transform: uppercase;
+}
+.pos-head-cnt {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-list { padding: 6px; display: flex; flex-direction: column; gap: 5px; }
+.pos-empty {
+  padding: 18px; text-align: center;
+  color: var(--muted); font-size: 10px;
+  letter-spacing: 2px; text-transform: uppercase;
+}
+.pos-card {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  transition: border-color .15s;
+}
+.pos-card:hover { border-color: var(--border2); }
+.pos-sym {
+  font-size: 13px; font-weight: 700;
+  color: var(--gold); letter-spacing: .3px;
+}
+.pos-meta {
+  font-size: 10px; color: var(--muted);
+  margin-top: 2px; letter-spacing: .3px;
+}
+.pos-right { text-align: right; flex-shrink: 0; }
+.pos-upl {
+  font-size: 14px; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pos-upl.profit { color: var(--green); }
+.pos-upl.loss   { color: var(--red); }
+.pos-upl.neutral { color: var(--muted); }
+.pos-pct {
+  font-size: 10px; margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.pos-pct.profit { color: rgba(0,255,136,.7); }
+.pos-pct.loss   { color: rgba(255,59,59,.7); }
+.pos-pct.neutral { color: var(--muted); }
+
+/* ═══════════════════════════════════════════════════
+   FOOTER (fixed)
+═══════════════════════════════════════════════════ */
+.footer {
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 14px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  font-size: 9px;
+  color: var(--muted);
+  letter-spacing: .5px;
+  height: 24px;
+  z-index: 200;
+}
+.f-left { display: flex; align-items: center; gap: 7px; }
+.conn-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%; flex-shrink: 0;
+}
+.conn-dot.ok    { background: var(--green); box-shadow: 0 0 5px var(--green); animation: blink 2s infinite; }
+.conn-dot.stale { background: var(--gold);  box-shadow: 0 0 5px var(--gold); }
+.conn-dot.error { background: var(--red);   box-shadow: 0 0 5px var(--red); }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ══ HEADER ══ -->
+  <header class="header">
+    <div class="brand-block">
+      <div class="brand-name">BATTUREBOT</div>
+      <div class="layers">
+        <span class="lchip s">SWING</span>
+        <span class="lchip h">HOLD</span>
+        <span class="lchip m">MOONSHOT</span>
+      </div>
+    </div>
+    <div class="bot-pill unknown" id="botPill">
+      <span class="bot-dot"></span>
+      <span id="botTxt">UNKNOWN</span>
+    </div>
+  </header>
+
+  <!-- ══ DIAL ══ -->
+  <!-- circumference = 2π × 120 ≈ 753.98; ring fills from 12 o'clock clockwise -->
+  <div class="dial-wrap">
+    <svg class="dial-svg" viewBox="0 0 280 280" xmlns="http://www.w3.org/2000/svg">
+      <!-- track (full circle, dim) -->
+      <circle class="ring-track" cx="140" cy="140" r="120"/>
+      <!-- animated arc; stroke-dashoffset controlled by JS -->
+      <circle class="ring-arc neutral" id="ringArc"
+        cx="140" cy="140" r="120"
+        stroke-dasharray="753.98 753.98"
+        stroke-dashoffset="753.98"/>
+      <!-- 12 o'clock tick mark -->
+      <line x1="140" y1="13" x2="140" y2="26" stroke="#252b3d" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>
+    <!-- Center hub text (not inside the rotated SVG) -->
+    <div class="hub neutral" id="hub">
+      <div class="hub-inner">
+        <span class="hub-lbl">TOTAL EQUITY</span>
+        <span class="hub-eq neutral" id="hubEq">—</span>
+        <span class="hub-pnl neutral" id="hubPnl">—</span>
+        <span class="hub-pct neutral" id="hubPct">—</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ ACCOUNT TOGGLES ══ -->
+  <div class="toggles">
+    <button class="acct-btn" id="btnAlpaca" onclick="togglePanel('alpaca')">
+      <div class="acct-row1">
+        <span class="acct-lbl">ALPACA</span>
+        <span class="acct-chevron">▼</span>
+      </div>
+      <div class="acct-eq" id="alpacaEq">—</div>
+      <div class="acct-pnl neutral" id="alpacaPnl">—</div>
+    </button>
+    <button class="acct-btn" id="btnOanda" onclick="togglePanel('oanda')">
+      <div class="acct-row1">
+        <span class="acct-lbl">OANDA</span>
+        <span class="acct-chevron">▼</span>
+      </div>
+      <div class="acct-eq" id="oandaEq">—</div>
+      <div class="acct-pnl neutral" id="oandaPnl">—</div>
+    </button>
+  </div>
+
+  <!-- ══ POSITIONS PANELS ══ -->
+  <div class="pos-panel" id="panelAlpaca">
+    <div class="pos-panel-inner">
+      <div class="pos-box">
+        <div class="pos-head">
+          <span class="pos-head-lbl">ALPACA · Open Positions</span>
+          <span class="pos-head-cnt" id="alpacaCnt">—</span>
+        </div>
+        <div id="alpacaPosList" class="pos-list">
+          <div class="pos-empty">NO OPEN POSITIONS</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="pos-panel" id="panelOanda">
+    <div class="pos-panel-inner">
+      <div class="pos-box">
+        <div class="pos-head">
+          <span class="pos-head-lbl">OANDA · Open Positions</span>
+          <span class="pos-head-cnt" id="oandaCnt">—</span>
+        </div>
+        <div id="oandaPosList" class="pos-list">
+          <div class="pos-empty">NO OPEN POSITIONS</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /app -->
+
+<!-- ══ FOOTER ══ -->
+<footer class="footer">
+  <div class="f-left">
+    <span class="conn-dot error" id="connDot"></span>
+    <span id="connTxt">connecting…</span>
+  </div>
+  <span id="footerTs">—</span>
+</footer>
+
+<script>
+/* ═══════════════════════════════════════════════════
+   CONFIG
+═══════════════════════════════════════════════════ */
+const SERVER   = 'http://127.0.0.1:7731';
+const POLL_MS  = 30_000;
+const STALE_MS = 90_000;
+const CIRC     = 2 * Math.PI * 120;  // ≈ 753.98
+const MAX_PCT  = 5.0;                 // 5 % day gain/loss = full ring
+
+/* ═══════════════════════════════════════════════════
+   STATE
+═══════════════════════════════════════════════════ */
+let lastFetch  = 0;
+const panels   = {};   // { alpaca: bool, oanda: bool }
+
+/* ═══════════════════════════════════════════════════
+   FORMAT HELPERS
+═══════════════════════════════════════════════════ */
+function $k(n) {
+  if (n == null || isNaN(n)) return '—';
+  const a = Math.abs(n);
+  if (a >= 1e6) return '$' + (n / 1e6).toFixed(3) + 'M';
+  if (a >= 1e3) return '$' + (n / 1e3).toFixed(2) + 'K';
+  return '$' + n.toFixed(2);
+}
+function signed$(n) {
+  if (n == null || isNaN(n)) return '—';
+  const s = n >= 0 ? '+' : '−';
+  const a = Math.abs(n);
+  if (a >= 1e6) return s + '$' + (a / 1e6).toFixed(2) + 'M';
+  if (a >= 1e4) return s + '$' + (a / 1e3).toFixed(1) + 'K';
+  return s + '$' + a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function signedPct(n) {
+  if (n == null || isNaN(n)) return '—';
+  return (n >= 0 ? '+' : '−') + Math.abs(n).toFixed(2) + '%';
+}
+function cls(n)  { return n > 0 ? 'profit' : n < 0 ? 'loss' : 'neutral'; }
+function esc(s)  { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+/* ═══════════════════════════════════════════════════
+   DIAL RING
+═══════════════════════════════════════════════════ */
+function setRing(pnlPct, state) {
+  const arc = document.getElementById('ringArc');
+  const pct = Math.min(1, Math.abs(pnlPct || 0) / MAX_PCT);
+  arc.style.strokeDashoffset = CIRC * (1 - pct);
+  arc.className = 'ring-arc ' + state;
+}
+
+/* ═══════════════════════════════════════════════════
+   HUB TEXT
+═══════════════════════════════════════════════════ */
+function setHub(eq, pnl, pnlPct, state) {
+  document.getElementById('hub').className    = 'hub ' + state;
+  const eqEl  = document.getElementById('hubEq');
+  const pnlEl = document.getElementById('hubPnl');
+  const pctEl = document.getElementById('hubPct');
+  eqEl.textContent  = $k(eq);
+  pnlEl.textContent = signed$(pnl);
+  pctEl.textContent = signedPct(pnlPct);
+  eqEl.className  = 'hub-eq '  + state;
+  pnlEl.className = 'hub-pnl ' + state;
+  pctEl.className = 'hub-pct ' + state;
+}
+
+/* ═══════════════════════════════════════════════════
+   TOGGLE PANELS
+═══════════════════════════════════════════════════ */
+function togglePanel(acct) {
+  const cap   = acct[0].toUpperCase() + acct.slice(1);
+  const panel = document.getElementById('panel' + cap);
+  const btn   = document.getElementById('btn'   + cap);
+  panels[acct] = !panels[acct];
+  panel.classList.toggle('open', panels[acct]);
+  btn.classList.toggle('open',   panels[acct]);
+}
+
+/* ═══════════════════════════════════════════════════
+   POSITION CARD LIST
+═══════════════════════════════════════════════════ */
+function renderPosList(listId, cntId, positions, error, notCfg) {
+  const list = document.getElementById(listId);
+  const cnt  = document.getElementById(cntId);
+  if (notCfg) {
+    cnt.textContent  = 'not configured';
+    list.innerHTML   = '<div class="pos-empty">CREDENTIALS NOT SET</div>';
+    return;
+  }
+  if (error) {
+    cnt.textContent  = 'broker error';
+    list.innerHTML   = '<div class="pos-empty">BROKER UNREACHABLE</div>';
+    return;
+  }
+  const pos = positions || [];
+  cnt.textContent = pos.length + (pos.length === 1 ? ' position' : ' positions');
+  if (!pos.length) {
+    list.innerHTML = '<div class="pos-empty">FLAT · NO OPEN POSITIONS</div>';
+    return;
+  }
+  list.innerHTML = pos.map(p => {
+    // widget_server uses unrealized_pnl; fetch_dashboard_data uses unrealized_pl
+    const upl    = +(p.unrealized_pnl ?? p.unrealized_pl ?? 0);
+    const uplPct = +(p.unrealized_pct ?? 0);
+    const s      = cls(upl);
+    const side   = (p.side || 'long').toUpperCase();
+    return `<div class="pos-card">
+      <div>
+        <div class="pos-sym">${esc(p.display || p.symbol)}</div>
+        <div class="pos-meta">${esc(side)} · ${esc(p.qty)}</div>
+      </div>
+      <div class="pos-right">
+        <div class="pos-upl ${s}">${signed$(upl)}</div>
+        <div class="pos-pct ${s}">${signedPct(uplPct)}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+/* ═══════════════════════════════════════════════════
+   RENDER (handles both widget_server.py and
+            fetch_dashboard_data.py shapes)
+═══════════════════════════════════════════════════ */
+function render(d) {
+  /* ── combined equity / P&L ── */
+  const alpEq   = +(d.account?.equity ?? 0);
+  // OANDA equity: widget_server puts it at d.oanda.equity;
+  // fetch_dashboard_data puts it at d.oanda.account.equity
+  const oanEq   = d.oanda?.configured
+    ? +(d.oanda?.equity ?? d.oanda?.account?.equity ?? 0)
+    : 0;
+  const totalEq = alpEq + oanEq;
+  const dayPnl  = +(d.account?.day_pnl  ?? d.totals?.day_pnl  ?? 0);
+  const dayPct  = +(d.account?.day_pnl_pct ?? d.totals?.day_pnl_pct ?? 0);
+  const state   = cls(dayPnl);
+
+  /* ── dial + hub ── */
+  setRing(dayPct, state);
+  setHub(totalEq, dayPnl, dayPct, state);
+
+  /* ── bot status ── */
+  const botRun = d.health?.bot_running;
+  const botSt  = d.bot?.status
+    ?? (botRun === true ? 'RUNNING' : botRun === false ? 'STOPPED' : 'UNKNOWN');
+  const pill = document.getElementById('botPill');
+  pill.className = 'bot-pill ' + botSt.toLowerCase();
+  document.getElementById('botTxt').textContent = 'BOT ' + botSt;
+
+  /* ── Alpaca toggle ── */
+  document.getElementById('alpacaEq').textContent  = $k(alpEq);
+  const apEl = document.getElementById('alpacaPnl');
+  apEl.textContent = signed$(dayPnl) + '  ' + signedPct(dayPct);
+  apEl.className   = 'acct-pnl ' + state;
+
+  /* ── OANDA toggle ── */
+  const oanCfg = d.oanda?.configured ?? false;
+  const oanErr = d.oanda?.error ?? null;
+  // OANDA P&L: day_pnl (usually null for practice) → sum unrealized_pl from positions
+  const oanPnlRaw = d.oanda?.day_pnl
+    ?? d.oanda?.account?.day_pnl
+    ?? d.oanda?.unrealized_pl
+    ?? (d.oanda?.positions || [])
+         .reduce((s, p) => s + +(p.unrealized_pnl ?? p.unrealized_pl ?? 0), 0);
+  const oanPnlState = oanErr ? 'loss' : cls(oanPnlRaw);
+
+  document.getElementById('oandaEq').textContent = !oanCfg  ? 'Not configured'
+    : oanErr ? 'Error'
+    : $k(oanEq);
+  const opEl = document.getElementById('oandaPnl');
+  if (!oanCfg)       { opEl.textContent = '—';                opEl.className = 'acct-pnl neutral'; }
+  else if (oanErr)   { opEl.textContent = 'connection error'; opEl.className = 'acct-pnl loss';    }
+  else               { opEl.textContent = signed$(oanPnlRaw); opEl.className = 'acct-pnl ' + oanPnlState; }
+
+  /* ── positions ── */
+  renderPosList('alpacaPosList', 'alpacaCnt', d.positions || [], !!d.pos_error, false);
+  renderPosList('oandaPosList',  'oandaCnt',  d.oanda?.positions || [], false, !oanCfg);
+
+  /* ── footer timestamp ── */
+  document.getElementById('footerTs').textContent =
+    (d.ts || '').slice(0, 19).replace('T', ' ') || '—';
+}
+
+/* ═══════════════════════════════════════════════════
+   DATA LOADING
+   · http mode → GET /data from widget_server.py
+   · file:// mode → <script> JSONP from BattureData.js
+═══════════════════════════════════════════════════ */
+const IS_FILE = location.protocol === 'file:';
+
+/* JSONP callback invoked by BattureData.js */
+window.__battureUpdate = (d) => {
+  render(d);
+  lastFetch = Date.now();
+  setConn('ok');
+};
+
+async function fetchHTTP() {
+  try {
+    const r = await fetch(`${SERVER}/data?period=today`, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    render(d);
+    lastFetch = Date.now();
+    setConn('ok');
+  } catch (e) {
+    setConn('error', e.message);
+  }
+}
+
+function fetchFile() {
+  const old = document.getElementById('__bdata');
+  if (old) old.remove();
+  const s = document.createElement('script');
+  s.id  = '__bdata';
+  s.src = 'BattureData.js?t=' + Date.now();
+  s.onerror = () => setConn('error', 'BattureData.js missing — run fetch_dashboard_data.py');
+  document.head.appendChild(s);
+}
+
+function load() { IS_FILE ? fetchFile() : fetchHTTP(); }
+
+function setConn(kind, msg) {
+  const dot = document.getElementById('connDot');
+  const txt = document.getElementById('connTxt');
+  dot.className = 'conn-dot ' + kind;
+  txt.textContent =
+    kind === 'ok'    ? 'LIVE · 30s auto-refresh'  :
+    kind === 'stale' ? 'STALE · data aging'        :
+                       'OFFLINE · ' + (msg || 'check widget_server.py');
+}
+
+/* stale-data watchdog */
+setInterval(() => {
+  if (lastFetch && Date.now() - lastFetch > STALE_MS) setConn('stale');
+}, 15_000);
+
+/* keyboard R = manual refresh */
+addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') load(); });
+
+/* boot */
+load();
+setInterval(load, POLL_MS);
+</script>
+</body>
+</html>

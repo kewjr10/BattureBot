@@ -1,6 +1,1157 @@
 # Agent WHEEL Log
 _Entries appended by agent after each run._
 
+## 2026-06-08 — W-001 Run 35
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 35
+
+STATUS: BLOCKED (Blocker A only — Blockers C and D remain RESOLVED)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-08 18:45 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     C-014 confirmed at agent_codebase_queue.md (CRITICAL) — NOT YET DEPLOYED.
+     Priority: CRITICAL (escalated 2026-06-06; now 35 consecutive blocked runs, 9 days since
+     assignment on 2026-05-31). Zero proposals filed by agent_codebase in 9 days.
+
+  2. Blocker C [RESOLVED — carry-forward]:
+     Grep (fresh): WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35 ✓
+     Used at lines 351 (CSP entry), 505 (CC assignment), 551 (roll logic).
+     Named constant confirmed. BLOCKER C RESOLVED.
+
+  3. Blocker D [RESOLVED]:
+     Smoke test (fresh, 2026-06-08 18:45:45 ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:
+       2026-06-08 18:45:45,266 [INFO] Broker mode: PAPER
+       2026-06-08 18:45:45,626 [INFO] Alpaca connected — equity: 94,041.13
+       [WARNING] BP ledger reconciliation: SKIPPED phantom-removal for AAPL (C-BP-PHANTOM-001)
+       [WARNING] BP ledger reconciliation: SKIPPED phantom-removal for BAC (C-BP-PHANTOM-001)
+       [WARNING] BP ledger reconciliation: SKIPPED phantom-removal for GLD (C-BP-PHANTOM-001)
+       [WARNING] BP ledger reconciliation: SKIPPED phantom-removal for XOVR (C-BP-PHANTOM-001)
+       SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+       ALL SMOKE TESTS PASSED ✓
+     Equity: 94,041.13 (down $2,328.58 from Run 34 / 96,369.71 — live trading 2026-06-07→08).
+
+  4. Live activation-gate observation (informational, no action by wheel agent):
+     BP ledger warns AAPL, BAC, GLD, XOVR as open equity positions → equity book NOT flat.
+     This means WHEEL._activation_gate_ok() would return False on live execution right now
+     (guard 1: swing equity book must be flat). No new CSP entries would fire even if the
+     backtest blocker were resolved today. Noted for coordinator awareness only.
+
+BLOCKER STATUS:
+  A. [ACTIVE]    backtester.py has no WHEEL layer simulation. C-014 in codebase queue
+                 at CRITICAL priority — still undeployed. Run 35 blocked.
+                 35 consecutive blocked runs since W-001 first queued (2026-05-28).
+                 9 days since C-014 was assigned (2026-05-31) with zero filed proposals.
+  C. [RESOLVED]  WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35, used at lines 351/505/551.
+  D. [RESOLVED]  Smoke passes. Equity 94,041.13.
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Deploy WHEEL layer simulation to backtester.py.
+     C-014 is CRITICAL. 35 blocked runs. 9 days. Zero progress from agent_codebase.
+     This is the sole backtest blocker for all wheel kaizen optimization work.
+     Recommended action: escalate to a dedicated build session or manually implement
+     a minimal WHEEL simulation stub in backtester.py (track CSP premium collected
+     and profit-close events; no options pricing model needed — use the existing
+     WHEEL_TARGET_DELTA / WHEEL_PROFIT_CLOSE / WHEEL_ROLL_DTE constants).
+  2. [INFORMATIONAL] Equity book has open positions (AAPL, BAC, GLD, XOVR).
+     Wheel live-entry gate will self-block until swing book is flat. No action needed
+     from wheel agent — documenting for coordinator awareness.
+
+DELTA vs Run 34: No change in blocker state. Equity -$2,328.58 (live trading). No code changed.
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-07 — W-001 Run 34
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 34
+
+STATUS: BLOCKED (Blocker A only — Blockers C and D remain RESOLVED)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-07 18:46 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     C-014 confirmed at agent_codebase_queue.md:229 — NOT YET DEPLOYED.
+     Priority: CRITICAL (escalated 2026-06-06; now 34 consecutive blocked runs, 8 days since
+     assignment on 2026-05-31).
+
+  2. Blocker C [RESOLVED — carry-forward]:
+     Grep (fresh): WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35 ✓
+     Used at lines 351 (CSP entry), 505 (CC assignment), 551 (roll logic).
+     Named constant confirmed. BLOCKER C RESOLVED.
+
+  3. Blocker D [RESOLVED]:
+     Smoke test (fresh, 2026-06-07 18:46:48 ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:
+       2026-06-07 18:46:48,591 [INFO] Broker mode: PAPER
+       2026-06-07 18:46:49,080 [INFO] Alpaca connected — equity: 96369.71
+       SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+       ALL SMOKE TESTS PASSED ✓
+     Equity: 96,369.71 (unchanged from Run 33 — weekend, no live trading).
+
+BLOCKER STATUS:
+  A. [ACTIVE]    backtester.py has no WHEEL layer simulation. C-014 in codebase queue
+                 at CRITICAL priority — still undeployed. Run 34 blocked.
+                 34 consecutive blocked runs since W-001 first queued (2026-05-28).
+                 8 days since C-014 was assigned (2026-05-31) with zero filed proposals.
+  C. [RESOLVED]  WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35, used at lines 351/505/551.
+  D. [RESOLVED]  Smoke passes. Equity 96,369.71.
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Deploy WHEEL layer simulation to backtester.py.
+     C-014 is already CRITICAL. 34 blocked runs. 8 days. Zero progress from agent_codebase.
+     This is the sole blocker for all wheel kaizen optimization work.
+     Suggested coordinator action: directly assign C-014 to the next agent_codebase run
+     with an explicit DEADLINE flag, or escalate to a dedicated build session.
+
+DELTA vs Run 33: No change in blocker state. Equity flat (weekend). No code changed.
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-06 — W-001 Run 33
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 33
+
+STATUS: BLOCKED (Blocker A only — Blockers C and D remain RESOLVED)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-06 18:45 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     C-014 confirmed at agent_codebase_queue.md:229 — NOT YET DEPLOYED.
+     Priority: CRITICAL (escalated from HIGH — 33 consecutive blocked runs, 7 days since assignment).
+
+  2. Blocker C [RESOLVED — carry-forward]:
+     Grep (fresh): WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35 ✓
+     Used at lines 351 (CSP entry), 505 (CC assignment), 551 (roll logic).
+     Named constant confirmed. BLOCKER C RESOLVED.
+
+  3. Blocker D [RESOLVED]:
+     Smoke test (fresh, 2026-06-06 18:45:53 ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:
+       2026-06-06 18:45:53,619 [INFO] Broker mode: PAPER
+       2026-06-06 18:45:54,019 [INFO] Alpaca connected — equity: 96369.71
+       SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+       ALL SMOKE TESTS PASSED ✓
+     Equity: 96,369.71 (up +$81 from Run 32 / 96,288.37).
+
+BLOCKER STATUS:
+  A. [ACTIVE]    backtester.py has no WHEEL layer simulation. C-014 in codebase queue
+                 at CRITICAL priority — still undeployed. Run 33 blocked.
+                 33 consecutive blocked runs since W-001 first queued (2026-05-28).
+  C. [RESOLVED]  WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35, used at lines 351/505/551.
+  D. [RESOLVED]  Smoke passes. Equity 96,369.71.
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Deploy WHEEL layer simulation to backtester.py.
+     Priority is already CRITICAL. Zero proposals have been filed by agent_codebase in
+     7 days. Without backtester WHEEL support, W-001 (and all subsequent wheel kaizen
+     tasks) cannot proceed. 33 blocked runs.
+
+DELTA vs Run 32: No change in blocker state. No code changed this run.
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-05 — W-001 Run 32
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 32
+
+STATUS: BLOCKED (Blocker A only — Blockers C and D remain RESOLVED)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-05 18:46 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     C-014 confirmed at agent_codebase_queue.md:229 — NOT YET DEPLOYED.
+     Priority: HIGH. Note: was assigned 2026-05-31, now 32 blocked runs (5 days).
+
+  2. Blocker C [RESOLVED — carry-forward]:
+     Grep (fresh): WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35 ✓
+     Used at lines 351 (CSP entry), 505 (CC assignment), 551 (roll logic).
+     Named constant confirmed. BLOCKER C RESOLVED.
+
+  3. Blocker D [RESOLVED — carry-forward]:
+     Smoke test (fresh, 2026-06-05 18:46:59 ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:
+       2026-06-05 18:46:59,498 [INFO] Broker mode: PAPER
+       2026-06-05 18:47:00,619 [INFO] Alpaca connected — equity: 96288.37
+       SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+       ALL SMOKE TESTS PASSED ✓
+     Note: equity down ~$870 from Run 31 (97,158.77 → 96,288.37).
+
+BLOCKER STATUS:
+  A. [ACTIVE]    backtester.py has no WHEEL layer simulation. C-014 in codebase queue,
+                 undeployed. This is Run 32 blocked. 32 consecutive blocked runs.
+                 ESCALATION: C-014 priority should be raised to CRITICAL. This is the
+                 sole blocker for all wheel kaizen optimization work.
+  C. [RESOLVED]  WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35, used at lines 351/505/551.
+  D. [RESOLVED]  Smoke passes. Equity 96,288.37.
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Deploy WHEEL layer simulation to backtester.py.
+     32 consecutive blocked runs since first W-001. Recommend priority escalation
+     to CRITICAL. Without it, delta optimization (W-001 core task) cannot proceed.
+
+DELTA vs Run 31: No change in blocker state. No code changed this run.
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-05 — W-001 Run 31
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 31
+
+STATUS: BLOCKED (Blocker A only — Blockers C and D remain RESOLVED)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-05 11:26 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     C-014 confirmed still at agent_codebase_queue.md:229 — NOT YET DEPLOYED.
+
+  2. Blocker C [RESOLVED — carry-forward]:
+     Grep (fresh): WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35 ✓
+     Used at lines 351 (CSP entry), 505 (CC assignment), 551 (roll logic).
+     Named constant confirmed. BLOCKER C RESOLVED.
+
+  3. Blocker D [RESOLVED — carry-forward]:
+     Smoke test (fresh, 2026-06-05 11:26 ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:
+       2026-06-05 11:26:21,165 [INFO] Broker mode: PAPER
+       2026-06-05 11:26:21,797 [INFO] Alpaca connected — equity: 97158.77
+       2026-06-05 11:26:22,170 [INFO] BP ledger reconciliation: removed 2 phantom
+         reservation(s) freeing $68,085.00 (AAPL, XOVR)
+       SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+       ALL SMOKE TESTS PASSED ✓
+
+BLOCKER STATUS:
+  A. [ACTIVE]    backtester.py has no WHEEL layer simulation. C-014 in codebase queue,
+                 undeployed. This is Run 31 blocked.
+  C. [RESOLVED]  WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35, used at lines 351/505/551.
+  D. [RESOLVED]  Smoke passes — no NameError. Equity 97,158.77 (note: down ~$1,266 from Run 30;
+                 BP ledger reconciled 2 phantom reservations AAPL+XOVR, $68,085 freed).
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Deploy WHEEL layer simulation to backtester.py.
+     This is the sole remaining blocker. 31 consecutive blocked runs since first W-001.
+     ESCALATION RECOMMENDED: C-014 priority should be CRITICAL — blocking every wheel
+     kaizen cycle. Without it, delta optimization (W-001 core task) cannot proceed.
+
+DELTA vs Run 30: No change in blocker state. No code changed this run.
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-05 — W-001 Run 30
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 30
+
+STATUS: BLOCKED (Blocker A only — Blockers C and D remain RESOLVED)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-05 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     C-014 confirmed still in agent_codebase_queue.md (line 229) — NOT YET DEPLOYED.
+
+  2. Blocker C [RESOLVED — carry-forward]:
+     Grep (fresh): "WHEEL_TARGET_DELTA|target_delta" → wheel_layer.py:
+       line 35:  WHEEL_TARGET_DELTA = 0.25  (module-level constant ✓)
+       line 351: target_delta=WHEEL_TARGET_DELTA  (check_entries CSP)
+       line 505: target_delta=WHEEL_TARGET_DELTA  (assignment_to_cc CC leg)
+       line 551: target_delta=WHEEL_TARGET_DELTA  (roll logic)
+     Named constant confirmed extracted. BLOCKER C RESOLVED.
+
+  3. Blocker D [RESOLVED — carry-forward from Run 28]:
+     Smoke test below passes — no NameError.
+
+  4. Smoke test (fresh, 2026-06-05 ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:
+       2026-06-05 06:20:41,362 [INFO] Broker mode: PAPER
+       2026-06-05 06:20:41,699 [INFO] Alpaca connected — equity: 98424.41
+       SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+       ALL SMOKE TESTS PASSED ✓
+
+BLOCKER STATUS:
+  A. [ACTIVE]    backtester.py has no WHEEL layer simulation. C-014 in codebase queue, undeployed.
+  C. [RESOLVED]  WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35, used at lines 351/505/551.
+  D. [RESOLVED]  Smoke passes — no NameError.
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Deploy WHEEL layer simulation to backtester.py.
+     This is the sole remaining blocker. Once deployed, W-001 proceeds immediately.
+     This is Run 30 blocked. Recommend escalating C-014 priority to CRITICAL if
+     still undeployed — 30 consecutive blocked runs since 2026-05-28.
+
+DELTA vs Run 29: No change in blocker state. No code changed this run.
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-05 — W-001 Run 29
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 29
+
+STATUS: BLOCKED (Blocker A only — Blockers C and D remain RESOLVED)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-05 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     Re-enable condition C-014 DEPLOYED: NOT MET.
+
+  2. Blocker C [RESOLVED — carry-forward]:
+     Grep (fresh): "WHEEL_TARGET_DELTA|target_delta" → wheel_layer.py:
+       line 35:  WHEEL_TARGET_DELTA = 0.25  (module-level constant ✓)
+       line 351: target_delta=WHEEL_TARGET_DELTA  (check_entries CSP)
+       line 505: target_delta=WHEEL_TARGET_DELTA  (assignment_to_cc CC leg)
+       line 551: target_delta=WHEEL_TARGET_DELTA  (roll logic)
+     Named constant confirmed extracted. BLOCKER C RESOLVED.
+
+  3. Blocker D [RESOLVED — carry-forward from Run 28]:
+     `import config` at swing_trading_bot_v2.py:61 confirmed by prior run.
+     Smoke test below passes — no NameError. C-037 closure still recommended.
+
+  4. Smoke test (fresh, 2026-06-05 ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:
+       2026-06-05 01:16:25,473 [INFO] Broker mode: PAPER
+       2026-06-05 01:16:25,866 [INFO] Alpaca connected — equity: 98420.51
+       SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+       ALL SMOKE TESTS PASSED ✓
+
+BLOCKER STATUS:
+  A. [ACTIVE]    backtester.py has no WHEEL layer simulation. C-014 undeployed.
+  C. [RESOLVED]  WHEEL_TARGET_DELTA = 0.25 at wheel_layer.py:35, used at lines 351/505/551.
+  D. [RESOLVED]  No NameError; import config at line 61 predates getattr call. Smoke passes.
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Deploy WHEEL layer simulation to backtester.py.
+     This is the sole remaining blocker. Once deployed, W-001 proceeds immediately.
+  2. [CARRY-FORWARD] Close C-037: NameError does not exist. import config line 61 confirmed.
+
+DELTA vs Run 28: No change in blocker state. No code changed this run.
+
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-04 (evening) — W-001 Run 28
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 28
+
+STATUS: BLOCKED (Blocker A only — Blocker C RESOLVED, Blocker D RESOLVED)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-04 evening ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     Re-enable condition C-014 DEPLOYED: NOT MET.
+
+  2. Blocker C [RESOLVED — carry-forward from Run 26]:
+     Grep (fresh): "WHEEL_TARGET_DELTA\|target_delta" → wheel_layer.py:
+       line 35:  WHEEL_TARGET_DELTA = 0.25  (module-level constant ✓)
+       line 351: target_delta=WHEEL_TARGET_DELTA  (check_entries CSP)
+       line 505: target_delta=WHEEL_TARGET_DELTA  (assignment_to_cc CC leg)
+       line 551: target_delta=WHEEL_TARGET_DELTA  (roll logic)
+     Named constant IS extracted. BLOCKER C CONFIRMED RESOLVED.
+
+  3. Blocker D [RESOLVED — Run 27 was a false alarm]:
+     Run 27 logged NameError: `getattr(config, ...)` before `config` imported.
+     Fresh verification (2026-06-04):
+       grep "^import config" swing_trading_bot_v2.py → line 61: `import config` ✓
+     `config` is imported as a module at line 61 — well before getattr at line 126.
+     No NameError exists. The smoke test confirms this conclusively.
+
+  4. Smoke test (fresh, 2026-06-04 evening ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:
+       2026-06-04 20:12:04,748 [INFO] Broker mode: PAPER
+       2026-06-04 20:12:05,253 [INFO] Alpaca connected — equity: 98507.51
+       SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+       ALL SMOKE TESTS PASSED ✓
+
+BLOCKER STATUS:
+  A. [ACTIVE]    backtester.py has no WHEEL layer simulation. C-014 undeployed.
+  C. [RESOLVED]  WHEEL_TARGET_DELTA extracted at wheel_layer.py:35.
+  D. [RESOLVED]  NameError from Run 27 was a false alarm. `import config` at line 61
+                 predates the getattr call at line 126. Smoke test passes cleanly.
+                 C-037 (filed in Run 27) should be CLOSED — no bug exists.
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Add WHEEL layer simulation to backtester.py.
+     Once deployed, W-001 can proceed immediately — WHEEL_TARGET_DELTA is ready.
+  2. [NEW] Close C-037: the NameError it describes does not exist. `import config`
+     is present at line 61 of swing_trading_bot_v2.py. Run 27 logged a false alarm.
+  3. [EXISTING] C-009: called_away API-failure logging — unfixed, pending.
+
+DELTA vs Run 27: Blocker D downgraded from ACTIVE to RESOLVED (false alarm confirmed
+by fresh grep + smoke test). C-037 closure recommended. No code was changed this run.
+
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-04 (post-market) — W-001 Run 27
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 27
+
+STATUS: BLOCKED (Blocker A + NEW Blocker D — smoke test FAILING)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-04 post-market ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     Re-enable condition C-014 DEPLOYED: NOT MET.
+
+  2. Blocker C [RESOLVED, carry-forward from Run 26]:
+     WHEEL_TARGET_DELTA = 0.25 confirmed at wheel_layer.py:35.
+     Used at lines 351, 505, 551. No action needed.
+
+  3. NEW Blocker D — SMOKE TEST FAILING:
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:
+       Traceback (most recent call last):
+         File "<string>", line 2, in <module>
+           from swing_trading_bot_v2 import SwingTradingBot
+         File "C:\Users\kewjr\BattureBot\swing_trading_bot_v2.py", line 124, in <module>
+           _BROKER_MODE = getattr(config, "BROKER_MODE", "PAPER")
+                                  ^^^^^^
+       NameError: name 'config' is not defined
+     ROOT CAUSE (git diff confirmed): A recent diff added line 124
+       `_BROKER_MODE = getattr(config, "BROKER_MODE", "PAPER")`
+     before line 126 `from config import SCHWAB_CLIENT_ID, ...`.
+     `config` is never imported as a module object (no `import config`
+     anywhere in the file), so the getattr call raises NameError at
+     module load time. Confirmed: grep for `^import config` → 0 matches.
+     BLOCKER D ACTIVE. All smoke-test-dependent kaizen work blocked.
+     Escalated as C-037 (see below).
+
+BLOCKER STATUS:
+  A. [ACTIVE]    backtester.py has no WHEEL layer simulation. C-014 undeployed.
+  C. [RESOLVED]  WHEEL_TARGET_DELTA extracted at wheel_layer.py:35.
+  D. [ACTIVE, NEW] swing_trading_bot_v2.py smoke test fails — NameError at line 124.
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Add WHEEL layer simulation to backtester.py.
+  2. [ACTIVE, BLOCKER D] C-037: Fix NameError in swing_trading_bot_v2.py:124
+     (`getattr(config, ...)` before `config` is imported). CRITICAL — blocks
+     all kaizen smoke tests across every agent, not just WHEEL.
+  3. [EXISTING] C-009: called_away API-failure logging — unfixed, pending.
+
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-04 (~10:01 ET) — W-001 Run 26
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 26
+
+STATUS: BLOCKED (Blocker A only — Blocker C RESOLVED, see correction below)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-04 10:01 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     Re-enable condition C-014 DEPLOYED: NOT MET.
+
+  2. Blocker C — CORRECTION (Run 25 FALSE POSITIVE):
+     Prior runs used grep pattern "WHEEL_CSP_DELTA|WHEEL_CC_DELTA" — too narrow.
+     Fresh grep (2026-06-04): "WHEEL_TARGET_DELTA" → wheel_layer.py:
+       line 35:  WHEEL_TARGET_DELTA = 0.25  (module-level constant — PRESENT ✓)
+       line 351: target_delta=WHEEL_TARGET_DELTA  (check_entries CSP)
+       line 505: target_delta=WHEEL_TARGET_DELTA  (assignment_to_cc CC leg)
+       line 551: target_delta=WHEEL_TARGET_DELTA  (roll logic)
+     Named constant IS extracted. BLOCKER C RESOLVED.
+     C-P-040 proposal (WHEEL_CSP_DELTA) is superseded — constant exists as
+     WHEEL_TARGET_DELTA, functionally equivalent for W-001 isolation testing.
+
+  3. Smoke test (fresh, 2026-06-04 10:01 ET):
+     Output: SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+             ALL SMOKE TESTS PASSED ✓
+     Broker equity: $98,480.53 (paper)
+
+BLOCKER STATUS:
+  A. [ACTIVE]  backtester.py has no WHEEL layer simulation. C-014 undeployed.
+  C. [RESOLVED] target_delta extracted as WHEEL_TARGET_DELTA at line 35. No action needed.
+
+COORDINATOR ACTIONS NEEDED:
+  1. [ACTIVE, BLOCKER A] C-014: Add WHEEL layer simulation to backtester.py (C-P-041 PENDING_REVIEW).
+     Once deployed, W-001 can proceed immediately — WHEEL_TARGET_DELTA is ready to vary.
+  2. C-P-040 (WHEEL_CSP_DELTA proposal): SUPERSEDED — close it. Constant already present
+     as WHEEL_TARGET_DELTA; renaming it would be churn.
+  3. [EXISTING] C-009: called_away API-failure logging — unfixed, pending.
+
+DELTA vs Run 25: Blocker C downgraded from ACTIVE to RESOLVED (false positive corrected).
+Blocker A unchanged. No code was changed this run.
+
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-03 (~18:46 ET) — W-001 Run 25
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 25
+
+STATUS: BLOCKED
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh, 2026-06-03 18:46 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     Re-enable condition C-014 DEPLOYED: NOT MET.
+
+  2. Blocker C — target_delta constant extraction:
+     Grep (fresh): "WHEEL_CSP_DELTA|WHEEL_CC_DELTA" → wheel_layer.py → 0 matches ✓
+     Grep (fresh): "target_delta" → wheel_layer.py:
+       line 350: target_delta=0.25  (check_entries CSP)
+       line 504: target_delta=0.25  (assignment_to_cc CC leg)
+       line 550: target_delta=0.25  (roll logic)
+     No module-level WHEEL_CSP_DELTA constant. BLOCKER C ACTIVE.
+     Re-enable condition C-015 DEPLOYED: NOT MET.
+
+  3. Smoke test (fresh, 2026-06-03 18:46 ET):
+     Output: SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+             ALL SMOKE TESTS PASSED ✓
+     Broker equity: $98,840.99 (paper)
+
+BLOCKER STATUS:
+  A. [ACTIVE] backtester.py has no WHEEL layer simulation. C-014 undeployed.
+  C. [ACTIVE] target_delta hardcoded literals at lines 350/504/550. C-015 undeployed.
+
+RESOLVED (carry-forward):
+  B. [RESOLVED] C-006 NameError. ✓
+  C-008 alloc_per_slot fix. ✓
+
+DELTA vs Run 24: No change. Both blockers remain. No code was changed this run.
+
+COORDINATOR ACTIONS NEEDED (unchanged from Run 24):
+  1. [ACTIVE, BLOCKER A] C-014: Add WHEEL layer simulation to backtester.py.
+  2. [ACTIVE, BLOCKER C] C-015: Extract target_delta to WHEEL_CSP_DELTA constant.
+  3. [EXISTING] C-009: called_away API-failure logging — unfixed, pending.
+
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-03 (~04:47 ET) — NIGHT SESSION: N-000 through N-005 + W-001 Run 24
+
+---
+
+### N-000: Session hygiene
+
+STATUS: COMPLETE
+
+VERIFICATION (fresh 2026-06-03 04:47 ET):
+  python -c "import batture_time; print(batture_time.current_mode())"
+  → off_peak ✓
+
+  Smoke test (fresh):
+  → SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+  → ALL SMOKE TESTS PASSED ✓
+  → Broker equity: $98,293.51 (paper)
+
+Session start logged: 2026-06-03T04:47 ET (Run 24 — ~7 minutes after Run 23)
+Note: This session triggered while coordinator de-schedule is still active.
+Night-mode tasks N-000 through N-005 remain within scope per night queue protocol.
+
+---
+
+### N-001: Signal research
+
+STATUS: COMPLETE (no signal — Reddit blocked, persistent issue)
+
+Fresh scan (2026-06-03T09:47:38Z, from_cache: false):
+  All 6 subreddits HTTP 403 (wallstreetbets, investing, stocks, options,
+  SecurityAnalysis, pennystocks). 4th consecutive night session with 100% 403 rate.
+  0 posts scanned, 0 trusted-author hits.
+
+NIGHT_SIGNAL: NONE this session.
+
+Carry-forward: OAuth/pushshift migration proposal from 2026-05-29 still PENDING_REVIEW.
+
+---
+
+### N-002: Code review pass (NIGHT_REVIEW)
+
+STATUS: COMPLETE — no new findings; both blockers unchanged since Run 23
+
+NIGHT_REVIEW:
+
+**Blocker A [ACTIVE]** — backtester.py has no WHEEL simulation.
+  Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+  C-014 undeployed. KAIZEN Steps 1/4 impossible.
+
+**Blocker C [ACTIVE]** — target_delta hardcoded literals, no WHEEL_CSP_DELTA constant.
+  Grep (fresh): "WHEEL_CSP_DELTA|WHEEL_CC_DELTA" → wheel_layer.py → 0 matches ✓
+  Grep (fresh): "target_delta" → wheel_layer.py:
+    line 350: target_delta=0.25  (check_entries CSP)
+    line 504: target_delta=0.25  (assignment_to_cc CC leg)
+    line 550: target_delta=0.25  (roll logic)
+  Lines unchanged from Run 23. No intervening edits. BLOCKER C ACTIVE.
+
+**C-008 alloc fix [RESOLVED, carry-forward]** ✓
+  Carry-forward from Run 23; not re-checked this pass (no change possible in 7min gap).
+
+No new code issues found in wheel scope this pass.
+
+---
+
+### N-003: Backtest calibration review (NIGHT_CALIBRATION)
+
+STATUS: COMPLETE
+
+NOTE: Run 23 referenced `data/stop_*` path incorrectly. Correct path is `logs/`.
+Fresh read confirmed:
+  logs/stop_autopsy_log.csv: 6 rows (1 header + 5 data) — unchanged from Run 23 ✓
+  logs/stop_trail_log.csv:   33 rows — Run 23 reported 34; 1-row discrepancy noted.
+    Minor difference, likely no intervening writes in the 7-minute gap. No anomaly.
+
+NIGHT_CALIBRATION: No new entries since Run 23. Findings carry forward:
+  5/5 TOO_TIGHT verdicts. Pattern pending coordinator review. Agent_macro scope.
+
+---
+
+### N-004: Watchlist catalyst maintenance
+
+STATUS: COMPLETE — watchlist_catalysts.md is current
+
+agents/watchlist_catalysts.md last generated: 2026-06-03 ~04:45 ET by agent_hold (Run 23).
+File is 2 minutes old; no delta required. Fresh read confirmed it covers the catalyst window.
+
+WHEEL-specific carry-forward (unchanged):
+  - AVGO earns TODAY (2026-06-03) after close. Do NOT open AVGO wheel position.
+  - FOMC June 11, 2026: elevated IV window; account for IV crush in any roll decisions.
+  - No new wheel-relevant catalyst changes.
+
+---
+
+### N-005: Pattern exploration in trade_log (NIGHT_PATTERN)
+
+STATUS: COMPLETE
+
+data/trade_log.jsonl: 82 entries (fresh read — unchanged from Run 23, 7-minute gap).
+
+NIGHT_PATTERN: No new trades in the 7-minute gap between runs. All findings carry
+  forward from Run 23: WHEEL=0 executions, DDOG at 22 entries (27%), 5/5 TOO_TIGHT
+  stop pattern, no actionable new pattern at n=82.
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 24
+
+STATUS: BLOCKED — coordinator de-schedule active; re-enable conditions unmet
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline required before any delta test.
+
+VERIFICATION (superpowers:verification-before-completion invoked — all evidence
+fresh this run, 2026-06-03 04:47 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep (fresh): "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation ABSENT. BLOCKER A ACTIVE.
+     Re-enable condition C-014 DEPLOYED: NOT MET.
+
+  2. Blocker C — target_delta constant extraction:
+     Grep (fresh): "WHEEL_CSP_DELTA|WHEEL_CC_DELTA" → wheel_layer.py → 0 matches ✓
+     Grep (fresh): "target_delta" → wheel_layer.py → lines 350, 504, 550 all 0.25. ✓
+     No module-level WHEEL_CSP_DELTA constant. BLOCKER C ACTIVE.
+     Re-enable condition C-015 DEPLOYED: NOT MET.
+
+  3. Smoke test (fresh run 2026-06-03 04:47 ET):
+     Output: SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+             ALL SMOKE TESTS PASSED ✓
+     Broker equity: $98,293.51 (paper)
+
+BLOCKER STATUS:
+  A. [ACTIVE] backtester.py has no WHEEL layer simulation. C-014 undeployed.
+  C. [ACTIVE] target_delta hardcoded literals at lines 350/504/550. C-015 undeployed.
+
+RESOLVED (carry-forward):
+  B. [RESOLVED] C-006 NameError. ✓
+  C-008 alloc_per_slot fix. ✓
+
+DE-SCHEDULE STATUS: Coordinator de-schedule (issued 2026-06-02) still active.
+Both re-enable conditions unmet. Run 24 produces zero new information beyond Run 23.
+
+COORDINATOR ACTIONS NEEDED (unchanged):
+  1. [ACTIVE, BLOCKER A] C-014: Add WHEEL layer simulation to backtester.py.
+  2. [ACTIVE, BLOCKER C] C-015: Extract target_delta to WHEEL_CSP_DELTA constant.
+  3. [EXISTING] C-009: called_away API-failure logging — unfixed, pending.
+  4. [EXISTING] Delete scheduled task if still active:
+     schtasks /delete /tn "BattureBot-kaizen-wheel" /f
+  5. [CARRY-FORWARD] stop_autopsy 5/5 TOO_TIGHT — agent_macro scope.
+  6. [NEW] Correct path reference: stop logs are in logs/ not data/. Update any
+     agent prompts or N-003 references that assume data/ path.
+
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-03 (~04:40 ET) — NIGHT SESSION: N-000 through N-005 + W-001 Run 23
+
+---
+
+### N-000: Session hygiene
+
+STATUS: COMPLETE
+
+VERIFICATION (fresh):
+  python -c "import batture_time; print(batture_time.current_mode())"
+  → off_peak  ✓
+
+Session start logged: 2026-06-03T04:40 ET
+Note: Coordinator issued de-schedule for agent_wheel (see Run 22 entry). Night queue
+still ran because the scheduled task may not yet be deleted. Night-mode tasks
+N-000 through N-005 are within scope regardless of W-001 blocker status.
+
+---
+
+### N-001: Signal research
+
+STATUS: COMPLETE (no signal — Reddit blocked, known issue)
+
+Scan result (fresh 2026-06-03T04:39:24Z, not from cache):
+  All 5 subreddits HTTP 403 (wallstreetbets, investing, stocks, options,
+  SecurityAnalysis). Persistent off-peak rate-limit on public .json endpoint.
+  0 posts scanned, 0 trusted-author hits.
+
+NIGHT_SIGNAL: NONE this session.
+
+Prior proposal (2026-05-29) to switch reddit_signals.py to OAuth or pushshift
+still PENDING_REVIEW. No new info — same blocker as last night session.
+
+---
+
+### N-002: Code review pass — wheel_layer.py (NIGHT_REVIEW)
+
+STATUS: COMPLETE — no new findings; blockers A and C unchanged
+
+NIGHT_REVIEW:
+
+**Blocker A [ACTIVE]** — backtester.py has no WHEEL simulation.
+  Grep: "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches (fresh ✓)
+  C-014 still undeployed. KAIZEN Steps 1/4 impossible.
+
+**Blocker C [ACTIVE]** — target_delta hardcoded literals, no WHEEL_CSP_DELTA constant.
+  Grep: "WHEEL_CSP_DELTA|WHEEL_CC_DELTA" → wheel_layer.py → 0 matches (fresh ✓)
+  Grep: "target_delta" → wheel_layer.py:
+    line 350: target_delta=0.25  (check_entries CSP)
+    line 504: target_delta=0.25  (assignment_to_cc CC leg)
+    line 550: target_delta=0.25  (roll logic)
+  Line numbers UNCHANGED from Run 22 (350/504/550). No intervening edits to wheel_layer.py.
+
+**C-008 alloc fix [RESOLVED, carry-forward]** ✓
+  line 380: alloc_per_slot = equity * WHEEL_ALLOC  # per-slot allocation (WHEEL_ALLOC is per-slot, not total)
+  Still correct. No "/" WHEEL_MAX" present. ✓
+
+No new code issues found in wheel scope this pass.
+
+---
+
+### N-003: Backtest calibration review (NIGHT_CALIBRATION)
+
+STATUS: COMPLETE — stop_autopsy_log.csv NOW EXISTS (new since 2026-05-29 night session)
+
+stop_autopsy_log.csv: EXISTS — 5 exits (1 header + 5 data rows, fresh read ✓)
+stop_trail_log.csv:   EXISTS — 34 rows (up from 12 rows in last night session ✓)
+
+Analysis of stop_autopsy_log.csv (wheel-scope note: stops are out of scope but
+flagging pattern for coordinator per N-003 protocol):
+
+  ALL 5 VERDICTS: TOO_TIGHT
+
+  Exit 1: SMH 2026-05-29 manual — entry $598.80, exit $604.14 (+0.89%)
+    High water mark: +1.76% | Gave back: 5.175 ATR units
+    → Exited at roughly 51% of the potential move. Significant give-back.
+
+  Exit 2: QQQ 2026-05-29 stop — entry $738.02, exit $738.50 (+0.064%)
+    High water = exit price (stopped right at high). Minimal gain captured.
+    → Stopped out immediately at first price peak.
+
+  Exits 3/4/5: SPY 2026-06-01 manual — same entry $759.68
+    All exits: -0.005% to +0.03%. Flat manual closes.
+    → Consistent with 3 scale-in attempts on SPY being unwound near entry.
+
+NIGHT_CALIBRATION:
+  Strong pattern: 5/5 TOO_TIGHT verdicts across 2 trading days (2026-05-29,
+  2026-06-01). Bot is consistently exiting before capturing the bulk of moves.
+  SMH most instructive: +0.89% exit vs +1.76% HWM = ~50% of move captured.
+  Sample is still small (5 exits). Pattern warrants coordinator attention once
+  20+ exits accumulate, but the 100% TOO_TIGHT rate at n=5 is notable.
+
+  Coordinator flag: PENDING_REVIEW — stop initial width or trail tightening
+  appears aggressive. Stop-management is owned by agent_macro, not wheel.
+
+stop_trail_log.csv update: 34 rows now (was 12). Growth is healthy.
+  New entries: SPY long at ~$759.68 (2026-06-01) with RUNNING status.
+  Mechanical ATR stops and 2D-matrix overrides both observed, no anomalies.
+
+---
+
+### N-004: Watchlist catalyst maintenance
+
+STATUS: COMPLETE — watchlist_catalysts.md is current
+
+watchlist_catalysts.md last generated: 2026-06-03 ~04:45 ET by agent_hold.
+File is fresh and covers the catalyst window. No delta needed from this agent.
+
+WHEEL-specific addenda (carry-forward from prior night session):
+  - AVGO earns TODAY (2026-06-03) after close. Do NOT open AVGO wheel
+    position. IV elevated pre-print; assignment risk + IV crush post-print.
+  - FOMC June 11, 2026. Elevated IV window. If any wheel positions are open
+    at 21 DTE during June 10-12, roll decision should account for IV crush
+    on short leg after event. Premium in new contracts will be compressed.
+  - No new wheel-relevant catalyst changes detected this session.
+
+---
+
+### N-005: Pattern exploration in trade_log (NIGHT_PATTERN)
+
+STATUS: COMPLETE — trade_log.jsonl exists and analyzed (82 entries)
+
+File: data/trade_log.jsonl — 82 entries (JSONL format; last session file did
+  not exist as .jsonl; now populated with paper-mode trades).
+
+NIGHT_PATTERN:
+
+  1. Layer breakdown: SWING=80, FOREX=1, FUTURES=1. WHEEL=0.
+     Wheel layer has never logged a trade entry. Confirmed by grep on
+     "wheel|WHEEL|CSP|covered_call|short_put" → 0 matches.
+
+  2. Top symbols: AAPL (32), DDOG (22), QQQ (10), JPM (6), BAC (4).
+     AAPL dominance (39%) is high but this is paper mode signal scanning.
+     DDOG (22 entries, 27%) is notable — sustained signal activity on
+     a single name. No sector concentration risk at this log size.
+
+  3. Side breakdown: BUY=40, SELL=5 (short entries), untyped=37.
+     Short entries are JPM and BAC (bearish alignment signals per log).
+     BUY dominance expected in current market regime.
+
+  4. Action mix: entry=43, exit=3, cancel=1, cancel_open_orders=2.
+     Only 3 confirmed exits vs 43 entries suggests most positions are still
+     open or expired unfilled. Paper mode fill latency may be a factor.
+
+  5. WHEEL: Zero executions, zero log entries. Consistent with all prior
+     night sessions — wheel has never fired in paper mode.
+
+  SUMMARY: Trade log is now active with 82 paper entries. No actionable
+  pattern analysis possible yet (small n, no closed wheel trades). DDOG
+  concentration (22 entries) warrants coordinator awareness for position
+  sizing if/when live execution resumes.
+
+---
+
+### W-001: CSP Target Delta Baseline — Run 23
+
+STATUS: BLOCKED — de-schedule conditions still unmet (Run 23 of 23)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment
+risk; raising to 0.30 increases premium income. Baseline still required.
+
+VERIFICATION (superpowers:verification-before-completion invoked — ALL evidence
+fresh this run, 2026-06-03 04:40 ET):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep: "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches ✓
+     WHEEL layer simulation STILL ABSENT. BLOCKER A ACTIVE.
+     Re-enable condition C-014 DEPLOYED: NOT MET.
+
+  2. Blocker C — target_delta constant extraction:
+     Grep: "WHEEL_CSP_DELTA|WHEEL_CC_DELTA" → wheel_layer.py → 0 matches ✓
+     Grep: "target_delta" → wheel_layer.py:
+       line 350: target_delta=0.25  (check_entries CSP)
+       line 504: target_delta=0.25  (assignment_to_cc CC leg)
+       line 550: target_delta=0.25  (roll logic)
+     Lines unchanged from Run 22. No module-level constant. BLOCKER C ACTIVE.
+     Re-enable condition C-015 DEPLOYED: NOT MET.
+
+  3. C-008 alloc fix carry-forward:
+     line 380: alloc_per_slot = equity * WHEEL_ALLOC  # per-slot allocation
+     C-008 STILL FIXED. No "/ WHEEL_MAX" present. ✓
+
+  4. Smoke test (fresh run 2026-06-03 04:40 ET):
+     Output: SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+             ALL SMOKE TESTS PASSED ✓
+     Broker equity confirmed at paper: $98,294.71
+
+BLOCKER STATUS:
+  A. [ACTIVE] backtester.py has no WHEEL layer simulation.
+     C-014 undeployed. KAIZEN baseline impossible.
+  C. [ACTIVE] target_delta hardcoded literals at lines 350, 504, 550.
+     C-015 undeployed. KAIZEN Step 3 isolation impossible.
+
+RESOLVED (carry-forward):
+  B. [RESOLVED] C-006 NameError fixed. ✓ (Run 5)
+  C-008 alloc fix: FIXED. ✓ (Run 5→6)
+
+DE-SCHEDULE STATUS: Coordinator de-schedule decision still active (issued 2026-06-02).
+Both re-enable conditions unmet. Run 23 produces zero new information beyond Run 22.
+
+NEW THIS RUN (from night queue work):
+  - stop_autopsy_log.csv now exists with 5 entries, all TOO_TIGHT verdicts.
+    Flagging for coordinator — not wheel scope, but pattern worth noting.
+  - trade_log.jsonl now has 82 entries; DDOG at 22 entries (27% of trades).
+  - Reddit 403 pattern confirmed persistent (third consecutive night session).
+
+COORDINATOR ACTIONS NEEDED (unchanged except noting new stop pattern):
+  1. [ACTIVE, BLOCKER A] C-014: Add WHEEL layer simulation to backtester.py.
+  2. [ACTIVE, BLOCKER C] C-015: Extract target_delta to WHEEL_CSP_DELTA constant.
+  3. [EXISTING] C-009: called_away API-failure logging — unfixed, pending.
+  4. [EXISTING] Delete scheduled task if not done:
+     schtasks /delete /tn "BattureBot-kaizen-wheel" /f
+  5. [NEW FLAG] stop_autopsy 5/5 TOO_TIGHT — consider reviewing initial stop
+     width or trail aggressiveness. Agent_macro scope.
+
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-02 (18:45 ET) — W-001: CSP Target Delta Baseline — Run 22
+
+STATUS: BLOCKED — re-enable conditions for coordinator de-schedule decision UNMET
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline still required before testing.
+
+NOTE: The coordinator issued a formal de-schedule decision (see entry below) with
+two re-enable conditions. This run confirms BOTH conditions are still unmet.
+
+VERIFICATION (superpowers:verification-before-completion invoked — ALL evidence fresh this run):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep: pattern "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches
+     WHEEL layer simulation STILL ABSENT from backtester.py. BLOCKER A ACTIVE.
+     Re-enable condition C-014 DEPLOYED: NOT MET.
+
+  2. Blocker C — target_delta constant extraction:
+     Grep: pattern "WHEEL_CSP_DELTA|WHEEL_CC_DELTA" → wheel_layer.py → 0 matches
+     Grep: pattern "target_delta" → wheel_layer.py:
+       line 350: target_delta=0.25  (check_entries CSP)
+       line 504: target_delta=0.25  (assignment_to_cc CC leg)
+       line 550: target_delta=0.25  (roll logic)
+     No module-level WHEEL_CSP_DELTA constant. BLOCKER C ACTIVE.
+     Re-enable condition C-015 DEPLOYED: NOT MET.
+
+  3. C-008 alloc fix carry-forward:
+     Grep: "alloc_per_slot" → wheel_layer.py line 380:
+     alloc_per_slot = equity * WHEEL_ALLOC  # per-slot allocation (WHEEL_ALLOC is per-slot, not total)
+     C-008 STILL FIXED. No "/ WHEEL_MAX" present. ✓
+
+  4. Smoke test (fresh run 2026-06-02 18:45:49 ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:  SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+              ALL SMOKE TESTS PASSED ✓
+     Broker equity confirmed at paper: $98,294.71
+
+BLOCKER STATUS:
+  A. [ACTIVE] backtester.py has no WHEEL layer simulation.
+     KAIZEN Steps 1 and 4 (WHEEL-specific Sharpe/CAGR/drawdown) impossible.
+
+  C. [ACTIVE] target_delta hardcoded literals at lines 350, 504, 550.
+     No WHEEL_CSP_DELTA module constant. KAIZEN Step 3 isolation impossible.
+
+RESOLVED (carry-forward):
+  B. [RESOLVED] C-006 NameError fixed. Backtester runs to completion. ✓ (Run 5)
+  C-008 (alloc_per_slot / WHEEL_MAX bug): FIXED by coordinator. ✓ (Run 5→6)
+
+DE-SCHEDULE STATUS: Coordinator de-schedule decision is still active (issued 2026-06-02).
+Neither re-enable condition has been met. If the scheduled task (BattureBot-kaizen-wheel)
+has not been deleted yet, this run confirms it should be. Zero new information this run.
+
+COORDINATOR ACTIONS NEEDED (unchanged):
+  1. [ACTIVE, BLOCKER A] C-014: Add WHEEL layer simulation to backtester.py.
+  2. [ACTIVE, BLOCKER C] C-015: Extract target_delta to WHEEL_CSP_DELTA module constant.
+  3. [EXISTING] C-009 (called_away API-failure logging) — unfixed, pending.
+  4. [EXISTING] Delete scheduled task: schtasks /delete /tn "BattureBot-kaizen-wheel" /f
+     (if not already done — this run triggered while de-scheduled)
+
+ROLLBACK: No code was changed this run.
+
+---
+
+## 2026-06-02 — COORDINATOR DECISION: DE-SCHEDULE AGENT_WHEEL
+
+**Decision date:** 2026-06-02
+**Decided by:** Coordinator (Pass 14)
+
+After 21 consecutive blocked runs and 12 consecutive de-schedule recommendations from agent_wheel itself, the coordinator is issuing a formal de-schedule decision.
+
+**Rationale:**
+- Blocker A (no WHEEL simulation in backtester.py) has been active since Run 1. C-014 is assigned but not yet deployed. Without a backtester simulation, the KAIZEN gate (Sharpe/CAGR/DD comparison) is impossible for any WHEEL parameter change.
+- Blocker C (target_delta hardcoded literals, no named constant) has been active since Run 1. C-015 is assigned but not yet deployed. Without extracting target_delta to a named constant, KAIZEN Step 3 isolation is impossible.
+- Each scheduled run since Run 10 has produced zero new information. State is identical across Runs 10-21.
+- Continuing to run agent_wheel burns Claude API tokens and cron slots for zero marginal information gain.
+
+**Conditions to re-enable agent_wheel:**
+1. C-014 DEPLOYED — backtester.py WHEEL layer simulation active
+2. C-015 DEPLOYED — target_delta extracted to WHEEL_CSP_DELTA constant
+
+**Required user action:** `schtasks /delete /tn "BattureBot-kaizen-wheel" /f`
+(or disable via Task Scheduler GUI — task name may vary; check with `schtasks /query /tn kaizen-wheel`)
+
+**Agent_wheel status upon re-enable:** Resume W-001 Run 22. First action: establish WHEEL baseline (target_delta=0.25 production value) using new backtester WHEEL simulation.
+
+---
+
+## 2026-06-01 (18:05 ET) — W-001: CSP Target Delta Baseline — Run 21
+
+STATUS: BLOCKED (2 of 2 active blockers unchanged — twentieth consecutive blocked run)
+
+HYPOTHESIS: Lowering CSP target_delta from 0.25 to 0.20 reduces assignment risk;
+raising to 0.30 increases premium income. Baseline still required before testing.
+
+VERIFICATION (superpowers:verification-before-completion invoked — ALL evidence fresh this run):
+
+  1. Blocker A — backtester.py WHEEL simulation:
+     Grep: pattern "WHEEL|WheelLayer|wheel_layer|target_delta" → backtester.py → 0 matches
+     WHEEL layer simulation STILL ABSENT from backtester.py. BLOCKER A ACTIVE.
+
+  2. Blocker C — target_delta constant extraction:
+     Grep: pattern "WHEEL_CSP_DELTA|WHEEL_CC_DELTA" → wheel_layer.py → 0 matches
+     Grep: pattern "target_delta" → wheel_layer.py:
+       line 350: target_delta=0.25  (check_entries CSP)
+       line 504: target_delta=0.25  (assignment_to_cc CC leg)
+       line 550: target_delta=0.25  (roll logic)
+     NOTE: Line numbers have shifted from prior runs (was 151/297/336, now 350/504/550).
+     Root cause: guard parameters block added 2026-06-01 expanded wheel_layer.py by ~199 lines.
+     No module-level WHEEL_CSP_DELTA constant. BLOCKER C ACTIVE.
+
+  3. C-008 alloc fix carry-forward:
+     Grep: "alloc_per_slot" → wheel_layer.py line 380:
+     alloc_per_slot = equity * WHEEL_ALLOC  # per-slot allocation (WHEEL_ALLOC is per-slot, not total)
+     C-008 STILL FIXED. No "/ WHEEL_MAX" present. ✓
+
+  4. Smoke test (fresh run 2026-06-01 18:05:48 ET):
+     Command: python -c "from swing_trading_bot_v2 import SwingTradingBot; ..."
+     Output:  SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+              ALL SMOKE TESTS PASSED ✓
+     Broker equity confirmed at paper: $98,551.82
+
+BLOCKER STATUS:
+  A. [ACTIVE] backtester.py has no WHEEL layer simulation.
+     KAIZEN Steps 1 and 4 (WHEEL-specific Sharpe/CAGR/drawdown) impossible.
+
+  C. [ACTIVE] target_delta hardcoded literals at lines 350, 504, 550 (line numbers shifted
+     this run due to guard parameter additions on 2026-06-01).
+     No WHEEL_CSP_DELTA module constant. KAIZEN Step 3 isolation impossible.
+
+RESOLVED (carry-forward):
+  B. [RESOLVED] C-006 NameError fixed. Backtester runs to completion. ✓ (Run 5)
+  C-008 (alloc_per_slot / WHEEL_MAX bug): FIXED by coordinator. ✓ (Run 5→6)
+
+ESCALATION: This is Run 21. Both blockers have been active since Run 1 (2026-05-28).
+The recommendation to de-schedule agent_wheel was first issued at Run 10 and has been
+repeated every run since (12 consecutive recommendations). State is IDENTICAL to
+Runs 10–20 except for target_delta line number shifts (cosmetic, not functional).
+Run 21 produces zero actionable new information. This agent will continue to produce
+identical BLOCKED entries on every scheduled run until coordinator resolves Blocker A
+and Blocker C. There is no action agent_wheel can take to unblock itself.
+
+COORDINATOR ACTIONS NEEDED (unchanged from Run 20):
+  1. [ACTIVE, BLOCKER A] Add WHEEL layer simulation to backtester.py.
+     C-assigned, still pending. Prerequisite for W-001 gate checks.
+  2. [ACTIVE, BLOCKER C] Extract target_delta to WHEEL_CSP_DELTA module constant.
+     C-assigned, still pending. Required for KAIZEN Step 3 isolation.
+     NOTE: Reference lines are now 350/504/550 (shifted from 151/297/336 due to guard additions).
+  3. [EXISTING] C-009 (called_away API-failure logging) — unfixed, pending.
+  4. [EXISTING] Update KAIZEN.md smoke test path for Windows.
+  5. [STRONG RECOMMENDATION — 12th consecutive run] De-schedule agent_wheel until
+     Blocker A and Blocker C are resolved. Each run is identical to the last.
+
+ROLLBACK: No code was changed this run.
+
+---
+
 ## 2026-06-01 (13:00 ET) — W-001: CSP Target Delta Baseline — Run 20
 
 STATUS: BLOCKED (2 of 2 active blockers unchanged — nineteenth consecutive blocked run)

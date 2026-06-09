@@ -1,0 +1,12 @@
+{
+  "_comment": "TEMPLATE — copy to .mcp.json and fill real keys to enable. Do NOT commit real keys. The live .mcp.json is gitignored.",
+  "mcpServers": {
+    "crowdintel": {
+      "command": "npx",
+      "args": ["-y", "@crowdintel/mcp"],
+      "env": {
+        "CROWDINTEL_API_KEY": "ci_YOUR_KEY_HERE"
+      }
+    }
+  }
+}

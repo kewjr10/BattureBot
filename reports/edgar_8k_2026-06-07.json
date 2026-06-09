@@ -1,0 +1,109 @@
+{
+  "generated": "2026-06-07",
+  "date_range_searched": "2026-06-05 to 2026-06-07",
+  "note": "EDGAR had 0 filings on 2026-06-06 (Saturday) and 2026-06-07 (Sunday). Most recent filing date in system is 2026-06-05 (Thursday). Total 8-K filings on 2026-06-05: 270.",
+  "watchlist_filings": [
+    {
+      "ticker": "GOOGL",
+      "entity_name": "Alphabet Inc.",
+      "form_type": "8-K",
+      "file_date": "2026-06-05",
+      "items": ["1.01", "3.03", "5.03", "9.01"],
+      "item_descriptions": {
+        "1.01": "Entry into Material Definitive Agreement",
+        "3.03": "Material Modification to Rights of Security Holders",
+        "5.03": "Amendments to Articles of Incorporation/Bylaws"
+      },
+      "accession_no": "0001193125-26-259830",
+      "materiality": "HIGH",
+      "summary": "Alphabet raised ~$16.75B via mandatory convertible preferred stock offering. Issued 167.5M Series A + 167.5M Series B depositary shares (each 1/20th of preferred share, 6.25% dividend, $1,000 liquidation preference). Closed June 5, 2026. Underwriters (GS, JPM, MS) exercised over-allotment options in full (+25M each series). Filed new certificates of designations in Delaware amending articles. Also entered capped call transactions to manage dilution.",
+      "url": "https://www.sec.gov/Archives/edgar/data/1652044/000119312526259830/0001193125-26-259830-index.htm"
+    },
+    {
+      "ticker": "GOOGL",
+      "entity_name": "Alphabet Inc.",
+      "form_type": "8-K",
+      "file_date": "2026-06-05",
+      "items": ["5.02"],
+      "item_descriptions": {
+        "5.02": "Appointment of Principal Accounting Officer"
+      },
+      "accession_no": "0001652044-26-000059",
+      "materiality": "LOW-MEDIUM",
+      "summary": "Appointed Marsida Saraci (age 47) as Principal Accounting Officer effective June 5, 2026. Internal promotion from VP Finance Deputy Controller (at Alphabet since 2011). Granted $720K RSUs vesting monthly. Adam Spice steps down as PAO but remains CFO.",
+      "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204426000059/0001652044-26-000059-index.htm"
+    },
+    {
+      "ticker": "MSFT",
+      "entity_name": "Microsoft Corp",
+      "form_type": "8-K",
+      "file_date": "2026-06-05",
+      "items": ["5.02"],
+      "item_descriptions": {
+        "5.02": "Departure of Director (not standing for re-election)"
+      },
+      "accession_no": "0001193125-26-258667",
+      "materiality": "MEDIUM",
+      "summary": "Reid Hoffman (LinkedIn co-founder, OpenAI board member, director since 2017) notified MSFT he will NOT stand for re-election at 2026 annual meeting. Explicitly noted: not due to any disagreement with management. Will serve until annual meeting. Notable given Hoffman's AI/OpenAI connections and MSFT's large OpenAI investment.",
+      "url": "https://www.sec.gov/Archives/edgar/data/789019/000119312526258667/0001193125-26-258667-index.htm"
+    },
+    {
+      "ticker": "RKLB",
+      "entity_name": "Rocket Lab Corp",
+      "form_type": "8-K",
+      "file_date": "2026-06-05",
+      "items": ["5.02"],
+      "item_descriptions": {
+        "5.02": "Appointment of Chief Accounting Officer"
+      },
+      "accession_no": "0001819994-26-000056",
+      "materiality": "LOW",
+      "summary": "Appointed Agostino Ricupati (age 59, ex-Cooper Companies SVP/CAO) as VP Corporate Controller and CAO effective June 3, 2026. Base $350K, 40% bonus target, $50K sign-on. CFO Adam Spice steps down as PAO but remains CFO/PFO.",
+      "url": "https://www.sec.gov/Archives/edgar/data/1819994/000181999426000056/0001819994-26-000056-index.htm"
+    },
+    {
+      "ticker": "UNH",
+      "entity_name": "UnitedHealth Group Inc",
+      "form_type": "8-K",
+      "file_date": "2026-06-05",
+      "items": ["5.07"],
+      "item_descriptions": {
+        "5.07": "Annual Meeting Voting Results"
+      },
+      "accession_no": "0000731766-26-000138",
+      "materiality": "LOW-MEDIUM",
+      "summary": "Annual Meeting held June 1, 2026. All 9 directors elected (82-99% for). Exec comp advisory vote approved 82.74% (notably low for blue chip - reflects ongoing legal/leadership scrutiny). Deloitte ratified 95%. Independent board chair proposal rejected (only 20.24% support). Charles Baker received lowest support at 89.68%.",
+      "url": "https://www.sec.gov/Archives/edgar/data/731766/000073176626000138/0000731766-26-000138-index.htm"
+    }
+  ],
+  "watchlist_no_filings": [
+    "AVGO (most recent 8-K was 2026-06-03, items 2.02/8.01/9.01 - Q2 earnings)",
+    "CIEN", "TMHC", "DAL", "MPC", "FDX", "HPE", "SMCI", "SNOW", "DDOG",
+    "DELL", "CRDO", "MRVL", "ECL", "IFF", "AAPL", "NVDA", "AMZN", "META",
+    "TSLA", "JPM", "GS", "BAC", "AMD", "LLY", "KTOS", "AVAV", "RCAT",
+    "LHX", "RTX", "NOC", "LDOS", "GEV", "CEG", "EQIX", "ADSK",
+    "XOM", "CVX", "VLO", "PSX", "SLB", "EQT", "USO"
+  ],
+  "broad_top20_june5": [
+    {"rank":1,"entity":"Franklin BSP Real Estate Debt Inc","date":"2026-06-05","items":["3.02"],"desc":"Unregistered equity sales","acc":"0002035428-26-000036"},
+    {"rank":2,"entity":"Caris Life Sciences Inc (CAI)","date":"2026-06-05","items":["5.07"],"desc":"Annual meeting vote","acc":"0002019410-26-000046"},
+    {"rank":3,"entity":"North Haven Net REIT","date":"2026-06-05","items":["1.01","3.02","5.03","8.01","9.01"],"desc":"Material agreement + equity + articles amendment","acc":"0001999784-26-000045"},
+    {"rank":4,"entity":"Invesco Commercial Real Estate Finance Trust","date":"2026-06-05","items":["3.02"],"desc":"Unregistered equity sales","acc":"0001976927-26-000042"},
+    {"rank":5,"entity":"Sinclair Inc (SBGI)","date":"2026-06-05","items":["5.07","9.01"],"desc":"Annual meeting vote - media company","acc":"0001971213-26-000027"},
+    {"rank":6,"entity":"Solventum Corp (SOLV)","date":"2026-06-05","items":["8.01","9.01"],"desc":"Other events / exhibits","acc":"0001964738-26-000036"},
+    {"rank":7,"entity":"Rubrik Inc (RBRK)","date":"2026-06-05","items":["5.07"],"desc":"Annual meeting vote - cybersecurity","acc":"0001943896-26-000049"},
+    {"rank":8,"entity":"Bridger Aerospace Group Holdings (BAER)","date":"2026-06-05","items":["5.07"],"desc":"Annual meeting vote","acc":"0001941536-26-000014"},
+    {"rank":9,"entity":"TPG Inc (TPG)","date":"2026-06-05","items":["5.07","9.01"],"desc":"Annual meeting vote - private equity","acc":"0001880661-26-000036"},
+    {"rank":10,"entity":"Fluence Energy Inc (FLNC)","date":"2026-06-05","items":["5.02"],"desc":"Officer departure/appointment - energy storage","acc":"0001868941-26-000021"},
+    {"rank":11,"entity":"Xeris Biopharma Holdings (XERS)","date":"2026-06-05","items":["5.07"],"desc":"Annual meeting vote - pharma","acc":"0001867096-26-000034"},
+    {"rank":12,"entity":"Barings Private Credit Corp","date":"2026-06-05","items":["1.01","2.03","9.01"],"desc":"Material agreement + new financial obligation (credit facility)","acc":"0001859919-26-000052"},
+    {"rank":13,"entity":"NET Power Inc (NPWR)","date":"2026-06-05","items":["5.07"],"desc":"Annual meeting vote - clean energy","acc":"0001845437-26-000023"},
+    {"rank":14,"entity":"Copper Property CTL Pass Through Trust (CPPTL)","date":"2026-06-05","items":["7.01","8.01","9.01"],"desc":"Reg FD disclosure + other events","acc":"0001837671-26-000040"},
+    {"rank":15,"entity":"Legato Merger Corp III (LEGT)","date":"2026-06-05","items":["5.07"],"desc":"Annual meeting vote (SPAC)","acc":"0001829126-26-006114"},
+    {"rank":16,"entity":"Viant Technology Inc (DSP)","date":"2026-06-05","items":["5.07"],"desc":"Annual meeting vote - adtech","acc":"0001828791-26-000045"},
+    {"rank":17,"entity":"Hippo Holdings Inc (HIPO)","date":"2026-06-05","items":["5.07"],"desc":"Annual meeting vote - insurtech","acc":"0001828105-26-000029"},
+    {"rank":18,"entity":"Hillman Solutions Corp (HLMN)","date":"2026-06-05","items":["5.07"],"desc":"Annual meeting vote","acc":"0001822492-26-000089"},
+    {"rank":19,"entity":"Grindr Inc (GRND)","date":"2026-06-05","items":["5.02","9.01"],"desc":"Officer departure/appointment","acc":"0001820144-26-000026"},
+    {"rank":20,"entity":"Rocket Lab Corp (RKLB)","date":"2026-06-05","items":["5.02"],"desc":"CAO appointment (see watchlist above)","acc":"0001819994-26-000056"}
+  ]
+}

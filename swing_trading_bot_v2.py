@@ -17,13 +17,15 @@ import os
 import re
 import sys
 import csv
+import math
 import pandas as pd
 import numpy as np
 import requests
 import json
 import time
 import logging
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, timezone
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
 import schedule
@@ -56,6 +58,7 @@ except ImportError:
     _fetch_reddit_signals = None
     _REDDIT_SCANNER_AVAILABLE = False
 
+import config
 import macro_sentinel
 import morning_scan
 import notifier
@@ -107,12 +110,27 @@ def _log_night_queue_pending_review(tag: str, message: str) -> None:
     except Exception:
         # Logging must never break the trade loop.
         pass
+# ── Broker selection ──────────────────────────────────────────────────────────
+# Controlled by config.BROKER_MODE.  Options:
+#   "BACKTEST"     → SimBroker       (in-memory, no network — for backtests only)
+#   "PAPER"        → AlpacaBroker   (Alpaca paper endpoint — current default)
+#   "SCHWAB_PAPER" → SchwabBroker(practice=True)  (Schwab paperMoney)
+#   "LIVE"         → SchwabBroker(practice=False) (Schwab live — REAL MONEY)
+#
+# To switch to Schwab paperMoney:
+#   1. Add BROKER_MODE = "SCHWAB_PAPER" to config.py
+#   2. Add SCHWAB_PAPER_ACCOUNT_HASH = "<hash>" to config.py
+#   3. Run: python schwab_connection_test.py   ← verifies all checks pass
+#   See: agents/human_action_required.md item 16 for complete setup steps.
+_BROKER_MODE = getattr(config, "BROKER_MODE", "PAPER")
+
 from config import SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, SCHWAB_ACCOUNT_ID, BROKER_MODE
 from options_broker import AlpacaOptionsBroker
 from moonshot_layer import MoonshotLayer
 from wheel_layer import WheelLayer
 from forex_layer import ForexLayer
 from futures_layer import FuturesLayer
+from scalp_layer import ScalpLayer
 
 # ─────────────────────────────────────────────
 # Logging
@@ -140,17 +158,52 @@ _root_logger.addHandler(_sh)
 logger = logging.getLogger(__name__)
 
 # ─────────────────────────────────────────────
+# Poison-pill halt: operator drops data/HALT to stop the bot cleanly.
+# Checked first thing each scheduler cycle, before any trading logic runs,
+# so the bot exits at a safe point without needing a kill signal.
+# ─────────────────────────────────────────────
+HALT_FILE = Path("data/HALT")
+
+
+def _halt_requested() -> bool:
+    """True if the operator placed a poison-pill HALT file (data/HALT)."""
+    return HALT_FILE.exists()
+
+# ─────────────────────────────────────────────
 # Validated backtester config (v2.1)
 # ─────────────────────────────────────────────
 ATR_MULT_STOP     = 2.0
 ATR_MULT_VOLATILE = 3.5
 MAX_ATR_PCT       = 0.04    # skip entry when ATR > 4% of price (raised from 2.5% — post-catalyst vol)
-MIN_SCORE_TREND   = 7.5
+MIN_SCORE_TREND   = 7.80   # walk-forward OOS-validated entry threshold (was 7.5; CLAUDE.md source of truth)
 PARTIAL_TARGET    = 0.06
 FULL_TARGET       = 0.12
-TIME_STOP_DAYS    = 30
+TIME_STOP_DAYS    = 15   # aligned to backtester SWING_TIME_STOP=15 (validated; was 30)
 HIGH_BETA_SYMBOLS = {"NVDA"}
 MIN_PRICE         = 5.0     # defensive: reject penny / sub-$5 entries (aligns with morning_scan)
+
+# Single-position concentration cap, as a fraction of account equity. Any
+# position above this notional must be hedged (1 put / 100 sh), and hedged
+# positions trade only in 100-share lots. MIN_LOT_SHARES is therefore the
+# smallest tradeable unit for a capped/hedged name — if one lot already busts
+# the cap at the current price (e.g. SPY/QQQ at index prices on a ~$100K
+# account), the name is unpriceable and must be rejected up front rather than
+# sized, hedged, and orphaned (2026-06-04 SPY put orphan). Source of truth for
+# the cap used by sizing, the pre-sizing entry filter, and the concentration
+# guard. Keep these as the only place the cap/lot are defined.
+CONCENTRATION_CAP_PCT = 0.20
+MIN_LOT_SHARES        = 100
+
+# Churn circuit-breaker: a SWING position should never be entered and flattened
+# repeatedly on the same symbol. The 300s cooldown caps re-entry at ~12/hr; this
+# is the harder backstop. If a symbol is entered CHURN_MAX_ENTRIES times within
+# CHURN_WINDOW_SEC, an exit source is flattening it as fast as we open it (a
+# stale in-memory bot instance, a duplicate process, or a future exit-logic
+# regression). The breaker suppresses further entries on that symbol until the
+# rolling window clears. It is read-only on the order side — it only blocks NEW
+# entries; it never places or cancels broker orders.
+CHURN_WINDOW_SEC  = 3600   # rolling look-back for the per-symbol entry counter
+CHURN_MAX_ENTRIES = 3      # entries within the window before re-entry is blocked
 
 # ─────────────────────────────────────────────
 # Data Classes
@@ -249,31 +302,16 @@ def _break_even_price(
     return entry_price - fee_per_share, fee_per_share
 
 
-def _live_conviction_state(
-    live_score: float,
-    unrealized_pct: float,
-    entry_threshold: float,
-    tie_band: float = 0.25,
-) -> Tuple[str, float, str]:
-    """
-    Single-rule conviction model -> (state, ATR multiplier, exit_reason).
+def _live_trail_multiplier(unrealized_pct: float) -> float:
+    """ATR multiplier for the HWM-anchored trailing stop.
 
-      EXITING  live_score <  threshold - tie_band                  -> 0.0x  (below)
-      EXITING  threshold - band <= live_score <= threshold + band  -> 0.0x  (tie)
-      RUNNING  live_score >  threshold + band, unrealized > 1%     -> 3.0x  (wide)
-      RUNNING  live_score >  threshold + band, unrealized <= 1%    -> 2.5x  (normal)
-
-    exit_reason is one of {"below_threshold", "threshold_tie", ""}.
-    Capital preservation wins in a toss-up: scores within +/-0.25 of the
-    entry threshold are treated as a close signal, not a hold.
+    The live scorer no longer drives exits — matching the backtester
+    (Sharpe 2.99), a held SWING position exits ONLY on
+    STOP / TARGET / DEADMONEY / TIME. This helper just sizes the trail:
+    2.0x ATR once the trade is in profit (give a winner room), 1.5x while
+    still flat (cut a stagnant trade tighter).
     """
-    if live_score < entry_threshold - tie_band:
-        return "EXITING", 0.0, "below_threshold"
-    if live_score <= entry_threshold + tie_band:
-        return "EXITING", 0.0, "threshold_tie"
-    if unrealized_pct > 0.01:
-        return "RUNNING", 2.0, ""   # tightened 3.0→2.0: 2x ATR from HWM when in profit
-    return "RUNNING", 1.5, ""      # tightened 2.5→1.5: 1.5x ATR when not yet profitable
+    return 2.0 if unrealized_pct > 0.01 else 1.5
 
 
 _STOP_AUTOPSY_HEADER = [
@@ -291,6 +329,54 @@ def log_trade(trade_data: dict) -> None:
             fh.write(json.dumps(trade_data, default=str) + "\n")
     except Exception as e:
         logger.error(f"log_trade write failed: {e}")
+
+
+def update_trade_log_fill(order_id: str, fill_price: float) -> bool:
+    """Update the trade_log.jsonl entry for ``order_id`` on fill confirmation.
+
+    Scans all lines in the file for the first entry whose ``order_id`` matches,
+    then rewrites that entry in-place (full file rewrite) with:
+      - ``fill_status``    → ``"filled"``
+      - ``fill_price``     → the confirmed filled average price
+      - ``fill_timestamp`` → UTC ISO-8601 string at the moment of confirmation
+
+    Returns True if an entry was found and updated, False otherwise.
+    Called from ``_check_fills`` (C-TRADELOG-FILL-001).
+    """
+    if not order_id or not os.path.exists(_TRADE_LOG_PATH):
+        return False
+    try:
+        with open(_TRADE_LOG_PATH, "r", encoding="utf-8") as fh:
+            lines = fh.readlines()
+        updated = False
+        new_lines: list[str] = []
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                new_lines.append(line)
+                continue
+            try:
+                record = json.loads(stripped)
+            except json.JSONDecodeError:
+                new_lines.append(line)
+                continue
+            if not updated and record.get("order_id") == order_id and record.get("fill_status") == "pending_fill":
+                record["fill_status"] = "filled"
+                record["fill_price"] = fill_price
+                record["fill_timestamp"] = datetime.now(timezone.utc).isoformat()
+                new_lines.append(json.dumps(record, default=str) + "\n")
+                updated = True
+            else:
+                new_lines.append(line)
+        if updated:
+            tmp_path = _TRADE_LOG_PATH + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                fh.writelines(new_lines)
+            os.replace(tmp_path, _TRADE_LOG_PATH)
+        return updated
+    except Exception as e:
+        logger.error(f"update_trade_log_fill({order_id[:8]}): {e}")
+        return False
 
 
 # ─────────────────────────────────────────────
@@ -832,6 +918,45 @@ def signal_exit(
                     f"signal_exit: direct-close failed for {symbol}; "
                     f"falling back to queue."
                 )
+
+    # ── Loop-breaker: skip queue if a resting sell-to-close already covers it ──
+    # On startup _release_orphaned_options tries _direct_close_worthless_option
+    # first; when that 403s because a GTC sell order already holds all the
+    # contracts, it falls back here. Re-queuing on every restart re-triggers the
+    # same 403 next tick. If the broker already has a live sell-to-close order
+    # for this exact OCC symbol, the exit is already in flight — don't add
+    # another queue entry. Mirrors the Fix D direct-close path (returns True
+    # without writing the queue when the exit is already taken care of).
+    if (
+        broker is not None
+        and action == "EXIT"
+        and _OCC_PREFIX_RE.match(symbol.upper())
+        and hasattr(broker, "get_open_orders")
+    ):
+        try:
+            open_orders = broker.get_open_orders() or []
+        except Exception as e:
+            logger.warning(
+                f"signal_exit: get_open_orders failed for {symbol}: {e}; "
+                f"proceeding to queue."
+            )
+            open_orders = []
+        for o in open_orders:
+            if not isinstance(o, dict):
+                continue
+            if (o.get("symbol") or "").upper() != symbol.upper():
+                continue
+            if (o.get("side") or "").lower() != "sell":
+                continue
+            if (o.get("position_intent") or "").lower() != "sell_to_close":
+                continue
+            if (o.get("status") or "").lower() not in ("new", "accepted", "pending_new"):
+                continue
+            logger.debug(
+                f"signal_exit: skipping queue for {symbol} — resting exit "
+                f"order {o.get('id', '')} already covers qty {o.get('qty', '')}"
+            )
+            return True
 
     try:
         os.makedirs(os.path.dirname(_PENDING_EXITS_PATH), exist_ok=True)
@@ -1445,8 +1570,21 @@ class SignalScorer:
     VOLUME_MULTIPLIER = 1.5
 
     @staticmethod
-    def score_trending(df: pd.DataFrame) -> Tuple[float, str, List[str]]:
+    def score_trending(
+        df: pd.DataFrame,
+        symbol: Optional[str] = None,
+        macro_signals: Optional[dict] = None,
+    ) -> Tuple[float, str, List[str]]:
         """Returns (score, direction, signals_triggered).
+
+        ``symbol`` and ``macro_signals`` are optional. When ``macro_signals``
+        (a macro_sentinel signal block, as produced by
+        ``macro_sentinel.get_signal_block``) is supplied, up to +2.5 of
+        deterministic macro-source bonuses are added on top of the 11.0
+        technical ceiling — see the "Macro sentinel signal bonuses" block at
+        the end of this function. Omitting them preserves the legacy
+        technical-only score, so callers that lack macro context (e.g. live
+        position re-scoring) are unaffected.
 
         Pre-flight: refuses to emit an EMA-stack-based direction when the
         DataFrame has fewer than ``MIN_HISTORY_FOR_EMA200`` daily bars
@@ -1513,10 +1651,14 @@ class SignalScorer:
         macd_line, sig_line, hist = ta.macd(df)
         prev_hist = hist.iloc[-2]
         curr_hist = hist.iloc[-1]
-        if direction == "BUY" and macd_line.iloc[-1] > sig_line.iloc[-1] and curr_hist > prev_hist:
+        # Histogram sign gate added 2026-06-03: aligns live scorer with backtester
+        # (_build_swing_calendar line 1138-1139 requires mh > 0 for BUY; live scorer
+        # previously awarded +2.0 for rising-from-negative histogram, which the
+        # validated backtest definition rejects). Correctness fix — not a KAIZEN param.
+        if direction == "BUY" and macd_line.iloc[-1] > sig_line.iloc[-1] and curr_hist > 0 and curr_hist > prev_hist:
             score += 2.0
             signals.append("MACD bullish crossover + rising histogram")
-        elif direction == "SELL" and macd_line.iloc[-1] < sig_line.iloc[-1] and curr_hist < prev_hist:
+        elif direction == "SELL" and macd_line.iloc[-1] < sig_line.iloc[-1] and curr_hist < 0 and curr_hist < prev_hist:
             score += 2.0
             signals.append("MACD bearish crossover + falling histogram")
 
@@ -1559,6 +1701,65 @@ class SignalScorer:
             elif direction == "SELL" and roc_63 < 0:
                 score += 1.0
                 signals.append(f"63-day ROC negative ({roc_63:.1%}) — sustained downtrend")
+
+        # ── Macro sentinel signal bonuses (5 sources, +0.5 each, max +2.5) ──
+        # Mirror the 5 macro_sentinel fields already surfaced to the LLM via
+        # macro_sentinel.get_signal_block(): short_interest, analyst_ratings,
+        # credit_regime, iv_rank, fed_communications. Each contributes a
+        # deterministic +0.5 when its condition is bullish/supportive, lifting
+        # the technical 11.0 ceiling to 13.5. Per-symbol sources are looked up
+        # by `symbol`; credit_regime and fed_communications are market-wide.
+        # Applied BEFORE the EMA200-instability cap below so a degraded-data
+        # path still clamps to 7.0 and cannot ride these bonuses into the Opus
+        # high-conviction escalation. Skipped entirely when no macro block is
+        # supplied (legacy technical-only behaviour).
+        if macro_signals:
+            sym_key = (symbol or "").upper()
+            macro_bonus = 0.0
+
+            def _sym_entry(block_key: str) -> Optional[dict]:
+                per_sym = (macro_signals.get(block_key) or {}).get("symbols", {})
+                return per_sym.get(sym_key) or per_sym.get(symbol)
+
+            # 1. short_interest — crowded short = contrarian squeeze fuel (bullish)
+            si_entry = _sym_entry("short_interest")
+            if si_entry and si_entry.get("signal") == "ELEVATED_SHORT_PRESSURE":
+                macro_bonus += 0.5
+                signals.append("Macro: elevated short pressure (squeeze fuel) +0.5")
+
+            # 2. analyst_ratings — net upgrade / improving buy-share consensus
+            ar_entry = _sym_entry("analyst_ratings")
+            if ar_entry and ar_entry.get("signal") == "POSITIVE_REVISION":
+                macro_bonus += 0.5
+                signals.append("Macro: positive analyst revisions +0.5")
+
+            # 3. credit_regime — spreads normal / not distressed (market-wide).
+            # Require a populated panel ("vix" key present) so the bare failure
+            # default {"regime":"NEUTRAL"} does not award a fail-open bonus.
+            cr = macro_signals.get("credit_regime") or {}
+            if "vix" in cr and cr.get("regime") != "RISK_OFF":
+                macro_bonus += 0.5
+                signals.append(f"Macro: credit regime {cr.get('regime')} (not distressed) +0.5")
+
+            # 4. iv_rank — moderate IV (not HIGH_IV fear, not LOW_IV complacency).
+            # Require a ranked reading (iv_rank not None) so a BOOTSTRAPPING
+            # symbol (also signal==NEUTRAL) does not earn the bonus.
+            ivr_entry = _sym_entry("iv_rank")
+            if ivr_entry and ivr_entry.get("signal") == "NEUTRAL" \
+                    and ivr_entry.get("iv_rank") is not None:
+                macro_bonus += 0.5
+                signals.append(f"Macro: moderate IV rank ({ivr_entry.get('iv_rank')}) +0.5")
+
+            # 5. fed_communications — neutral-to-dovish tone (market-wide).
+            # Require a real parse ("hawkish_hits" key present) so the bare
+            # failure default {"net_tone":"NEUTRAL"} does not award a bonus.
+            fed = macro_signals.get("fed_communications") or {}
+            if "hawkish_hits" in fed and fed.get("net_tone") in ("NEUTRAL", "DOVISH"):
+                macro_bonus += 0.5
+                signals.append(f"Macro: fed tone {fed.get('net_tone')} +0.5")
+
+            if macro_bonus:
+                score += macro_bonus
 
         # EMA200-instability cap (post-2026-05-28 JPM-short fix). If the
         # warm-up window cross-check above flagged the EMA200 as unstable,
@@ -1787,12 +1988,16 @@ class SwingTradingBot:
         self.is_running = False
         self.equity = capital_per_trade
         self.broker = broker.get_broker(starting_equity=self.equity)
+        # Purge phantom BP reservations against live broker state before trading.
+        self._reconcile_bp_ledger()
         # Options and extended layers (PAPER mode only — fail gracefully)
         _options_broker = AlpacaOptionsBroker()
         self.moonshot = MoonshotLayer(_options_broker, lambda: self.equity)
-        self.wheel    = WheelLayer(_options_broker, self.api, lambda: self.equity)
+        self.wheel    = WheelLayer(_options_broker, self.broker, lambda: self.equity)
         self.forex    = ForexLayer(self.broker, lambda: self.equity)
         self.futures  = FuturesLayer(self.broker, lambda: self.equity)
+        # SCALP layer — intraday ORB, 20% equity, EOD hard close 3:50 PM ET
+        self.scalp    = ScalpLayer(self.broker, lambda: self.equity)
         # HOLD layer positions (longer-term, separate from SWING open_positions)
         self.hold_positions: dict = _load_hold_positions()
         self._hold_spy_bear_streak: int = 0
@@ -1804,8 +2009,18 @@ class SwingTradingBot:
         # Recently-opened cooldown: symbol -> unix ts of last entry.
         # Prevents identical-signal double-fires before broker fills propagate.
         self._recently_opened: Dict[str, float] = {}
+        # Churn circuit-breaker state: symbol -> list of recent entry unix ts
+        # (rolling CHURN_WINDOW_SEC window), and the set of symbols already
+        # alerted so the CRITICAL notification fires once per churn episode.
+        self._entry_history: Dict[str, List[float]] = {}
+        self._churn_alerted: set = set()
         # Cached macro biases for the current scan cycle (refreshed per scan).
         self._cycle_macro_biases: Dict[str, str] = {}
+        # Full macro_sentinel signal block for the current scan cycle (refreshed
+        # per scan). Fed into SignalScorer.score_trending for the 5 deterministic
+        # macro-source bonuses (short_interest, analyst_ratings, credit_regime,
+        # iv_rank, fed_communications).
+        self._cycle_signal_block: Dict = {}
         # Stop-trail performance monitor state (per-symbol, in-memory):
         #   _high_water_marks: best (price, unrealized_pct) seen since position opened
         #   _last_trail_update: unix ts of last trailing-stop update per symbol (30-min guard)
@@ -1814,10 +2029,90 @@ class SwingTradingBot:
         self._last_trail_update: Dict[str, float] = {}
         self._position_snapshot: Dict[str, dict] = {}
 
+    # ── Startup: BP Ledger Reconciliation ────────────────────
+    def _reconcile_bp_ledger(self) -> None:
+        """Purge phantom BP reservations at startup.
+
+        Reads the encumbrance ledger and drops any entry whose order_id is no
+        longer an open broker order — the automated form of the manual cleanup
+        run on 2026-06-02. Brokers without an open-orders endpoint (SimBroker /
+        backtests) are skipped, and any broker error degrades to a no-op so a
+        transient API hiccup never blocks startup.
+
+        C-BP-PHANTOM-001 (2026-06-08): Use ``reconcile_safe`` instead of plain
+        ``reconcile`` so that a reservation whose *entry* order has already
+        filled (and therefore no longer appears in open orders) is never
+        cleared while the underlying equity position is still open at the
+        broker.  The old behaviour caused a false-phantom removal for XOVR:
+        the stop-order encumbrance was keyed on the entry order_id; once that
+        order filled it vanished from open-orders, triggering removal and
+        allowing an immediate re-entry double position.
+        """
+        get_open = getattr(self.broker, "get_open_orders", None)
+        if not callable(get_open):
+            return
+        try:
+            open_orders = get_open()
+            open_ids = [
+                o.get("id") for o in (open_orders or []) if isinstance(o, dict)
+            ]
+            # Build the set of symbols with confirmed open broker positions.
+            # These must never be cleared as phantoms even if their associated
+            # order is no longer open (e.g. the entry order has already filled).
+            confirmed_symbols: set = set()
+            try:
+                raw_pos = self.broker.get_positions()
+                if isinstance(raw_pos, dict):
+                    confirmed_symbols = {
+                        s.upper()
+                        for s, p in raw_pos.items()
+                        if p and int(float((p if not isinstance(p, dict) else p.get("qty", 0)) or 0)) != 0
+                    }
+                elif isinstance(raw_pos, list):
+                    for p in raw_pos:
+                        sym = (
+                            p.get("symbol")
+                            or (p.get("instrument") or {}).get("symbol")
+                            or ""
+                        ).upper()
+                        if sym:
+                            confirmed_symbols.add(sym)
+            except Exception as _pe:
+                logger.warning(
+                    f"BP ledger reconciliation: could not fetch broker "
+                    f"positions for phantom guard — proceeding without "
+                    f"position protection: {_pe}"
+                )
+            removed, skipped_protected = margin_ledger.reconcile_safe(
+                open_ids, protected_symbols=confirmed_symbols
+            )
+        except Exception as e:
+            logger.warning(f"BP ledger reconciliation skipped: {e}")
+            return
+        # Warn for any reservation that would have been wiped but was shielded
+        # by a confirmed broker position (the C-BP-PHANTOM-001 scenario).
+        for entry in skipped_protected:
+            logger.warning(
+                f"BP ledger reconciliation: SKIPPED phantom-removal for "
+                f"{entry.get('symbol')} (order_id={str(entry.get('order_id',''))[:8]}) "
+                f"— broker confirms a non-zero position exists. "
+                f"Encumbrance retained. (C-BP-PHANTOM-001)"
+            )
+        if removed:
+            freed = sum(float(r.get("notional", 0.0)) for r in removed)
+            syms = ", ".join(sorted({str(r.get("symbol")) for r in removed}))
+            logger.info(
+                f"BP ledger reconciliation: removed {len(removed)} phantom "
+                f"reservation(s) freeing ${freed:,.2f} ({syms})"
+            )
+
     # ── Broker Position Lookup ────────────────────────────────
     def _get_existing_position_qty(self, symbol: str) -> Tuple[int, str]:
         """Return (abs_qty, side) for symbol from the broker. side ∈ {'long','short',''}.
-        Returns (0, '') if no position or on error. Normalizes across broker shapes:
+        Returns (0, '') if no position found. Returns (-1, 'BROKER_ERROR') when
+        broker.get_positions() raises — callers MUST treat -1 as "cannot verify,
+        skip entry" to avoid the phantom de-duplication bypass (KAIZEN-015).
+        Normalizes across broker shapes:
           - SimBroker:    dict[symbol] → {qty, side, ...}
           - AlpacaBroker: list[{symbol, qty, side, ...}]  (Alpaca qty is signed: negative for shorts)
           - SchwabBroker: list[{instrument:{symbol}, longQuantity, shortQuantity, ...}]
@@ -1825,8 +2120,11 @@ class SwingTradingBot:
         try:
             raw = self.broker.get_positions()
         except Exception as e:
-            logger.warning(f"{symbol}: broker.get_positions() failed: {e}")
-            return 0, ""
+            logger.warning(
+                f"{symbol}: broker.get_positions() failed — returning BROKER_ERROR sentinel "
+                f"to prevent phantom de-duplication bypass (KAIZEN-015): {e}"
+            )
+            return -1, "BROKER_ERROR"
 
         if isinstance(raw, dict):
             pos = raw.get(symbol)
@@ -1877,6 +2175,27 @@ class SwingTradingBot:
 
         return not (too_early or too_late or weekend)
 
+    # ── Concentration: is the name priceable at all? ──────────
+    @staticmethod
+    def _min_lot_exceeds_cap(price: float, equity: float) -> bool:
+        """True when a single minimum round lot (``MIN_LOT_SHARES``) already
+        costs more than the concentration cap allows at this price — i.e. the
+        name cannot be entered at ANY round-lot size on the current account.
+
+        This is the unpriceable-at-any-lot test shared by the pre-sizing entry
+        filter (``scan_symbol``) and the post-sizing concentration guard (the
+        entry loop). It exists because index ETFs (SPY/QQQ) at index prices
+        cost >$75K for one 100-share lot, which on a ~$100K account is ~76% of
+        equity — far past the 20% cap — so no valid entry can ever be sized.
+        Letting such a name through produced an oversized hedged leg whose
+        break-even stop filled instantly and stranded the protective put
+        (2026-06-04 SPY put orphan). Returns False for non-positive inputs so a
+        bad price/equity read never blocks an otherwise-valid entry.
+        """
+        if price <= 0 or equity <= 0:
+            return False
+        return MIN_LOT_SHARES * price > CONCENTRATION_CAP_PCT * equity
+
     # ── Core Scan ────────────────────────────────────────────
     def scan_symbol(
         self,
@@ -1902,7 +2221,9 @@ class SwingTradingBot:
             logger.info(f"{symbol}: RANGING regime — skipped.")
             return None
 
-        score, direction, signals = SignalScorer.score_trending(df)
+        score, direction, signals = SignalScorer.score_trending(
+            df, symbol=symbol, macro_signals=getattr(self, "_cycle_signal_block", None)
+        )
         if direction == "NONE":
             return None
 
@@ -1943,6 +2264,29 @@ class SwingTradingBot:
             logger.info(f"{symbol}: price {entry:.2f} < MIN_PRICE {MIN_PRICE} — skipped.")
             return None
 
+        # ── Pre-sizing concentration filter ──────────────────────────────────
+        # Only block entries where EVEN ONE SHARE exceeds the concentration
+        # cap — i.e., price > CONCENTRATION_CAP_PCT * equity.  The prior
+        # min-lot (100-share) check permanently blocked high-priced names like
+        # EQIX ($1,104/sh) whose risk-based sizing would be ~17 sh (well within
+        # the cap), but whose 100-sh round-lot requirement triggered the old
+        # guard (C-030/C-P-060 fix, 2026-06-04).  The downstream notional-cap
+        # at sizing time (notional_cap_shares) handles right-sizing to ≤20%
+        # equity for any name that passes this filter.
+        _max_enterable_shares = (
+            int(float(equity) * CONCENTRATION_CAP_PCT / float(entry))
+            if float(entry) > 0 else 0
+        )
+        if _max_enterable_shares < 1:
+            _cap_notional = CONCENTRATION_CAP_PCT * float(equity)
+            logger.info(
+                f"ENTRY_SKIP: {symbol} single share ${float(entry):,.2f} "
+                f"exceeds concentration cap ${_cap_notional:,.2f} "
+                f"({CONCENTRATION_CAP_PCT:.0%} of equity ${float(equity):,.2f}) "
+                f"at current account size — not enterable."
+            )
+            return None
+
         levels = TradeCalculator.calculate(entry, direction, atr_val, equity, symbol, score=score)
         if levels is None:
             return None
@@ -1958,6 +2302,13 @@ class SwingTradingBot:
         existing_qty, existing_side = self._get_existing_position_qty(symbol)
         signal_side = "long" if direction == "BUY" else "short"
 
+        if existing_qty == -1:  # BROKER_ERROR sentinel — cannot safely verify positions
+            logger.warning(
+                f"{symbol}: broker position lookup unavailable — skipping entry to avoid "
+                f"duplicate position (KAIZEN-015)"
+            )
+            return None
+
         if existing_qty > 0 and existing_side and existing_side != signal_side:
             logger.warning(
                 f"{symbol}: CONFLICT — {direction} signal opposes existing "
@@ -1965,8 +2316,10 @@ class SwingTradingBot:
             )
             return None
 
-        # 20% notional cap applied to the combined (existing + new) position
-        notional_cap_shares = int((equity * 0.20) / entry) if entry > 0 else full_shares
+        # Concentration notional cap applied to the combined (existing + new) position
+        notional_cap_shares = (
+            int((equity * CONCENTRATION_CAP_PCT) / entry) if entry > 0 else full_shares
+        )
         target_total = min(full_shares, notional_cap_shares)
 
         if existing_qty >= target_total:
@@ -2051,6 +2404,42 @@ class SwingTradingBot:
             logger.warning(f"SPY regime check failed: {e}")
             return True
 
+    # ── Churn circuit-breaker (per-symbol entry-rate backstop) ──────────
+    def _record_entry(self, symbol: str, now: Optional[float] = None) -> None:
+        """Stamp an entry for ``symbol`` and prune the rolling window.
+
+        Called once per accepted entry. Self-initialising so a bot built via
+        ``__new__`` (tests) without ``_entry_history`` cannot AttributeError.
+        """
+        if now is None:
+            now = time.time()
+        if not hasattr(self, "_entry_history"):
+            self._entry_history = {}
+        cutoff = now - CHURN_WINDOW_SEC
+        hist = [t for t in self._entry_history.get(symbol, []) if t >= cutoff]
+        hist.append(now)
+        self._entry_history[symbol] = hist
+
+    def _churn_breaker_tripped(self, symbol: str, now: Optional[float] = None) -> bool:
+        """True when ``symbol`` has been entered ``CHURN_MAX_ENTRIES`` or more
+        times within the trailing ``CHURN_WINDOW_SEC`` — a churn signature.
+
+        Prunes its own rolling window as a side effect, but never places or
+        cancels orders: tripping it only suppresses further *entries*.
+        """
+        if now is None:
+            now = time.time()
+        if not hasattr(self, "_entry_history"):
+            self._entry_history = {}
+            return False
+        cutoff = now - CHURN_WINDOW_SEC
+        recent = [t for t in self._entry_history.get(symbol, []) if t >= cutoff]
+        if recent:
+            self._entry_history[symbol] = recent
+        elif symbol in self._entry_history:
+            del self._entry_history[symbol]
+        return len(recent) >= CHURN_MAX_ENTRIES
+
     def scan_market(self):
         """Scan watchlist and execute qualifying trades (trending-only, v2.1 config)."""
         if not self._is_valid_trading_time():
@@ -2090,6 +2479,24 @@ class SwingTradingBot:
                 f"skipping swing entries, other layers continue."
             )
 
+        # C-P-069 / MAC-040: Late-session entry gate (>=14:30 ET).
+        # Blocks only NEW swing entries — exits and compliance scan continue.
+        # Evidence: 3 stop-outs on 2026-05-29 from entries at 14:56, 15:13, 15:25 ET.
+        # Uses swing_at_max flag (already gates entry loop; does not touch _is_valid_trading_time).
+        try:
+            from zoneinfo import ZoneInfo
+            _now_et = datetime.now(ZoneInfo("America/New_York"))
+        except Exception:
+            logger.warning("zoneinfo unavailable — late-session gate using local clock (may be incorrect if not ET)")
+            _now_et = datetime.now()
+        _late_session = (_now_et.hour * 60 + _now_et.minute) >= (14 * 60 + 30)
+        if _late_session and not swing_at_max:
+            swing_at_max = True
+            logger.info(
+                "Late-session gate (>=14:30 ET) — new SWING entries blocked; "
+                "exits and compliance scan continue."
+            )
+
         logger.info(f"-- Market Scan Starting: {datetime.now().strftime('%H:%M:%S')} --")
 
         # Get account equity for 2%-risk position sizing
@@ -2101,6 +2508,15 @@ class SwingTradingBot:
         # Capture start-of-day equity on the first scan of each day
         if self.daily_start_equity <= 0:
             self.daily_start_equity = equity
+
+        # Refresh the live-equity view used by the options/wheel layers'
+        # equity_fn (lambda: self.equity). Fail-safe: keep prior value on error.
+        try:
+            self.equity = float(
+                self.broker.get_account().get("equity", self.equity)
+            ) or self.equity
+        except Exception as e:
+            logger.warning(f"Equity refresh failed — keeping {self.equity}: {e}")
 
         # SPY compound filter (checked once per scan, not per symbol)
         spy_bull = self._spy_is_bull()
@@ -2120,10 +2536,21 @@ class SwingTradingBot:
         try:
             signal_block = macro_sentinel.get_signal_block(self.watchlist)
             claude_candidates = decider.decide_batch(signal_block)
+
+            # Opus escalation: focused second pass for high-conviction candidates
+            # (confluence_score OR macro_conviction >= HIGH_CONVICTION_SCORE).
+            # Sonnet does the batch screen; Opus is reserved for the final
+            # conviction read on the strongest setups. See
+            # trade_decider.ClaudeDecider.escalate_candidates.
+            claude_candidates = decider.escalate_candidates(signal_block, claude_candidates)
         except Exception as e:
             logger.error(f"Macro/Claude layer error — proceeding without macro filter: {e}")
             signal_block = {}
             claude_candidates = []
+
+        # Cache the full signal block for this cycle so per-symbol scan_symbol
+        # calls can feed the 5 macro-source bonuses into score_trending.
+        self._cycle_signal_block = signal_block or {}
 
         if decider.halt_trading:
             logger.warning("Macro HALT from trade_decider — scan cycle skipped.")
@@ -2152,6 +2579,30 @@ class SwingTradingBot:
                 _age = time.time() - _last
                 if _last and _age < 300:
                     logger.info(f"skipping {symbol} - opened {int(_age)}s ago (cooldown)")
+                    continue
+                # Churn circuit-breaker: if this symbol has been entered
+                # CHURN_MAX_ENTRIES times within CHURN_WINDOW_SEC, an exit
+                # source is flattening it as fast as we open it (stale-code
+                # self-churn, a duplicate process, or an exit-logic regression).
+                # Stop re-entering and alert once per episode. Only suppresses
+                # NEW entries — never places or cancels orders.
+                if self._churn_breaker_tripped(symbol):
+                    if not hasattr(self, "_churn_alerted"):
+                        self._churn_alerted = set()
+                    if symbol not in self._churn_alerted:
+                        self._churn_alerted.add(symbol)
+                        _churn_msg = (
+                            f"CHURN BREAKER: {symbol} entered "
+                            f">={CHURN_MAX_ENTRIES}x in {CHURN_WINDOW_SEC // 60}min "
+                            f"— suppressing re-entry until the window clears. An "
+                            f"exit source is flattening it on entry; verify only "
+                            f"ONE bot instance is running on current source."
+                        )
+                        logger.error(_churn_msg)
+                        try:
+                            notifier.send_alert(_churn_msg, "CRITICAL")
+                        except Exception:
+                            pass
                     continue
                 try:
                     signal = self.scan_symbol(symbol, equity=equity, spy_bull=spy_bull)
@@ -2340,16 +2791,43 @@ class SwingTradingBot:
                 _unrounded_notional = (
                     float(signal.position_size) * float(signal.entry_price)
                 )
-                _requires_hedge = _unrounded_notional > equity * 0.20
+                _requires_hedge = _unrounded_notional > equity * CONCENTRATION_CAP_PCT
                 if _requires_hedge:
-                    _rounded_qty = (int(signal.position_size) // 100) * 100
-                    if _rounded_qty < 100:
+                    _rounded_qty = (int(signal.position_size) // MIN_LOT_SHARES) * MIN_LOT_SHARES
+                    if _rounded_qty < MIN_LOT_SHARES:
                         _msg = (
                             f"REJECTED {signal.symbol} {signal.action} "
                             f"x{signal.position_size} -- unrounded_notional="
-                            f"${_unrounded_notional:,.2f} > 20% of equity="
-                            f"${equity:,.2f} requires hedge, but rounding to "
-                            f"100s yields {_rounded_qty} sh (< 100). Skipping."
+                            f"${_unrounded_notional:,.2f} > {CONCENTRATION_CAP_PCT:.0%} "
+                            f"of equity=${equity:,.2f} requires hedge, but rounding "
+                            f"to {MIN_LOT_SHARES}s yields {_rounded_qty} sh "
+                            f"(< {MIN_LOT_SHARES}). Skipping."
+                        )
+                        logger.warning(_msg)
+                        _log_position_monitor_warning(_msg)
+                        continue
+                    # Post-sizing concentration guard: even a valid round lot can
+                    # bust the cap. If the rounded position still exceeds the cap
+                    # AND a single minimum lot already exceeds the cap at this
+                    # price, the name is unpriceable at any round-lot size — reject
+                    # rather than enter an oversized hedged leg whose break-even
+                    # stop fills instantly and strands the put. (Backstops the
+                    # pre-sizing ENTRY_SKIP filter in scan_symbol for any signal
+                    # that reaches the entry loop another way.)
+                    _rounded_notional = _rounded_qty * float(signal.entry_price)
+                    if (
+                        _rounded_notional > equity * CONCENTRATION_CAP_PCT
+                        and self._min_lot_exceeds_cap(float(signal.entry_price), float(equity))
+                    ):
+                        _cap_notional = equity * CONCENTRATION_CAP_PCT
+                        _min_lot_notional = MIN_LOT_SHARES * float(signal.entry_price)
+                        _msg = (
+                            f"CONCENTRATION_REJECT: {signal.symbol} minimum lot "
+                            f"({MIN_LOT_SHARES} sh @ ${float(signal.entry_price):,.2f} "
+                            f"= ${_min_lot_notional:,.2f}) exceeds cap "
+                            f"${_cap_notional:,.2f} ({CONCENTRATION_CAP_PCT:.0%} of "
+                            f"equity ${equity:,.2f}) — minimum lot exceeds cap at "
+                            f"current price."
                         )
                         logger.warning(_msg)
                         _log_position_monitor_warning(_msg)
@@ -2358,8 +2836,9 @@ class SwingTradingBot:
                         logger.info(
                             f"ROUND_LOT {signal.symbol}: {signal.position_size}"
                             f" -> {_rounded_qty} sh (notional "
-                            f"${_unrounded_notional:,.2f} > 20% of equity "
-                            f"${equity:,.2f}; hedged positions must be in 100s)"
+                            f"${_unrounded_notional:,.2f} > {CONCENTRATION_CAP_PCT:.0%} "
+                            f"of equity ${equity:,.2f}; hedged positions must be in "
+                            f"{MIN_LOT_SHARES}s)"
                         )
                         signal.position_size = _rounded_qty
                         signal.half_shares = _rounded_qty
@@ -2399,6 +2878,9 @@ class SwingTradingBot:
                     # Stamp cooldown: blocks identical-signal re-fires for 5 min,
                     # protecting against the scanner re-emitting before fills propagate.
                     self._recently_opened[signal.symbol] = time.time()
+                    # Feed the churn circuit-breaker: counts entries per symbol
+                    # within CHURN_WINDOW_SEC so runaway re-entry is capped.
+                    self._record_entry(signal.symbol)
                     macro_data = macro_approved.get(signal.symbol, {})
                     is_confirmed = result.get("status") == "filled"
                     # FIX 1: extract stop leg order ID from bracket result legs
@@ -2817,6 +3299,63 @@ class SwingTradingBot:
         except Exception as e:
             logger.error(f"FUTURES layer error: {e}")
 
+        # ── SCALP layer (intraday ORB, 20% equity, EOD hard close 3:50 PM ET) ─
+        try:
+            # Always run check_exits every cycle (handles EOD force-close + broker fills)
+            scalp_closed = self.scalp.check_exits()
+            for c in scalp_closed:
+                exit_reason = c.get("exit_reason", "unknown")
+                pnl         = c.get("pnl", 0.0)
+                logger.info(
+                    f"SCALP EXIT [{exit_reason}]: {c.get('symbol')} x{c.get('qty')} "
+                    f"entry={c.get('entry_price',0):.2f} exit={c.get('exit_price',0):.2f} "
+                    f"pnl=${pnl:+.2f}"
+                )
+                log_trade({
+                    "date":         date.today().isoformat(),
+                    "symbol":       c.get("symbol", ""),
+                    "layer":        "SCALP",
+                    "action":       "exit",
+                    "entry_date":   c.get("entry_date", ""),
+                    "exit_date":    date.today().isoformat(),
+                    "entry_time":   c.get("entry_time", ""),
+                    "qty":          c.get("qty", 0),
+                    "entry_price":  c.get("entry_price", 0.0),
+                    "exit_price":   c.get("exit_price", 0.0),
+                    "pnl":          pnl,
+                    "pnl_pct":      c.get("pnl_pct", 0.0),
+                    "exit_reason":  exit_reason,
+                    "or_high":      c.get("or_high", 0.0),
+                    "or_low":       c.get("or_low", 0.0),
+                    "vol_ratio":    c.get("vol_ratio", 0.0),
+                })
+
+            # scan_entries only fires during 9:45–11:00 AM entry window
+            scalp_entered = self.scalp.scan_entries({})
+            for se in scalp_entered:
+                logger.info(
+                    f"SCALP ENTRY logged: {se.get('symbol')} x{se.get('qty')} "
+                    f"@ {se.get('entry_price',0):.2f}"
+                )
+                log_trade({
+                    "date":         date.today().isoformat(),
+                    "symbol":       se.get("symbol", ""),
+                    "layer":        "SCALP",
+                    "action":       "entry",
+                    "entry_date":   se.get("entry_date", ""),
+                    "entry_time":   se.get("entry_time", ""),
+                    "qty":          se.get("qty", 0),
+                    "entry_price":  se.get("entry_price", 0.0),
+                    "stop_price":   se.get("stop_price", 0.0),
+                    "target_price": se.get("target_price", 0.0),
+                    "or_high":      se.get("or_high", 0.0),
+                    "or_low":       se.get("or_low", 0.0),
+                    "vol_ratio":    se.get("vol_ratio", 0.0),
+                    "order_id":     se.get("order_id", ""),
+                })
+        except Exception as e:
+            logger.error(f"SCALP layer error: {e}")
+
         # Persist top candidates and macro snapshot for daily_status.py
         self._save_scan_artifacts(signals, signal_block, decider)
 
@@ -2873,8 +3412,127 @@ class SwingTradingBot:
                             )
                     pos.entry_price = fill_price
                     pos.fill_status = "open"
+                    # C-TRADELOG-FILL-001 (2026-06-08): persist the confirmed
+                    # fill back to trade_log.jsonl so reporters/dashboards see
+                    # the actual fill price instead of the pending placeholder.
+                    if pos.order_id:
+                        updated = update_trade_log_fill(pos.order_id, fill_price)
+                        if not updated:
+                            logger.warning(
+                                f"_check_fills: could not update trade_log "
+                                f"for {sym} order_id={pos.order_id[:8]} "
+                                f"— entry may have been already updated or "
+                                f"order_id not found."
+                            )
         except Exception as e:
             logger.warning(f"_check_fills error: {e}")
+
+    def _reconcile_stop_fills(self) -> None:
+        """Reconcile broker-side stop fills against the internal book.
+
+        The bot arms a GTC stop leg at the broker (the entry bracket, then a
+        cancel+replace on every trail/break-even update — see
+        ``_update_stop_order``), so ``pos.stop_order_id`` always points at the
+        currently-live protective stop. The monitor loop normally detects an
+        exit with a *close-based* test (``close <= effective_stop``). That test
+        MISSES a stop that filled on an intrabar wick when the daily close then
+        recovers ABOVE the stop — the common failure mode for the tight
+        break-even-clamped stop, which sits right at entry. The position then
+        lingers in ``self.open_positions`` even though the broker is already
+        flat, which suppresses ``_close_position``'s hedge-release path and
+        strands the protective option leg (the 2026-06-04 SPY put orphan).
+
+        Fix: poll the broker's recently-filled orders and, for any open
+        position whose live ``stop_order_id`` is among them, settle the
+        position in the book via ``_close_position`` (logs the exit, releases
+        BP, releases hedges, deletes from the book). ``_close_position`` places
+        NO broker order, so this can never double-sell shares the stop already
+        disposed of. Catches break-even AND ordinary/trailing stop fills — both
+        flow through the same ``stop_order_id``.
+        """
+        if not self.open_positions or not hasattr(self.broker, "get_filled_orders"):
+            return
+
+        # Only entry-confirmed positions that carry a live stop leg can have a
+        # stop fill to reconcile.
+        tracked = {
+            pos.stop_order_id: (sym, pos)
+            for sym, pos in self.open_positions.items()
+            if getattr(pos, "stop_order_id", "") and pos.fill_status == "open"
+        }
+        if not tracked:
+            return
+
+        try:
+            filled = self.broker.get_filled_orders()
+        except Exception as e:
+            logger.warning(f"_reconcile_stop_fills: get_filled_orders failed: {e}")
+            return
+        matched = [o for o in filled if o.get("id") in tracked]
+        if not matched:
+            return
+
+        # Confirm broker state so a scale-in residual (a stop leg sized for the
+        # original qty while the position was later doubled) cannot falsely
+        # flatten the whole book. ``positions_known=False`` means the broker
+        # read failed — fall back to acting on the filled-stop signal alone,
+        # which still beats stranding the protective hedge.
+        live_qty: Dict[str, int] = {}
+        positions_known = True
+        try:
+            for bp in (self.broker.get_positions() or []):
+                if not isinstance(bp, dict):
+                    continue
+                psym = bp.get("symbol")
+                if not psym:
+                    continue
+                try:
+                    live_qty[psym] = abs(int(float(bp.get("qty", 0) or 0)))
+                except (TypeError, ValueError):
+                    pass
+        except Exception as e:
+            logger.warning(f"_reconcile_stop_fills: get_positions failed: {e}")
+            positions_known = False
+
+        for order in matched:
+            symbol, pos = tracked[order["id"]]
+            if symbol not in self.open_positions:
+                continue  # already settled earlier this pass
+
+            residual = live_qty.get(symbol, 0)
+            if positions_known and residual > 0:
+                logger.warning(
+                    f"{symbol}: stop leg {order['id'][:8]} filled but broker "
+                    f"still holds {residual} sh — book NOT reconciled "
+                    f"(residual left for the compliance scan to re-arm)."
+                )
+                continue
+
+            try:
+                fill_price = float(order.get("filled_avg_price") or 0.0)
+            except (TypeError, ValueError):
+                fill_price = 0.0
+            if fill_price <= 0:
+                fill_price = pos.stop_loss or pos.entry_price
+
+            # Label the exit: a stop clamped to (or past) the break-even floor
+            # reads as a break-even stop; otherwise a protective/trailing stop.
+            be = SwingTradingBot._break_even_price(
+                pos.entry_price, pos.position_size, pos.action
+            )
+            if pos.action == "BUY":
+                is_be = pos.stop_loss >= be - 0.01
+            else:
+                is_be = pos.stop_loss <= be + 0.01
+            reason = "break_even_stop_fill" if is_be else "stop_fill_reconciled"
+
+            logger.info(
+                f"{symbol}: broker stop leg {order['id'][:8]} FILLED @ "
+                f"{fill_price:.2f} (stop={pos.stop_loss:.2f} "
+                f"entry={pos.entry_price:.2f}) — reconciling book + releasing "
+                f"hedge [{reason}]"
+            )
+            self._close_position(symbol, pos, fill_price, reason)
 
     def _save_scan_artifacts(self, signals: list, signal_block: dict, decider) -> None:
         """Write scan_candidates.json and macro_cache.json to the reports directory."""
@@ -2905,7 +3563,7 @@ class SwingTradingBot:
         # Macro cache (structure mirrors signal_block from macro_sentinel)
         try:
             macro_cache = {
-                "timestamp":           signal_block.get("timestamp", datetime.utcnow().isoformat() + "Z"),
+                "timestamp":           signal_block.get("timestamp", datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")),
                 "risk_score":          signal_block.get("risk_score", 0),
                 "halt_trading":        decider.halt_trading,
                 "geopolitical_events": signal_block.get("geopolitical_events", []),
@@ -2992,6 +3650,13 @@ class SwingTradingBot:
             checked += 1
             symbol = bp.get("symbol") or (bp.get("instrument") or {}).get("symbol", "")
             if not symbol:
+                continue
+
+            # Skip option (OCC-symbol) positions: this scan manages EQUITY
+            # stop/TP via OCO, and Alpaca rejects complex orders on options
+            # (422 code 42210000). Protective option legs are managed by the
+            # hedge-release path, not here. (Coordinator-approved 2026-06-03.)
+            if _OCC_PREFIX_RE.match(symbol.upper()):
                 continue
 
             # Determine qty + side across broker shapes
@@ -3331,6 +3996,14 @@ class SwingTradingBot:
                 if not symbol:
                     continue
 
+                # Skip option (OCC-symbol) positions: put/call hedges have no
+                # trailing stops, and fetching equity daily bars for an option
+                # symbol is wasteful and emits "only 200 bars" log noise.
+                # Protective option legs are managed by the hedge-release path.
+                # Mirrors the _OCC_PREFIX_RE skip in _portfolio_compliance_scan.
+                if _OCC_PREFIX_RE.match(symbol.upper()):
+                    continue
+
                 # Determine qty + side (cross-broker normalization)
                 if "qty" in bp:
                     qty_signed = int(float(bp.get("qty", 0) or 0))
@@ -3415,21 +4088,23 @@ class SwingTradingBot:
                 else:
                     unrealized_pct = (entry_price - current_price) / entry_price
 
-                # -- Live conviction re-score (drives ATR multiplier) --
-                # Re-run the same scorer used at entry on the latest bars,
-                # then apply the same +0.5 macro confirmation bonus if the
-                # cached macro bias agrees with this position's direction.
-                # If the scorer's direction has flipped against our side, the
-                # live score for this position direction is zero by definition.
+                # -- Live re-score (diagnostic only; feeds the trail log) --
+                # Re-run the entry scorer on the latest bars and apply the same
+                # +0.5 macro confirmation bonus when the cached macro bias agrees
+                # with this position's direction. The score is recorded for
+                # post-trade analysis ONLY — it no longer drives any exit.
+                # Matching the backtester (Sharpe 2.99), a held SWING position
+                # exits ONLY on STOP/TARGET/DEADMONEY/TIME (see monitor_positions).
+                # The old score-tie and sub-threshold conviction-band exits were
+                # removed: they had no backtested edge and churned winners out of
+                # trends the backtester would have held.
                 pos_dir = "BUY" if side == "long" else "SELL"
                 live_score = 0.0
                 live_direction = "NONE"
-                score_valid = False
                 try:
                     live_raw, live_direction, _live_sigs = (
                         SignalScorer.score_trending(df)
                     )
-                    score_valid = True
                     if live_direction == pos_dir:
                         live_score = float(live_raw)
                         macro_bias = (
@@ -3443,99 +4118,9 @@ class SwingTradingBot:
                 except Exception as e:
                     logger.warning(f"TRAIL: {symbol} live re-score failed: {e}")
                     live_score = 0.0
-                    score_valid = False
 
-                # -- Live-score exit rule --
-                # Single source of truth: the scorer drives both entry and
-                # exit. Two exit conditions, both flatten via market order:
-                #   (a) live_score < entry_threshold           -> SIGNAL BELOW THRESHOLD
-                #   (b) live_score within +0.25 of threshold   -> THRESHOLD TIE
-                # Rule 2 (tie = close): when in doubt, preserve capital and
-                # take profit. Skip on score-fetch failure to avoid spurious
-                # exits from transient data errors.
-                if score_valid:
-                    _c_bump = contrarian_monitor.contrarian_threshold_bump(symbol, 0)
-                    _e_bump = execution_score.execution_threshold_bump(symbol)
-                    entry_threshold = MIN_SCORE_TREND + _c_bump + _e_bump
-
-                    _exit_reason = ""
-                    if live_score < entry_threshold:
-                        _exit_reason = "signal_below_threshold"
-                        logger.warning(
-                            f"SIGNAL BELOW THRESHOLD - exiting {symbol} "
-                            f"live_score={live_score:.1f}"
-                        )
-                    elif (live_score - entry_threshold) <= 0.25:
-                        _exit_reason = "threshold_tie"
-                        logger.warning(f"THRESHOLD TIE - exiting {symbol}")
-
-                    if _exit_reason:
-                        # Cancel any resting bracket stop/TP legs so they
-                        # cannot fire after the position is already flat.
-                        if hasattr(self.broker, "cancel_order_by_id"):
-                            for _leg in (stops + limits):
-                                _oid = _leg.get("id") if isinstance(_leg, dict) else None
-                                if _oid:
-                                    try:
-                                        self.broker.cancel_order_by_id(_oid)
-                                    except Exception as _ce:
-                                        logger.warning(
-                                            f"TRAIL: {symbol} cancel stop/TP "
-                                            f"{_oid} failed: {_ce}"
-                                        )
-                                    margin_ledger.release(_oid)
-                        # Market exit: opposite side of the open position.
-                        _exit_side = "sell" if side == "long" else "buy"
-                        _exit_qty = abs(qty_signed)
-                        try:
-                            self.broker.place_order(symbol, _exit_qty, _exit_side)
-                        except Exception as _oe:
-                            logger.error(
-                                f"TRAIL: {symbol} market exit order failed: {_oe}"
-                            )
-                            continue
-                        _tracked = self.open_positions.get(symbol)
-                        if _tracked is not None:
-                            try:
-                                self._close_position(
-                                    symbol, _tracked, current_price, _exit_reason,
-                                )
-                            except Exception as _xe:
-                                logger.error(
-                                    f"TRAIL: {symbol} _close_position bookkeeping "
-                                    f"failed: {_xe}"
-                                )
-                        # Skip remaining trail bookkeeping for this position.
-                        continue
-
-                # -- Conviction state -> ATR multiplier + state label --
-                conviction_state, multiplier_used, exit_reason = (
-                    _live_conviction_state(
-                        live_score, unrealized_pct, MIN_SCORE_TREND
-                    )
-                )
-
-                # -- Sub-threshold or ambiguous (tie) conviction => exit --
-                if conviction_state == "EXITING":
-                    if exit_reason == "threshold_tie":
-                        logger.warning(
-                            f"THRESHOLD TIE - closing {symbol} "
-                            f"score={live_score:.2f} "
-                            f"threshold={MIN_SCORE_TREND:.2f} band=+/-0.25"
-                        )
-                    else:
-                        logger.warning(
-                            f"SIGNAL BELOW THRESHOLD - exiting {symbol} "
-                            f"live_score={live_score:.1f} "
-                            f"threshold={MIN_SCORE_TREND:.1f}"
-                        )
-                    self._market_close_for_signal_exit(
-                        symbol=symbol,
-                        side=side,
-                        qty=abs(qty_signed),
-                        current_price=current_price,
-                        orders_by_key=orders_by_key,
-                    )
+                # -- Trailing-stop ATR multiplier (sizing only; never an exit) --
+                multiplier_used = _live_trail_multiplier(unrealized_pct)
 
                 # High-water mark: best unrealized_pct seen for this position
                 hwm = self._high_water_marks.get(symbol)
@@ -3565,9 +4150,9 @@ class SwingTradingBot:
 
                 # Desired stop from live multiplier (HWM-anchored trail).
                 # Stored on the snapshot for the stop-tightening branch
-                # (gated by the 30-min guard) to consume. Zeroed out when
-                # EXITING since the position is being market-closed.
-                if conviction_state == "EXITING" or atr_val <= 0:
+                # (gated by the 30-min guard) to consume. Zeroed only when ATR
+                # is unavailable — the trail never market-closes a position.
+                if atr_val <= 0:
                     desired_stop = 0.0
                 elif side == "long":
                     desired_stop = hwm["price"] - multiplier_used * atr_val
@@ -3577,8 +4162,8 @@ class SwingTradingBot:
                 # -- Break-even hard floor (Rule 1) --
                 # A previously-profitable trade (HWM moved past entry) must
                 # never have a stop worse than break-even (entry +/- exit
-                # fees). Applied every cycle regardless of conviction_state;
-                # only kicks in when a stop is queued (desired_stop > 0).
+                # fees). Applied every cycle; only kicks in when a stop is
+                # queued (desired_stop > 0).
                 was_profitable = (
                     (side == "long" and hwm["price"] > entry_price)
                     or (side == "short" and hwm["price"] < entry_price)
@@ -3627,7 +4212,7 @@ class SwingTradingBot:
                         f"{pullback_from_hwm_pct:.6f}",
                         f"{live_score:.4f}",
                         f"{multiplier_used:.4f}",
-                        conviction_state,
+                        "RUNNING",   # held until STOP/TARGET/DEADMONEY/TIME
                     ],
                 )
 
@@ -3644,7 +4229,7 @@ class SwingTradingBot:
                     "unrealized_pct": unrealized_pct,
                     "live_score": live_score,
                     "multiplier_used": multiplier_used,
-                    "conviction_state": conviction_state,
+                    "conviction_state": "RUNNING",
                     "desired_stop": desired_stop,
                 }
 
@@ -3786,88 +4371,6 @@ class SwingTradingBot:
             )
         except Exception as e:
             logger.error(f"AUTOPSY: {symbol} write failed: {e}")
-
-    # -- Signal-driven market exit (sub-threshold conviction) --
-    def _market_close_for_signal_exit(
-        self,
-        symbol: str,
-        side: str,
-        qty: int,
-        current_price: float,
-        orders_by_key: dict,
-    ) -> None:
-        """
-        Place a market close when live conviction has dropped below the
-        entry threshold. Cancels any live OCO exit-side legs first to
-        release qty reservation, then submits a market close. For tracked
-        positions, calls _close_position for trade-log + daily P&L
-        bookkeeping. Best-effort; never raises. ASCII-only log strings.
-        """
-        if qty <= 0:
-            return
-        close_side = "sell" if side == "long" else "buy"
-        try:
-            # Cancel live exit-side legs (stop + limit) to free qty
-            existing_stops = orders_by_key.get((symbol, close_side, "stop"), [])
-            existing_limits = orders_by_key.get((symbol, close_side, "limit"), [])
-            to_cancel = [
-                o for o in (existing_stops + existing_limits) if o.get("id")
-            ]
-            if to_cancel and hasattr(self.broker, "cancel_order_by_id"):
-                for o in to_cancel:
-                    oid = o.get("id", "")
-                    try:
-                        self.broker.cancel_order_by_id(oid)
-                    except Exception as _ce:
-                        logger.warning(
-                            f"SIGNAL EXIT: {symbol} cancel {oid[:8]} "
-                            f"failed (continuing): {_ce}"
-                        )
-                    margin_ledger.release(oid)
-                if hasattr(self.broker, "wait_for_qty_available"):
-                    try:
-                        self.broker.wait_for_qty_available(symbol, max_wait=5.0)
-                    except Exception:
-                        pass
-
-            # Submit market close
-            result = self.broker.place_order(symbol, qty, close_side, "market")
-            status = (result.get("status") or "").lower()
-            fill_price = 0.0
-            try:
-                fill_price = float(result.get("filled_avg_price") or 0.0)
-            except Exception:
-                fill_price = 0.0
-            ok_statuses = (
-                "filled", "accepted", "new", "pending_new", "simulated",
-            )
-            if status not in ok_statuses:
-                logger.error(
-                    f"SIGNAL EXIT: {symbol} market close returned "
-                    f"status={status!r} - manual intervention recommended."
-                )
-                return
-            logger.info(
-                f"SIGNAL EXIT: {symbol} market {close_side} x{qty} submitted "
-                f"(status={status}, fill={fill_price:.2f}, "
-                f"cancelled_legs={len(to_cancel)})"
-            )
-
-            # Trade-log + daily P&L bookkeeping for tracked positions
-            tracked = self.open_positions.get(symbol)
-            if tracked:
-                exit_price = fill_price if fill_price > 0 else current_price
-                try:
-                    self._close_position(
-                        symbol, tracked, exit_price, "signal_below_threshold"
-                    )
-                except Exception as _le:
-                    logger.warning(
-                        f"SIGNAL EXIT: {symbol} _close_position bookkeeping "
-                        f"failed (broker exit still placed): {_le}"
-                    )
-        except Exception as e:
-            logger.error(f"SIGNAL EXIT: {symbol} fatal: {e}")
 
     # -- Stop calibration report (on-demand) --
     def _stop_calibration_report(self) -> Optional[str]:
@@ -4259,6 +4762,13 @@ class SwingTradingBot:
         # duplicate the sidecar pass.
         handled_occs: set = set()
 
+        # Bug 3: a contract tracked in the sidecar that FAILS to close must not
+        # have its tracker wiped — leaving it lets _verify_hedge_release_complete
+        # detect the residual and run the safety-net sweep. sidecar_tracked = a
+        # real contract was recorded; sidecar_closed = it was queued/closed OK.
+        sidecar_tracked = False
+        sidecar_closed = False
+
         # ── Pass 1: sidecar (source-of-truth) ─────────────────────────
         try:
             active = _read_active_hedges()
@@ -4275,6 +4785,7 @@ class SwingTradingBot:
             except Exception:
                 sidecar_qty = 0
             if sidecar_occ and sidecar_qty > 0:
+                sidecar_tracked = True
                 try:
                     written = signal_exit(
                         symbol=sidecar_occ,
@@ -4290,6 +4801,7 @@ class SwingTradingBot:
                     )
                     written = False
                 if written:
+                    sidecar_closed = True
                     closed += 1
                     handled_occs.add(sidecar_occ)
                     logger.info(
@@ -4384,16 +4896,25 @@ class SwingTradingBot:
                         f"{occ}: {e}"
                     )
 
-        # ── Sidecar cleanup ───────────────────────────────────────────
-        # Whether or not we found contracts to close, the underlying is
-        # no longer held — clear the tracker so subsequent re-entries
-        # start fresh.
-        try:
-            release_hedge_record(target)
-        except Exception as e:
+        # ── Sidecar cleanup (Bug 3: conditional, not unconditional) ────
+        # Clear the tracker only when there was nothing tracked, or the tracked
+        # contract was actually queued/closed. If a tracked contract FAILED to
+        # close, KEEP the entry: wiping it here is what stranded the 2026-06
+        # DDOG/SPY puts (ORPHAN_OPTION_NO_EQUITY) — it blinded
+        # _verify_hedge_release_complete, whose worthless-sweep safety net never
+        # fired because the residual it checks for had already been deleted.
+        if sidecar_tracked and not sidecar_closed:
             logger.warning(
-                f"HEDGE_RELEASE: release_hedge_record failed for {target}: {e}"
+                f"HEDGE_RELEASE: tracked hedge for {target} did NOT close; "
+                f"retaining active_hedges.json entry for the completeness check."
             )
+        else:
+            try:
+                release_hedge_record(target)
+            except Exception as e:
+                logger.warning(
+                    f"HEDGE_RELEASE: release_hedge_record failed for {target}: {e}"
+                )
 
         if closed == 0:
             logger.debug(
@@ -4477,6 +4998,23 @@ class SwingTradingBot:
                 # Only sweep LONG protective legs; short options going to
                 # zero is the profitable outcome for the short writer.
                 continue
+            # C-BP-PHANTOM-001 (2026-06-08): The initial position snapshot
+            # (equity_underlyings) may have been stale or suffered a
+            # classification miss (wrong asset_class field, OCC regex edge
+            # case).  Re-verify the underlying at the broker with a fresh
+            # targeted call before queuing an irreversible hedge exit.
+            recheck_qty, _ = self._get_existing_position_qty(underlying)
+            if recheck_qty != 0:
+                # recheck_qty > 0  → equity confirmed open; hedge stays.
+                # recheck_qty == -1 → broker error; err on the side of caution.
+                logger.warning(
+                    f"_release_orphaned_options: {occ} appeared orphaned in "
+                    f"initial snapshot (underlying {underlying} absent) but "
+                    f"real-time recheck shows qty={recheck_qty} — skipping "
+                    f"orphan exit to avoid stranding a live hedge. "
+                    f"(C-BP-PHANTOM-001)"
+                )
+                continue
             abs_qty = abs(qty_signed)
             try:
                 written = signal_exit(
@@ -4512,6 +5050,67 @@ class SwingTradingBot:
             )
         return released
 
+    # ── Hedge existence check (Bug 2 — no duplicate protective legs) ──
+    def _has_existing_hedge(self, symbol: str, option_type: str) -> bool:
+        """True when a protective ``option_type`` leg already exists for
+        ``symbol``. Checks two sources (defense-in-depth), mirroring the
+        compliance-scan detection order:
+
+          1. ``active_hedges.json`` sidecar (source-of-truth; survives a bot
+             restart and catches a *filled* put that leaves no resting order).
+          2. Live broker option positions whose OCC root == ``symbol`` and
+             whose type matches (``P`` for a long-protecting put, ``C`` for a
+             short-protecting call), held long (qty > 0).
+
+        Best-effort: any read error returns False (fail-open → place the hedge),
+        since an unhedged concentrated position is the more dangerous state.
+        """
+        target = (symbol or "").upper()
+        if not target:
+            return False
+        want = "P" if option_type == "put" else "C"
+
+        # (1) Sidecar tracker.
+        try:
+            records = _read_active_hedges()
+            rec = records.get(target) or records.get(symbol)
+            if isinstance(rec, dict) and rec.get("symbol"):
+                occ = str(rec.get("symbol")).upper()
+                m = _OCC_PREFIX_RE.match(occ)
+                if m and m.group(1) == target and occ[len(m.group(1)) + 6] == want:
+                    return True
+        except Exception as e:
+            logger.debug(f"_has_existing_hedge: sidecar read failed for {target}: {e}")
+
+        # (2) Live broker option positions.
+        try:
+            raw = self.broker.get_positions()
+        except Exception as e:
+            logger.debug(f"_has_existing_hedge: get_positions failed for {target}: {e}")
+            return False
+        positions: list = []
+        if isinstance(raw, dict):
+            for sym, p in raw.items():
+                if isinstance(p, dict):
+                    positions.append({"symbol": sym, **p})
+        elif isinstance(raw, list):
+            positions = list(raw)
+        for bp in positions:
+            occ = (bp.get("symbol") or "").upper()
+            m = _OCC_PREFIX_RE.match(occ)
+            if not m or m.group(1) != target:
+                continue
+            if occ[len(m.group(1)) + 6] != want:
+                continue
+            side = (bp.get("side") or "").lower()
+            try:
+                q = float(bp.get("qty", 0) or 0)
+            except Exception:
+                q = 0.0
+            if side == "long" or q > 0:
+                return True
+        return False
+
     # ── Options Hedge Helper ──────────────────────────────────
     def _place_hedge(self, symbol: str, action: str, shares: int, entry_price: float) -> bool:
         """
@@ -4519,17 +5118,35 @@ class SwingTradingBot:
         action = "BUY"  → buy OTM put  (protects long)
         action = "SELL" → buy OTM call (protects short)
 
-        Returns True iff a hedge contract was submitted to the broker.
-        False is returned on any skip (too small, missing broker capability,
-        no tradable contracts, or submission failure). The atomic-entry
-        rollback path in ``_scan_market_body`` uses this signal to decide
-        whether to flatten the equity leg that was just opened.
+        Returns True when the underlying is protected — either because a hedge
+        contract was freshly submitted, OR because one already existed (Bug 2
+        dedup: never stack a second protective leg on the same underlying).
+        False is returned on any skip that leaves the position UNHEDGED (too
+        small, missing broker capability, no tradable contracts, or submission
+        failure). The atomic-entry rollback path in ``_scan_market_body`` uses
+        this signal to decide whether to flatten the equity leg just opened, so
+        an already-hedged underlying must report True (do not flatten).
         """
-        contracts = shares // 100
+        # Coordinator policy 2026-06-03: overhedge partial lots (ceil not floor)
+        # so positions like QQQ (77sh) and SMH (38sh) get >=1 contract instead
+        # of rounding down to 0 and being left unhedged.
+        contracts = math.ceil(shares / 100)
         if contracts < 1:
-            return False  # Too small to hedge
+            return False  # Too small to hedge (only shares <= 0)
 
         option_type = "put" if action == "BUY" else "call"
+
+        # ── Dedup guard (Bug 2): never place a second hedge on the same
+        # underlying. A filled put leaves no resting order, so re-running the
+        # entry/compliance/EOD hedge path would otherwise stack a duplicate
+        # protective leg and burn premium. Return True so the atomic-entry
+        # rollback treats the position as protected and does NOT flatten it.
+        if self._has_existing_hedge(symbol, option_type):
+            logger.info(
+                f"HEDGE skip for {symbol}: existing {option_type} hedge already "
+                f"present for underlying — not placing a duplicate."
+            )
+            return True
 
         # Strike: 5% OTM
         if option_type == "call":
@@ -4851,6 +5468,18 @@ class SwingTradingBot:
         Daily-bar monitor: close-based stops, scale-in (days 1-3),
         time stop (day 30), partial/full targets on daily high/low.
         """
+        if not self.open_positions:
+            return
+
+        # Reconcile any broker-side stop fills FIRST — especially the tight
+        # break-even stop that an intrabar wick fills while the daily close
+        # recovers above it. This must run before the close-based monitor so
+        # the post-close hedge-release path fires and no protective option leg
+        # is stranded (2026-06-04 SPY put orphan). Never aborts the monitor.
+        try:
+            self._reconcile_stop_fills()
+        except Exception as e:
+            logger.error(f"_reconcile_stop_fills crashed: {e}")
         if not self.open_positions:
             return
 
@@ -5210,6 +5839,8 @@ _BULLISH_KEYWORDS = ("bullish", "long", "upgrade", "positive", "tailwind", "buy"
 _DATE_HEADER_RE = re.compile(r"^##\s+(\d{4})-(\d{2})-(\d{2})")
 
 
+
+
 def _load_macro_biases(watchlist: Optional[List[str]] = None) -> Dict[str, str]:
     """Scan agents/agent_macro_log.md for directional bias on watchlist symbols.
 
@@ -5294,9 +5925,6 @@ def _save_hold_positions(positions: dict) -> None:
 # OCC option symbols start with the underlying ticker (1-5 caps) followed
 # immediately by the 6-digit YYMMDD expiry. We use this to detect whether any
 # live option leg already exists for a given underlying.
-# (The regex itself was moved up next to _ACTIVE_HEDGES_PATH so module-level
-# helpers in the active-hedges block can reference it without a forward dep.)
-
 _NIGHT_QUEUE_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
     "agents",
@@ -5363,6 +5991,8 @@ def _run_daily_review_job() -> None:
 
 # ── Entry Point ───────────────────────────────────────────────────────────────
 def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate __main__ + NameError
+    from poison_pill import check_restart_trigger  # KAIZEN-017: poison-pill restart support
+
     import config as _cfg
 
     # FIX 5: warn loudly if EXPECTED_ACCOUNT_SUFFIX is empty in LIVE mode
@@ -5404,9 +6034,6 @@ def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate _
     logger.info("=" * 60)
 
     # Fix A (call site a): worthless-options sweep on startup.
-    # Catches any contract stranded across a restart — e.g. the
-    # 2026-05-29 DDOG260918P00070000 that sat for hours because the
-    # 5-min queue executor was off-cadence and no one closed it.
     try:
         _swept = close_worthless_options(bot.broker)
         if _swept:
@@ -5417,10 +6044,7 @@ def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate _
     except Exception as _e:
         logger.warning(f"STARTUP_SWEEP: close_worthless_options raised: {_e}")
 
-    # 2026-05-29 bad-day fix: also sweep options whose underlying has no
-    # matching equity. Unlike close_worthless_options (value-based), this
-    # catches still-valuable contracts left behind when a stock-side close
-    # bypassed the normal hedge-release path.
+    # 2026-05-29 bad-day fix: sweep orphaned options.
     try:
         _orphans = bot._release_orphaned_options()
         if _orphans:
@@ -5440,16 +6064,40 @@ def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate _
     schedule.every(5).minutes.do(bot.scan_market)
     # Position monitoring every 5 minutes
     schedule.every(5).minutes.do(bot.monitor_positions)
-    # Fix A (call site c): worthless-options sweep every 30 minutes during
-    # the schedule loop. Catches contracts that decayed to zero between
-    # the natural turnover events (entry/exit) and survives a market
-    # session where no equity position closed.
+    # Worthless-options sweep every 30 minutes
     schedule.every(30).minutes.do(lambda: close_worthless_options(bot.broker))
-    # EOD overnight-hedge enforcement at 3:45 PM ET (45 min before close)
+    # SCALP layer hard EOD close at 3:50 PM ET (dedicated job — belt-and-suspenders
+    # alongside the check_exits() call in every scan_market cycle)
+    def _scalp_eod_close():
+        try:
+            closed = bot.scalp.check_exits()
+            for c in closed:
+                logger.warning(
+                    f"SCALP EOD JOB closed: {c.get('symbol')} x{c.get('qty')} "
+                    f"pnl=${c.get('pnl', 0):+.2f}"
+                )
+                log_trade({
+                    "date":        date.today().isoformat(),
+                    "symbol":      c.get("symbol", ""),
+                    "layer":       "SCALP",
+                    "action":      "exit",
+                    "entry_date":  c.get("entry_date", ""),
+                    "exit_date":   date.today().isoformat(),
+                    "qty":         c.get("qty", 0),
+                    "entry_price": c.get("entry_price", 0.0),
+                    "exit_price":  c.get("exit_price", 0.0),
+                    "pnl":         c.get("pnl", 0.0),
+                    "exit_reason": c.get("exit_reason", "eod_job"),
+                })
+        except Exception as e:
+            logger.error(f"SCALP EOD close job failed: {e}")
+
+    schedule.every().day.at("15:50").do(_scalp_eod_close)
+    # EOD overnight-hedge enforcement at 3:45 PM ET
     schedule.every().day.at("15:45").do(bot.eod_concentration_check)
     # Daily status report at 4:15 PM ET
     schedule.every().day.at("16:15").do(SwingTradingBot._run_daily_status)
-    # Daily trade review at 5:00 PM ET (after all positions closed/logged)
+    # Daily trade review at 5:00 PM ET
     schedule.every().day.at("17:00").do(_run_daily_review_job)
 
     logger.info("Scheduler running. Press Ctrl+C to stop.")
@@ -5461,6 +6109,17 @@ def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate _
 
     while True:
         schedule.run_pending()
+
+        # ── KAIZEN-017: Poison-pill restart check ─────────────────────────
+        # Agents request a restart by writing .restart_requested (via
+        # poison_pill.request_restart()).  We detect it here and exit with
+        # code 1 so NSSM's AppExit Default Restart policy fires.
+        # NOTE: sys.exit(0) maps to AppExit 0 Exit (no NSSM restart) per
+        # services/install_services.ps1 — non-zero is required here.
+        if check_restart_trigger():
+            logger.info("Restart requested via poison pill — exiting for NSSM reload.")
+            sys.exit(1)
+
         time.sleep(30)
 
         # Auto-exit after 4:30 PM ET (no open positions) or 5:00 PM ET (hard stop)

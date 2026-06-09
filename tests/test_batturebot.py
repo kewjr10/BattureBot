@@ -192,6 +192,9 @@ def _make_bot_with_sim_broker() -> SwingTradingBot:
         b.daily_realized_pnl = 0.0
         b.daily_halt = False
         b._recently_opened = {}
+        b._high_water_marks = {}
+        b._last_trail_update = {}
+        b._position_snapshot = {}
         b.api = MagicMock()
         b.ta = TechnicalAnalysis()
         b.moonshot = MagicMock()
@@ -239,8 +242,63 @@ def _make_position(
 class TestSignalScoring:
     """Verify that scan_symbol returns None when the confluence score is below threshold."""
 
-    def test_min_score_constant_is_7_5(self):
-        assert MIN_SCORE_TREND == 7.5
+    def test_min_score_constant_is_7_80(self):
+        assert MIN_SCORE_TREND == 7.80
+
+    def test_macro_source_bonuses_add_up_to_2_5(self):
+        """The 5 macro_sentinel sources each add a deterministic +0.5 (max +2.5)
+        on top of the technical score, lifting the 11.0 ceiling to 13.5.
+
+        Uses exactly 250 bars so ema200_full == ema200_short (the instability
+        cap compares full vs tail(min(bars, 250))), guaranteeing the cap cannot
+        fire and mask the bonus delta.
+        """
+        df = _make_trending_df(n=250)
+        base_score, base_dir, base_sigs = bot_mod.SignalScorer.score_trending(df)
+        assert base_dir == "BUY"
+        assert not any("unstable" in s for s in base_sigs), \
+            "EMA200 instability cap fired — would mask the bonus delta"
+
+        # All 5 conditions bullish/supportive -> +2.5
+        macro_on = {
+            "short_interest":     {"symbols": {"AAPL": {"signal": "ELEVATED_SHORT_PRESSURE"}}},
+            "analyst_ratings":    {"symbols": {"AAPL": {"signal": "POSITIVE_REVISION"}}},
+            "credit_regime":      {"regime": "RISK_ON", "vix": 14.0, "signals": []},
+            "iv_rank":            {"symbols": {"AAPL": {"signal": "NEUTRAL", "iv_rank": 50.0}}},
+            "fed_communications": {"net_tone": "DOVISH", "hawkish_hits": 0, "dovish_hits": 4},
+        }
+        boosted, boosted_dir, _ = bot_mod.SignalScorer.score_trending(
+            df, symbol="AAPL", macro_signals=macro_on
+        )
+        assert boosted_dir == "BUY"
+        assert boosted - base_score == pytest.approx(2.5, abs=1e-9)
+
+        # Unsupportive / absent conditions -> no bonus (legacy score preserved).
+        macro_off = {
+            "short_interest":     {"symbols": {"AAPL": {"signal": "NEUTRAL"}}},
+            "analyst_ratings":    {"symbols": {"AAPL": {"signal": "NEGATIVE_REVISION"}}},
+            "credit_regime":      {"regime": "RISK_OFF", "vix": 30.0, "signals": ["VIX_ELEVATED"]},
+            "iv_rank":            {"symbols": {"AAPL": {"signal": "HIGH_IV", "iv_rank": 90.0}}},
+            "fed_communications": {"net_tone": "HAWKISH", "hawkish_hits": 5, "dovish_hits": 0},
+        }
+        none_boost, _, _ = bot_mod.SignalScorer.score_trending(
+            df, symbol="AAPL", macro_signals=macro_off
+        )
+        assert none_boost == pytest.approx(base_score, abs=1e-9)
+
+        # Bare failure-default blocks must NOT award fail-open bonuses.
+        macro_defaults = {
+            "credit_regime":      {"regime": "NEUTRAL", "signals": []},          # no "vix" key
+            "fed_communications": {"net_tone": "NEUTRAL", "signals": [], "recent_items": []},  # no "hawkish_hits"
+        }
+        default_boost, _, _ = bot_mod.SignalScorer.score_trending(
+            df, symbol="AAPL", macro_signals=macro_defaults
+        )
+        assert default_boost == pytest.approx(base_score, abs=1e-9)
+
+        # No macro block at all -> identical to legacy call.
+        legacy, _, _ = bot_mod.SignalScorer.score_trending(df)
+        assert legacy == pytest.approx(base_score, abs=1e-9)
 
     def test_score_below_threshold_rejected(self):
         """
@@ -281,7 +339,10 @@ class TestSignalScoring:
                               "position_size": 5, "risk_reward": 2.5,
                               "stop_dist_pct": 2.5, "risk_pct": 0.015,
                           }):
-            result = b.scan_symbol("AAPL", equity=50_000.0, spy_bull=True)
+            # equity sized so the synthetic ~$177 close clears the concentration
+            # entry filter (100-sh lot must be <= 20% of equity) — this test
+            # isolates the score-threshold gate, not concentration.
+            result = b.scan_symbol("AAPL", equity=250_000.0, spy_bull=True)
 
         assert result is not None, "Score == MIN_SCORE_TREND should pass threshold gate"
         assert result.confluence_score == exact_score
@@ -305,7 +366,9 @@ class TestSignalScoring:
                               "position_size": 12, "risk_reward": 3.0,
                               "stop_dist_pct": 3.0, "risk_pct": 0.025,
                           }):
-            result = b.scan_symbol("AAPL", equity=50_000.0, spy_bull=True)
+            # equity sized so the synthetic ~$177 close clears the concentration
+            # entry filter — this test isolates the score-threshold gate.
+            result = b.scan_symbol("AAPL", equity=250_000.0, spy_bull=True)
 
         assert result is not None
         assert result.confluence_score == high_score
@@ -472,6 +535,30 @@ class TestTrailingStopUpdate:
         pos = _make_position(stop_order_id="")  # no active broker stop
         b._update_stop_order(pos, "AAPL")
         b.broker.cancel_order_by_id.assert_not_called()
+
+    def test_update_trailing_stops_skips_option_positions(self):
+        """
+        OCC option (put/call hedge) positions must be skipped at the top of the
+        per-position loop — options have no trailing stops, and fetching equity
+        daily bars for an option symbol is wasteful and emits "only 200 bars"
+        log noise. Equity positions must still be processed.
+        Mirrors the _OCC_PREFIX_RE skip in _portfolio_compliance_scan.
+        """
+        b = _make_bot_with_sim_broker()
+        b.api.get_market_data.return_value = _make_trending_df(n=200)
+
+        opt = {"symbol": "AAPL260619C00250000", "qty": 5, "side": "long",
+               "avg_entry_price": 3.50}
+        eq = {"symbol": "AAPL", "qty": 10, "side": "long",
+              "avg_entry_price": 100.0}
+
+        b._update_trailing_stops([opt, eq], {})
+
+        called_symbols = [c.args[0] for c in b.api.get_market_data.call_args_list]
+        assert "AAPL260619C00250000" not in called_symbols, \
+            "Option positions must be skipped — no market data fetch for OCC symbols"
+        assert "AAPL" in called_symbols, \
+            "Equity positions must still be processed by the trailing-stop monitor"
 
 
 # ===========================================================================
@@ -1146,3 +1233,556 @@ class TestHedgeReleaseCompletenessCheck:
         assert "DDOG" not in bot_mod._read_active_hedges()
         # Sweep was invoked.
         b.broker.submit_options_order.assert_called()
+
+
+# ===========================================================================
+# Break-even stop fill reconciliation (2026-06-04 SPY put orphan root cause)
+# ===========================================================================
+
+class TestStopFillReconciliation:
+    """``_reconcile_stop_fills``: a broker-side stop fill — especially the
+    tight break-even stop that an intrabar wick fills while the daily close
+    recovers above it — must settle the internal book via ``_close_position``
+    so the hedge-release path fires and no protective option leg is stranded.
+    """
+
+    def _bot_with_filled_stop(self, *, stop_loss, position_size,
+                              fill_id="stop-leg", stop_order_id="stop-leg",
+                              fill_price="100.00", broker_positions=None):
+        b = _make_bot_with_sim_broker()
+        b.broker = MagicMock()
+        pos = _make_position(entry_price=100.0, stop_loss=stop_loss,
+                             position_size=position_size,
+                             stop_order_id=stop_order_id)
+        b.open_positions["AAPL"] = pos
+        b.broker.get_filled_orders.return_value = [
+            {"id": fill_id, "filled_avg_price": fill_price, "status": "filled"},
+        ]
+        b.broker.get_positions.return_value = (
+            [] if broker_positions is None else broker_positions
+        )
+        return b
+
+    def test_filled_break_even_stop_closes_book(self):
+        # Stop clamped at/above break-even (~100.003 after fees) and broker flat.
+        b = self._bot_with_filled_stop(stop_loss=100.02, position_size=10)
+        with patch.object(b, "_close_position") as mock_close:
+            b._reconcile_stop_fills()
+        mock_close.assert_called_once()
+        assert mock_close.call_args.args[0] == "AAPL"
+        assert mock_close.call_args.args[3] == "break_even_stop_fill"
+
+    def test_ordinary_stop_fill_labeled_distinctly(self):
+        # Protective stop well below entry → not a break-even fill.
+        b = self._bot_with_filled_stop(stop_loss=95.0, position_size=10,
+                                       fill_price="95.00")
+        with patch.object(b, "_close_position") as mock_close:
+            b._reconcile_stop_fills()
+        mock_close.assert_called_once()
+        assert mock_close.call_args.args[3] == "stop_fill_reconciled"
+
+    def test_residual_broker_qty_blocks_reconcile(self):
+        # Scale-in residual: stop disposed part of the position; broker still
+        # holds shares → do NOT flatten the book.
+        b = self._bot_with_filled_stop(
+            stop_loss=100.02, position_size=20,
+            broker_positions=[{"symbol": "AAPL", "qty": "10"}],
+        )
+        with patch.object(b, "_close_position") as mock_close:
+            b._reconcile_stop_fills()
+        mock_close.assert_not_called()
+        assert "AAPL" in b.open_positions
+
+    def test_unmatched_fill_is_ignored(self):
+        b = self._bot_with_filled_stop(stop_loss=100.02, position_size=10,
+                                       fill_id="some-other-order",
+                                       stop_order_id="stop-leg")
+        with patch.object(b, "_close_position") as mock_close:
+            b._reconcile_stop_fills()
+        mock_close.assert_not_called()
+        assert "AAPL" in b.open_positions
+
+    def test_pending_fill_position_not_reconciled(self):
+        # A position still awaiting entry confirmation has no real stop to fill.
+        b = self._bot_with_filled_stop(stop_loss=100.02, position_size=10)
+        b.open_positions["AAPL"].fill_status = "pending_fill"
+        with patch.object(b, "_close_position") as mock_close:
+            b._reconcile_stop_fills()
+        mock_close.assert_not_called()
+        assert "AAPL" in b.open_positions
+
+
+# ===========================================================================
+# Concentration entry filter (2026-06-04) — unpriceable index ETFs rejected
+# ===========================================================================
+
+class TestConcentrationEntryFilter:
+    """Concentration filter tests (C-P-060 / C-030).
+
+    The ENTRY_SKIP now uses a single-share check: only block entries where
+    *even one share* costs more than CONCENTRATION_CAP_PCT of equity.  High-
+    priced names like EQIX ($1,104/sh) or SPY ($752/sh) on a $100K account
+    are now allowed through at appropriately small sizes (sized by the
+    downstream notional_cap_shares at line ~2210).  Only truly unpriceable
+    entries — where even 1 share exceeds the cap — are rejected up front."""
+
+    # ── Shared unpriceable-at-any-lot decision ──────────────────────────────
+    def test_helper_rejects_index_priced_name(self):
+        # SPY @ $750, $100K equity: 100 sh = $75,000 > 20% cap ($20,000).
+        assert SwingTradingBot._min_lot_exceeds_cap(750.0, 100_000.0) is True
+
+    def test_helper_passes_cheap_stock(self):
+        # $15 stock, $100K equity: 100 sh = $1,500 << 20% cap ($20,000).
+        assert SwingTradingBot._min_lot_exceeds_cap(15.0, 100_000.0) is False
+
+    def test_helper_boundary_exactly_at_cap_passes(self):
+        # 100 sh costing exactly the cap is NOT over it (strict >). At $100K
+        # the cap is $20,000 → break-even price is $200/sh.
+        assert SwingTradingBot._min_lot_exceeds_cap(200.0, 100_000.0) is False
+        assert SwingTradingBot._min_lot_exceeds_cap(200.01, 100_000.0) is True
+
+    def test_helper_nonpositive_inputs_never_block(self):
+        assert SwingTradingBot._min_lot_exceeds_cap(0.0, 100_000.0) is False
+        assert SwingTradingBot._min_lot_exceeds_cap(750.0, 0.0) is False
+
+    # ── Integration: scan_symbol pre-sizing ENTRY_SKIP ──────────────────────
+    @staticmethod
+    def _priced_df(last_close: float):
+        """A trending df rescaled so its final close == last_close."""
+        df = _make_trending_df()
+        scale = last_close / float(df["close"].iloc[-1])
+        for col in ("open", "high", "low", "close"):
+            df[col] = df[col] * scale
+        return df
+
+    def _scan(self, symbol, last_close, equity, calc_return=None):
+        b = _make_bot_with_sim_broker()
+        b.api.get_market_data.return_value = self._priced_df(last_close)
+        cm = patch.object(bot_mod.TradeCalculator, "calculate",
+                          return_value=calc_return) if calc_return else \
+            patch.object(bot_mod.TradeCalculator, "calculate")
+        with patch.object(bot_mod.SignalScorer, "score_trending",
+                          return_value=(9.5, "BUY", ["EMA bullish alignment"])), \
+             patch.object(bot_mod.RegimeDetector, "detect", return_value="TRENDING"), \
+             patch.object(bot_mod.EarningsChecker, "is_near_earnings", return_value=False), \
+             patch("contrarian_monitor.contrarian_threshold_bump", return_value=0.0), \
+             patch("execution_score.execution_threshold_bump", return_value=0.0), \
+             cm as mock_calc:
+            result = b.scan_symbol(symbol, equity=equity, spy_bull=True)
+        return result, mock_calc
+
+    def test_scan_symbol_rejects_truly_unpriceable_entry(self):
+        # Stock at $25,000/sh on $100K — even 1 share ($25K) exceeds the 20%
+        # cap ($20K), so ENTRY_SKIP fires before sizing (calculate never runs).
+        result, mock_calc = self._scan("PRICEY", last_close=25_000.0, equity=100_000.0)
+        assert result is None
+        mock_calc.assert_not_called()
+
+    def test_scan_symbol_allows_spy_priced_entry(self):
+        # SPY @ $752 on $100K — 26 shares fits within 20% cap ($19,552).
+        # C-P-060: ENTRY_SKIP now uses single-share check, so SPY passes
+        # and TradeCalculator.calculate IS called.
+        _result, mock_calc = self._scan(
+            "SPY", last_close=752.0, equity=100_000.0,
+            calc_return={
+                "stop_loss": 714.0, "partial_tp": 796.0, "full_tp": 865.0,
+                "position_size": 26, "risk_reward": 2.1,
+                "stop_dist_pct": 5.0, "risk_pct": 0.02,
+            },
+        )
+        mock_calc.assert_called_once()
+
+    def test_scan_symbol_allows_cheap_stock_past_filter(self):
+        # $15 stock on $100K — passes the concentration filter and produces a
+        # valid signal.
+        result, _ = self._scan(
+            "CHEAP", last_close=15.0, equity=100_000.0,
+            calc_return={
+                "stop_loss": 14.2, "partial_tp": 15.9, "full_tp": 16.8,
+                "position_size": 50, "risk_reward": 2.5,
+                "stop_dist_pct": 2.5, "risk_pct": 0.015,
+            },
+        )
+        assert result is not None
+        assert result.symbol == "CHEAP"
+
+
+# ===========================================================================
+# BUG 1 — Conviction / threshold_tie exit fully removed
+# ===========================================================================
+
+class TestNoConvictionExit:
+    """Bug 1 — the live bot must exit ONLY on STOP/TARGET/DEADMONEY/TIME,
+    matching the backtester (Sharpe 2.99). The threshold_tie and
+    signal-below-threshold conviction-state band exits are fully removed."""
+
+    def test_conviction_band_helper_removed(self):
+        # The conviction-state band function and its signal-exit consumer are gone.
+        assert not hasattr(bot_mod, "_live_conviction_state")
+        assert not hasattr(bot_mod.SwingTradingBot, "_market_close_for_signal_exit")
+
+    def test_no_conviction_exit_artifacts_in_trail_loop(self):
+        import inspect
+        src = inspect.getsource(bot_mod.SwingTradingBot._update_trailing_stops)
+        assert "threshold_tie" not in src
+        assert "signal_below_threshold" not in src
+        assert "EXITING" not in src
+
+    def test_subthreshold_live_score_does_not_exit(self):
+        """A live re-score far below the entry threshold must NOT flatten the
+        position. Pre-fix this fired a market exit; post-fix only the four
+        backtester exits (handled in monitor_positions) can close a trade."""
+        b = _make_bot_with_sim_broker()
+        b.broker = MagicMock()
+        b.api = MagicMock()
+        b.api.get_market_data.return_value = _make_trending_df()
+        b._high_water_marks = {}
+        b._last_trail_update = {}
+        b._position_snapshot = {}
+        b._cycle_macro_biases = {}
+
+        pos = _make_position(symbol="AAPL", action="BUY", entry_price=100.0,
+                             stop_loss=95.0, position_size=100, stop_order_id="")
+        b.open_positions = {"AAPL": pos}
+        positions = [{"symbol": "AAPL", "qty": "100", "side": "long",
+                      "avg_entry_price": "100.0"}]
+
+        with patch.object(bot_mod.SignalScorer, "score_trending",
+                          return_value=(2.0, "BUY", [])), \
+             patch("contrarian_monitor.contrarian_threshold_bump", return_value=0.0), \
+             patch("execution_score.execution_threshold_bump", return_value=0.0):
+            b._update_trailing_stops(positions, {})
+
+        # No market exit order placed; position still held.
+        b.broker.place_order.assert_not_called()
+        assert "AAPL" in b.open_positions
+
+
+# ===========================================================================
+# CHURN BREAKER — cap rapid re-entries so any spurious-exit source (stale
+# in-memory code, a duplicate process, or a future regression) cannot
+# generate unbounded enter/flatten round-trips on one symbol.
+# ===========================================================================
+
+class TestChurnBreaker:
+    """A per-symbol entry-rate circuit-breaker. After CHURN_MAX_ENTRIES
+    entries within CHURN_WINDOW_SEC, further entries on that symbol are
+    suppressed. The breaker is read-only on the order side: it only blocks
+    NEW entries; it never places or cancels broker orders."""
+
+    def test_breaker_trips_after_max_entries_in_window(self):
+        b = _make_bot_with_sim_broker()
+        b._entry_history = {}
+        t0 = 1_000_000.0
+        # Up to the cap, the breaker stays clear and we keep recording.
+        for i in range(bot_mod.CHURN_MAX_ENTRIES):
+            assert b._churn_breaker_tripped("AAPL", now=t0 + i) is False
+            b._record_entry("AAPL", now=t0 + i)
+        # Cap reached within the window → the next entry attempt is blocked.
+        assert b._churn_breaker_tripped(
+            "AAPL", now=t0 + bot_mod.CHURN_MAX_ENTRIES
+        ) is True
+
+    def test_breaker_self_heals_after_window(self):
+        b = _make_bot_with_sim_broker()
+        b._entry_history = {}
+        t0 = 1_000_000.0
+        for i in range(bot_mod.CHURN_MAX_ENTRIES):
+            b._record_entry("AAPL", now=t0 + i)
+        assert b._churn_breaker_tripped(
+            "AAPL", now=t0 + bot_mod.CHURN_MAX_ENTRIES
+        ) is True
+        # All prior entries age out of the rolling window → breaker clears.
+        later = t0 + bot_mod.CHURN_WINDOW_SEC + 10
+        assert b._churn_breaker_tripped("AAPL", now=later) is False
+
+    def test_breaker_is_per_symbol(self):
+        b = _make_bot_with_sim_broker()
+        b._entry_history = {}
+        t0 = 1_000_000.0
+        for i in range(bot_mod.CHURN_MAX_ENTRIES + 2):
+            b._record_entry("AAPL", now=t0 + i)
+        assert b._churn_breaker_tripped("AAPL", now=t0 + 10) is True
+        # A different symbol with no entry history is unaffected.
+        assert b._churn_breaker_tripped("MSFT", now=t0 + 10) is False
+
+    def test_methods_safe_without_explicit_init(self):
+        # Built via __new__ without _entry_history — must not raise.
+        b = _make_bot_with_sim_broker()
+        if hasattr(b, "_entry_history"):
+            del b._entry_history
+        assert b._churn_breaker_tripped("AAPL", now=1.0) is False
+        b._record_entry("AAPL", now=1.0)
+        assert b._entry_history.get("AAPL") == [1.0]
+
+
+# ===========================================================================
+# COMPLIANCE SCAN — must not try to place equity-style stop/TP OCO orders on
+# option (OCC-symbol) positions. Alpaca rejects those with a 422
+# ("complex orders not supported for options trading") every cycle.
+# ===========================================================================
+
+class TestComplianceSkipsOptions:
+    def test_compliance_scan_does_not_oco_option_position(self):
+        b = _make_bot_with_sim_broker()
+        b.broker = MagicMock()
+        b.api = MagicMock()
+        b.api.get_market_data.return_value = _make_trending_df()
+        b.open_positions = {}
+        b._high_water_marks = {}
+        b._last_trail_update = {}
+        {}
+        b._cycle_macro_biases = {}
+
+        occ = 'AAPL260717P00295000'
+        b.broker.get_positions.return_value = [
+            {'symbol': occ, 'qty': '1', 'side': 'long', 'avg_entry_price': '3.20'}
+        ]
+        b.broker.get_open_orders.return_value = []
+        b.broker.get_account.return_value = {'equity': 100000.0}
+
+        with patch.object(SwingTradingBot, '_update_trailing_stops', new=lambda *args, **kw: None):
+            b._portfolio_compliance_scan()
+
+        for c in b.broker.submit_oco_order.call_args_list:
+            sym = c.kwargs.get('symbol') or (c.args[0] if c.args else None)
+            assert sym != occ, f'compliance scan placed OCO on option {occ}'
+
+        for c in b.api.get_market_data.call_args_list:
+            sym = c.args[0] if c.args else c.kwargs.get('symbol')
+            assert sym != occ, f'compliance scan fetched market data for option {occ}'
+
+
+# ===========================================================================
+# KAIZEN-010 -- Opus batch escalation (trade_decider._escalate_batch)
+# ===========================================================================
+
+class TestEscalateCandidatesBatch:
+    """Tests for the Message Batch escalation path in ClaudeDecider.
+
+    Strategy: mock client.messages.batches.* and verify routing logic,
+    result merging, timeout fallback, and submission error fallback.
+    All tests bypass real API calls (no ANTHROPIC_API_KEY required).
+    """
+
+    _SIGNAL_BLOCK = {
+        "watchlist": ["NVDA", "AMAT"],
+        "aviation_anomalies": [],
+        "maritime_anomalies": [],
+        "news_sentiment": {},
+    }
+
+    _C_LOW = {
+        "symbol": "SPY", "action": "BUY", "confidence": "MEDIUM",
+        "macro_conviction": 7.0, "confluence_score": 7.0,
+    }
+    _C_HIGH_A = {
+        "symbol": "NVDA", "action": "BUY", "confidence": "HIGH",
+        "macro_conviction": 9.5, "confluence_score": 9.5,
+    }
+    _C_HIGH_B = {
+        "symbol": "AMAT", "action": "BUY", "confidence": "HIGH",
+        "macro_conviction": 9.3, "confluence_score": 9.3,
+    }
+
+    def _make_decider(self):
+        decider = td.ClaudeDecider.__new__(td.ClaudeDecider)
+        decider.halt_trading = False
+        decider._client = MagicMock()
+        return decider
+
+    # -----------------------------------------------------------------------
+    # Routing: 0 / 1 / 2+ eligible
+    # -----------------------------------------------------------------------
+
+    def test_no_eligible_candidates_returns_unchanged(self):
+        """Zero candidates above threshold -- list returned as-is, no API touch."""
+        decider = self._make_decider()
+        candidates = [dict(self._C_LOW)]
+        result = decider.escalate_candidates(self._SIGNAL_BLOCK, candidates)
+        assert result == candidates
+        decider._client.messages.batches.create.assert_not_called()
+
+    def test_single_eligible_uses_sync_not_batch(self):
+        """Exactly one eligible candidate -- sync path, batch API not called."""
+        decider = self._make_decider()
+        revised = dict(self._C_HIGH_A, opus_reviewed=True)
+        with patch.object(decider, 'decide_high_conviction', return_value=revised) as mock_dhc:
+            result = decider.escalate_candidates(
+                self._SIGNAL_BLOCK, [dict(self._C_LOW), dict(self._C_HIGH_A)]
+            )
+        mock_dhc.assert_called_once()
+        decider._client.messages.batches.create.assert_not_called()
+        assert result[1].get('opus_reviewed') is True
+
+    def test_two_eligible_submits_batch(self):
+        """Two eligible candidates use batch path with correct custom_ids."""
+        decider = self._make_decider()
+        batch_mock = MagicMock()
+        batch_mock.id = 'batch-test-001'
+        batch_mock.processing_status = 'ended'
+        decider._client.messages.batches.create.return_value = batch_mock
+        decider._client.messages.batches.retrieve.return_value = batch_mock
+
+        def _succeeded(custom_id, text):
+            r = MagicMock()
+            r.custom_id = custom_id
+            r.result.type = 'succeeded'
+            r.result.message.content = [MagicMock(text=text)]
+            return r
+
+        # Prefill strips the leading "{"; batch result is the continuation after "{"
+        nvda_tail = '"symbol":"NVDA","action":"BUY","confidence":"HIGH","macro_conviction":9.6,"rationale":"r","primary_risk":"r"}'
+        amat_tail = '"symbol":"AMAT","action":"BUY","confidence":"MEDIUM","macro_conviction":9.1,"rationale":"r","primary_risk":"r"}'
+
+        batch_results = [
+            _succeeded('escalate-NVDA-0', nvda_tail),
+            _succeeded('escalate-AMAT-1', amat_tail),
+        ]
+        decider._client.messages.batches.results.return_value = iter(batch_results)
+
+        candidates = [dict(self._C_HIGH_A), dict(self._C_HIGH_B)]
+        result = decider.escalate_candidates(self._SIGNAL_BLOCK, candidates)
+
+        decider._client.messages.batches.create.assert_called_once()
+        call_args = decider._client.messages.batches.create.call_args
+        requests = call_args.kwargs.get('requests') or call_args.args[0]
+        custom_ids = {r['custom_id'] for r in requests}
+        assert 'escalate-NVDA-0' in custom_ids
+        assert 'escalate-AMAT-1' in custom_ids
+
+        assert result[0].get('macro_conviction') == 9.6
+        assert result[1].get('confidence') == 'MEDIUM'
+        assert result[0].get('opus_reviewed') is True
+        assert result[1].get('opus_reviewed') is True
+
+    def test_batch_timeout_falls_back_to_sync(self):
+        """Polling timeout triggers cancel and falls back to sequential sync."""
+        decider = self._make_decider()
+        decider._BATCH_POLL_INTERVAL = 0
+        decider._BATCH_TIMEOUT_SECS = 0   # expires immediately
+
+        batch_mock = MagicMock()
+        batch_mock.id = 'batch-timeout-001'
+        batch_mock.processing_status = 'in_progress'  # never ends
+        decider._client.messages.batches.create.return_value = batch_mock
+        decider._client.messages.batches.retrieve.return_value = batch_mock
+
+        revised_a = dict(self._C_HIGH_A, opus_reviewed=True, macro_conviction=9.7)
+        revised_b = dict(self._C_HIGH_B, opus_reviewed=True, macro_conviction=9.4)
+        with patch.object(decider, 'decide_high_conviction',
+                          side_effect=[revised_a, revised_b]) as mock_dhc:
+            result = decider.escalate_candidates(
+                self._SIGNAL_BLOCK, [dict(self._C_HIGH_A), dict(self._C_HIGH_B)]
+            )
+
+        decider._client.messages.batches.cancel.assert_called_once_with('batch-timeout-001')
+        assert mock_dhc.call_count == 2
+        assert result[0].get('macro_conviction') == 9.7
+        assert result[1].get('macro_conviction') == 9.4
+
+    def test_batch_submit_error_falls_back_to_sync(self):
+        """API error on batch.create falls back to sync without crashing."""
+        decider = self._make_decider()
+        decider._client.messages.batches.create.side_effect = RuntimeError('API down')
+
+        revised_a = dict(self._C_HIGH_A, opus_reviewed=True)
+        revised_b = dict(self._C_HIGH_B, opus_reviewed=True)
+        with patch.object(decider, 'decide_high_conviction',
+                          side_effect=[revised_a, revised_b]) as mock_dhc:
+            result = decider.escalate_candidates(
+                self._SIGNAL_BLOCK, [dict(self._C_HIGH_A), dict(self._C_HIGH_B)]
+            )
+
+        assert mock_dhc.call_count == 2
+        assert all(r.get('opus_reviewed') for r in result)
+
+    def test_failed_batch_result_keeps_first_pass(self):
+        """An errored batch result leaves the first-pass candidate untouched."""
+        decider = self._make_decider()
+        batch_mock = MagicMock()
+        batch_mock.id = 'batch-err-001'
+        batch_mock.processing_status = 'ended'
+        decider._client.messages.batches.create.return_value = batch_mock
+        decider._client.messages.batches.retrieve.return_value = batch_mock
+
+        errored = MagicMock()
+        errored.custom_id = 'escalate-NVDA-0'
+        errored.result.type = 'errored'
+
+        succeeded_tail = '"symbol":"AMAT","action":"BUY","confidence":"HIGH","macro_conviction":9.4,"rationale":"r","primary_risk":"r"}'
+        succeeded = MagicMock()
+        succeeded.custom_id = 'escalate-AMAT-1'
+        succeeded.result.type = 'succeeded'
+        succeeded.result.message.content = [MagicMock(text=succeeded_tail)]
+
+        decider._client.messages.batches.results.return_value = iter([errored, succeeded])
+
+        orig_nvda = dict(self._C_HIGH_A)
+        result = decider.escalate_candidates(
+            self._SIGNAL_BLOCK, [orig_nvda, dict(self._C_HIGH_B)]
+        )
+
+        # NVDA: errored batch result -- first-pass preserved exactly
+        assert result[0].get('opus_reviewed') is None
+        assert result[0]['macro_conviction'] == orig_nvda['macro_conviction']
+        # AMAT: succeeded -- merged
+        assert result[1].get('opus_reviewed') is True
+        assert result[1]['macro_conviction'] == 9.4
+
+    def test_pass_through_candidates_unaffected(self):
+        """Low-score candidates are never touched by the escalation path."""
+        decider = self._make_decider()
+        batch_mock = MagicMock()
+        batch_mock.id = 'batch-pass-001'
+        batch_mock.processing_status = 'ended'
+        decider._client.messages.batches.create.return_value = batch_mock
+        decider._client.messages.batches.retrieve.return_value = batch_mock
+
+        def _make_result(custom_id, tail):
+            r = MagicMock()
+            r.custom_id = custom_id
+            r.result.type = 'succeeded'
+            r.result.message.content = [MagicMock(text=tail)]
+            return r
+
+        nvda_tail = '"symbol":"NVDA","action":"BUY","confidence":"HIGH","macro_conviction":9.6,"rationale":"r","primary_risk":"r"}'
+        amat_tail = '"symbol":"AMAT","action":"BUY","confidence":"MEDIUM","macro_conviction":9.1,"rationale":"r","primary_risk":"r"}'
+        decider._client.messages.batches.results.return_value = iter([
+            _make_result('escalate-NVDA-0', nvda_tail),
+            _make_result('escalate-AMAT-2', amat_tail),
+        ])
+
+        # candidates: [NVDA(eligible), SPY(pass-through), AMAT(eligible)]
+        candidates = [dict(self._C_HIGH_A), dict(self._C_LOW), dict(self._C_HIGH_B)]
+        result = decider.escalate_candidates(self._SIGNAL_BLOCK, candidates)
+
+        # Pass-through candidate (index 1) must be completely unchanged
+        assert result[1] == self._C_LOW
+        assert 'opus_reviewed' not in result[1]
+
+    def test_batch_requests_include_system_prompt_and_prefill(self):
+        """Each batch request carries system prompt + assistant prefill '{'."""
+        decider = self._make_decider()
+        batch_mock = MagicMock()
+        batch_mock.id = 'batch-schema-001'
+        batch_mock.processing_status = 'ended'
+        decider._client.messages.batches.create.return_value = batch_mock
+        decider._client.messages.batches.retrieve.return_value = batch_mock
+        decider._client.messages.batches.results.return_value = iter([])
+
+        decider.escalate_candidates(
+            self._SIGNAL_BLOCK, [dict(self._C_HIGH_A), dict(self._C_HIGH_B)]
+        )
+
+        call_args = decider._client.messages.batches.create.call_args
+        requests = call_args.kwargs.get('requests') or call_args.args[0]
+        for req in requests:
+            params = req['params']
+            # System prompt present with cache_control
+            assert params['system'][0]['type'] == 'text'
+            assert params['system'][0]['cache_control']['type'] == 'ephemeral'
+            # Last message is assistant prefill "{"
+            last_msg = params['messages'][-1]
+            assert last_msg['role'] == 'assistant'
+            assert last_msg['content'] == '{'

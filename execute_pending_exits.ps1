@@ -1,9 +1,22 @@
 # =============================================================================
-# SUPERSEDED: position_monitor.py is now the source of truth for options
-# handling (OCC-symbol hedges/exits). This PowerShell executor remains only for
-# equity EXIT/HEDGE signals and will SKIP any OCC-formatted option symbol it
-# encounters (see the guard in the main execution loop). Do not extend this
-# script for options -- route options work through position_monitor.py.
+# Autonomous Alpaca paper EXIT/HEDGE executor for BOTH equities AND OCC options.
+#
+# 2026-06-03 (coordinator-directed): OCC option symbols are no longer skipped.
+# They flow through the SAME escalation state machine as equities (limit ->
+# more-aggressive limit -> market), with two class-aware seams:
+#   * Get-Quote dispatches OCC symbols to the options NBBO endpoint
+#     (/v1beta1/options/quotes/latest); equities keep the stocks endpoint.
+#     Both return .ap/.bp, so Limit-Reference / Cover-Notional-At-Worst work
+#     unchanged.
+#   * Submit-LimitDay / Submit-MarketDay omit the equities-only extended_hours
+#     field for OCC symbols (options orders reject it).
+# Long options close via sell-to-close (closingSide=sell, no BP needed); short
+# options close via buy-to-close through the existing BP-aware path. The market
+# fallback after retries guarantees the exit completes even on a wide spread.
+#
+# position_monitor.py still owns options *risk monitoring* and the $0.01 GTC
+# worthless-option sweep; this executor owns turning a queued EXIT/HEDGE signal
+# (equity or option) into a fill.
 # =============================================================================
 
 <#
@@ -299,14 +312,42 @@ function Cancel-OrdersFor($headers, $symbol) {
     return $cancelled
 }
 
-function Get-Quote($headers, $symbol) {
+function Get-EquityQuote($headers, $symbol) {
     try {
         $resp = Invoke-Alpaca -Method GET -Uri "$DataBase/v2/stocks/$symbol/quotes/latest" -Headers $headers
         return $resp.quote
     } catch {
-        Write-RunLog ("Get-Quote($symbol) failed: {0}" -f (Get-ErrorBody $_)) "ERROR"
+        Write-RunLog ("Get-EquityQuote($symbol) failed: {0}" -f (Get-ErrorBody $_)) "ERROR"
         return $null
     }
+}
+
+function Get-OptionQuote($headers, $symbol) {
+    # OCC option latest NBBO quote. Returns an object exposing .ap (ask) and
+    # .bp (bid) -- the same fields Limit-Reference / Cover-Notional-At-Worst
+    # read for equities -- so the existing escalation logic is reused as-is.
+    try {
+        $resp = Invoke-Alpaca -Method GET -Uri "$DataBase/v1beta1/options/quotes/latest?symbols=$symbol" -Headers $headers
+        $q = $null
+        if ($null -ne $resp.quotes) {
+            $prop = $resp.quotes.PSObject.Properties[$symbol]
+            if ($null -ne $prop) { $q = $prop.Value }
+        }
+        if ($null -eq $q) {
+            Write-RunLog ("Get-OptionQuote($symbol): no quote returned (illiquid or unknown contract)") "WARN"
+        }
+        return $q
+    } catch {
+        Write-RunLog ("Get-OptionQuote($symbol) failed: {0}" -f (Get-ErrorBody $_)) "ERROR"
+        return $null
+    }
+}
+
+function Get-Quote($headers, $symbol) {
+    # Dispatch by symbol class: OCC options -> options NBBO endpoint,
+    # equities -> stocks endpoint. Both return objects with .ap/.bp.
+    if (Test-OccSymbol $symbol) { return Get-OptionQuote $headers $symbol }
+    return Get-EquityQuote $headers $symbol
 }
 
 function Submit-LimitDay($headers, $symbol, $side, $qty, $limitPrice) {
@@ -317,8 +358,9 @@ function Submit-LimitDay($headers, $symbol, $side, $qty, $limitPrice) {
         type           = "limit"
         time_in_force  = "day"
         limit_price    = [string][Math]::Round([double]$limitPrice, 2)
-        extended_hours = $false
     }
+    # extended_hours is an equities-only flag; Alpaca rejects it on option orders.
+    if (-not (Test-OccSymbol $symbol)) { $payload["extended_hours"] = $false }
     if ($DryRun) {
         Write-RunLog ("[dry-run] would submit LIMIT DAY {0} {1} qty={2} @ {3}" -f $side, $symbol, $qty, $payload.limit_price) "INFO"
         return [pscustomobject]@{
@@ -340,8 +382,9 @@ function Submit-MarketDay($headers, $symbol, $side, $qty) {
         side           = $side
         type           = "market"
         time_in_force  = "day"
-        extended_hours = $false
     }
+    # extended_hours is an equities-only flag; Alpaca rejects it on option orders.
+    if (-not (Test-OccSymbol $symbol)) { $payload["extended_hours"] = $false }
     if ($DryRun) {
         Write-RunLog ("[dry-run] would submit MARKET DAY {0} {1} qty={2}" -f $side, $symbol, $qty) "INFO"
         return [pscustomobject]@{
@@ -406,11 +449,15 @@ function Test-OccSymbol($symbol) {
     return ("$symbol".ToUpper() -match '^[A-Z]{1,6}\d{6}[PC]\d{8}$')
 }
 
-function Cover-Notional-At-Worst($qty, $quote) {
+function Cover-Notional-At-Worst($qty, $quote, $symbol) {
     if ($null -eq $quote) { return 0.0 }
     $ask = [decimal]$quote.ap
     if ($ask -le 0) { return 0.0 }
-    return [double]($qty * $ask * $LimitMultBuySecond)
+    # Options are priced per share but trade in 100-share contracts -- a $4.00
+    # option ask costs $400 to buy-to-close one contract. Apply the multiplier
+    # so the BP check is not understated 100x for option buy-to-close.
+    $contractMult = if (Test-OccSymbol $symbol) { 100 } else { 1 }
+    return [double]($qty * $ask * $contractMult * $LimitMultBuySecond)
 }
 
 # ---------------------------------------------------------------- per-entry execution
@@ -518,7 +565,7 @@ function Execute-Entry {
     # 6. BP-aware ordering for short covers (EXIT or HEDGE-reduce of short).
     $bpFreedNote = $null
     if ($closingSide -eq "buy") {
-        $worst = Cover-Notional-At-Worst $requestedQty $quote
+        $worst = Cover-Notional-At-Worst $requestedQty $quote $symbol
         $bp = [double]$BuyingPowerRef.Value
         Write-RunLog ("  BP check: bp=${0:N2}  worst_cover=${1:N2}" -f $bp, $worst) "INFO"
         if ($worst -gt $bp) {
@@ -767,14 +814,8 @@ $ordered = @($shortsFirst + $longsAfter)
 $bpRef = [ref]$bp
 $keysToRemove = @()
 foreach ($entry in $ordered) {
-    # Guard: this equity executor cannot handle OCC option symbols. Skip them
-    # (do NOT place any order) and leave the entry in the queue so the warning
-    # surfaces every tick until position_monitor.py handles it.
-    $entrySymbol = "$($entry.symbol)".ToUpper()
-    if (Test-OccSymbol $entrySymbol) {
-        Write-RunLog ("SKIPPING OCC option symbol {0} -- options are handled by position_monitor.py, not this equity executor. Remove it from data\pending_exits.json or let position_monitor.py process it." -f $entrySymbol) "WARN"
-        continue
-    }
+    # Both equities and OCC options are handled (the per-class seams live in
+    # Get-Quote and Submit-Limit/MarketDay). No symbols are skipped here.
     try {
         $res = Execute-Entry -Headers $headers -Entry $entry -State $state -AllPositionsRef $allPositions -BuyingPowerRef $bpRef
         if ($res.remove) { $keysToRemove += (Entry-Key $entry) }

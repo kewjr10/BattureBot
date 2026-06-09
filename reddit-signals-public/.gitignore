@@ -1,0 +1,4 @@
+data/reddit_symbol_*.json
+data/reddit_trend_cache.json
+__pycache__/
+*.pyc

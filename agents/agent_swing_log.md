@@ -3,6 +3,838 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-08 (run 25) — S-007 BLOCKED: WHEEL collateral-release bug corrupts all simulation metrics
+
+STATUS: BLOCKED — S-007 gate check impossible; WHEEL simulation bug (C-P-077) inflates equity by
+releasing collateral at close without ever deducting it at open, making CAGR/DD/Sharpe meaningless.
+
+### Pre-Run State Check
+
+Queue reviewed: S-007 formally assigned by coordinator 2026-06-08. Task specifies KAIZEN protocol.
+Smoke test run BEFORE any code changes (see below).
+
+### Step 1 — Baseline Run (Fresh)
+
+Ran `python -c "import backtester; backtester.run_backtest()"` → wrote `backtest_s007_baseline.txt`.
+
+**Anomalies detected immediately — superpowers:systematic-debugging invoked per KAIZEN.md.**
+
+```
+CURRENT BASELINE (2026-06-08):  CAGR=5434.08%  DD=0.0%  Sharpe=0.21  WR=66.9%  Trades=3,412  PF=0.59
+PRIOR BASELINE   (2026-05-31):  CAGR=955.82%   DD=28.7% Sharpe=0.20  WR=56.2%  Trades=2,063
+```
+
+Anomalies: DD=0.0% (impossible in 33yr sim), PF=0.59 (net-losing, yet CAGR exploded 5.7×),
++1,349 trades vs prior (WHEEL layer newly active via C-P-077).
+
+### Systematic Debugging — Root Cause
+
+**Root cause: WHEEL simulation has an unpaired collateral-release at close.**
+
+In `_simulate_one` (backtester.py lines 957–966), every WHEEL close executes:
+```python
+equity += t.position_dollar   # "release collateral" — appears 3× (WIN/ASSIGN/TIME)
+```
+…followed by the standard close:
+```python
+equity += t.pnl               # standard for all layers
+```
+
+But at WHEEL entry (lines 1079–1104), equity is NEVER reduced:
+```python
+allocated += notional          # only allocation tracker updated; equity unchanged
+```
+
+For all other layers (SWING/HOLD/MOONSHOT), entry only increments `allocated`, and close
+only adds `equity += t.pnl`. WHEEL uniquely adds `position_dollar` at close with no
+corresponding deduction at open, gifting the simulation a free notional (~10% of equity
+per slot, up to 3 slots) on every WHEEL close.
+
+With 8,384 WHEEL signal days over 33 years, this compounds exponentially:
+- Every WHEEL batch close ≈ adds +30% to equity (3 slots × 10% each) for free
+- Equity never falls (no deduction + always returned) → DD=0.0% mechanically guaranteed
+- Inflated equity → inflated SWING/HOLD/MOON sizing → inflated P&L across ALL layers
+- PF=0.59 because actual trade P&L is net-negative, but equity grows via the free releases
+
+**Both `run_backtest()` and `run_walkforward_comparison()` are contaminated** — both pass
+`wheel_cal` to `_simulate_one`.
+
+**New codebase task assigned: C-023 (see agent_codebase_queue.md, below).**
+
+### Step 3 — Isolate (S-007 KAIZEN TEST parameter)
+
+Added `s007_prev_mh_only: bool = False` parameter to `_build_swing_calendar` and the
+corresponding branch in the MACD condition block. Default is False — production behavior
+unchanged. Compile verified: `python -m py_compile backtester.py` → COMPILE OK.
+
+Changes:
+```python
+# _build_swing_calendar signature (line 1232):
+    s007_prev_mh_only: bool = False,  # KAIZEN TEST — agent_swing S-007 2026-06-08
+
+# MACD condition block (replaces the mh/ml/ms block):
+if s007_prev_mh_only:
+    macd_bull = mh.notna() & prev_mh.notna() & (mh > prev_mh)
+    macd_bear = mh.notna() & prev_mh.notna() & (mh < prev_mh)
+else:
+    _sign_bull = (mh > 0) if macd_sign_gate else pd.Series(True, index=mh.index)
+    _sign_bear = (mh < 0) if macd_sign_gate else pd.Series(True, index=mh.index)
+    macd_bull = ml.notna() & ms.notna() & mh.notna() & prev_mh.notna() & \
+                (ml > ms) & _sign_bull & (mh > prev_mh)
+    macd_bear = ml.notna() & ms.notna() & mh.notna() & prev_mh.notna() & \
+                (ml < ms) & _sign_bear & (mh < prev_mh)
+```
+
+### Steps 4–5 — Signal Count Analysis (Simulation Blocked)
+
+Full simulation gate check (Sharpe/DD/CAGR) cannot be run against a meaningful baseline.
+Signal count comparison was run instead to provide early directional evidence:
+
+```
+BASELINE  signal days: 4,172  | total signals:  8,462
+S-007     signal days: 5,585  | total signals: 17,599
+DELTA                 +1,413 (+33.9%)           +9,137 (+108.0%)
+
+New days in S-007 (pre-crossover entries): 1,413
+Days lost in S-007 (removed from baseline):    0
+Days in both:                              4,172
+```
+
+S-007 is a **strictly weaker gate** — all 4,172 baseline signal days are preserved, and
+1,413 new pre-crossover days are added. Total signal count doubles (+108%). This is the
+expected behavior: removing `(ml > ms) & (mh > 0)` unlocks rising-histogram entries
+regardless of MACD sign or crossover.
+
+**Whipsaw risk is real and high** — rising histogram on a still-negative MACD can roll
+over before crossover. The +108% signal increase warrants careful OOS gate scrutiny once
+simulation metrics are trustworthy.
+
+### Step 5 — Gate Check
+
+BLOCKED — gate values (Sharpe ≥ 0.2108, DD ≤ 28.7%, CAGR ≥ 936.76%) were established
+against pre-WHEEL baseline. Current baseline is corrupted. Gate check cannot be run.
+
+### Step 6 — Smoke Test
+
+```
+2026-06-08 19:21:12 [WARNING] BP ledger: SKIPPED phantom-removal for BAC, GLD, XOVR (non-zero positions confirmed)
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+### Step 7 — Log Entry
+
+```
+## 2026-06-08 — S-007: MACD entry — replace joint condition with `(mh>prev_mh)` alone
+STATUS: BLOCKED
+HYPOTHESIS: (mh>prev_mh) alone admits pre-crossover rising-histogram entries, expanding
+            signal set and potentially capturing more early-trend impulse.
+BASELINE:   Corrupted by WHEEL collateral-release bug (C-P-077 / C-023).
+            Reported: CAGR=5434% DD=0.0% — both meaningless.
+TEST:       Full simulation not run. Signal count only:
+            +1,413 signal days (+33.9%), +9,137 total signals (+108%), 0 days removed.
+DELTA:      N/A — simulation metrics invalid.
+GATE:       BLOCKED — prior gate values (Sharpe≥0.2108, DD≤28.7%, CAGR≥936.76%)
+            invalid against current backtester state.
+PROPOSED CHANGE: None yet — pending WHEEL fix + new baseline.
+ROLLBACK:   backtester.py s007_prev_mh_only=False default preserves production behavior.
+            Full rollback: restore macd_bull/macd_bear block and remove s007_prev_mh_only param.
+```
+
+### WHEEL Bug — Assigned C-023 to agent_codebase
+
+See agent_codebase_queue.md for C-023 task detail.
+
+**Fix sketch (for coordinator awareness, NOT self-applied — agent_swing scope boundary):**
+At WHEEL entry, deduct collateral from equity: `equity -= notional` (matching `allocated += notional`).
+At close, the existing `equity += t.position_dollar` then correctly returns the collateral.
+One-line fix at line ~1104 in `_simulate_one`. Coordinator must approve before agent_codebase implements.
+
+### Verification Evidence (superpowers:verification-before-completion invoked)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| s007_prev_mh_only default=False | `inspect.signature` | `False` ✓ |
+| WHEEL `equity += position_dollar` at close | `inspect.getsource` count | 3 occurrences ✓ |
+| Baseline metrics corrupted | backtest_s007_baseline.txt | CAGR=5434%, DD=0.0%, PF=0.59 ✓ |
+| py_compile clean | `python -m py_compile backtester.py` | COMPILE OK ✓ |
+| Smoke test | KAIZEN step 6 command | ALL SMOKE TESTS PASSED ✓ |
+
+---
+
+## 2026-06-07 (run 24) — STANDBY: Pass 26 reviewed; S-007 not yet assigned
+
+STATUS: STANDBY — no actionable SWING parameters; Pass 26 confirmed SCOPE EXHAUSTED; S-007 not yet formally assigned to agent_swing
+
+### Pre-Run State Check
+
+Queue reviewed: all tasks through run 23 (2026-06-06) confirmed CLOSED/EXHAUSTED/REJECTED/STANDBY.
+work_queue_log.md Pass 26 (2026-06-07) reviewed:
+  - agent_swing status: SCOPE EXHAUSTED (all 7 params)
+  - S-006 COORDINATOR_REJECTED confirmed (Pass 25 + Pass 26)
+  - S-007 ("replace joint MACD condition with `(mh>prev_mh)` alone") — coordinator notes
+    "not yet assigned" at Pass 26. Not a formal agent_swing assignment.
+  - C-P-038 DEPLOYED (moonshot phantom-position guard — outside agent_swing scope)
+  - Pass 27 priority: C-P-077 WHEEL sim in backtester.py — outside agent_swing scope
+
+### Verification Evidence (superpowers:verification-before-completion invoked — fresh this session)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| SWING_ADX_BREAK = 25.0 | `bt.SWING_ADX_BREAK` | `25.0` ✓ |
+| SWING_RSI_BUY = 45 | `bt.SWING_RSI_BUY` | `45` ✓ |
+| SWING_TIME_STOP = 15 | `bt.SWING_TIME_STOP` | `15` ✓ |
+| SWING_MIN_SCORE = 7.5 | `bt.SWING_MIN_SCORE` | `7.5` ✓ |
+| SWING_BB_PER = 20 | `bt.SWING_BB_PER` | `20` ✓ |
+| SWING_BAND_STOP = 0.02 | `bt.SWING_BAND_STOP` | `0.02` ✓ |
+| Task-scope aliases (BB_PERIOD, ADX_THRESHOLD, RSI_ENTRY, SWING_MAX_HOLD) | `getattr(bt, ...)` | NOT FOUND — confirmed these are informal aliases for SWING_BB_PER, SWING_ADX_BREAK, SWING_RSI_BUY, SWING_TIME_STOP respectively ✓ |
+| No new queue tasks | agent_swing_queue.md reviewed | Last entry: Run 23 STANDBY (2026-06-06) ✓ |
+| No new coordinator scope | work_queue_log.md Pass 26 | agent_swing: SCOPE EXHAUSTED — no new assignments ✓ |
+| Bot layers healthy | Smoke test (see below) | ALL SMOKE TESTS PASSED ✓ |
+
+### Step 6 — Smoke Test (2026-06-07 run 24)
+
+```
+2026-06-07 18:31:55,832 [INFO] Broker mode: PAPER
+2026-06-07 18:31:56,134 [INFO] Alpaca connected — equity: 96369.71
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+Equity $96,369.71 PAPER — unchanged from run 23 (2026-06-06 $96,369.71); bot stopped post-5PM ET as expected.
+
+### Scope Status Table (run 24 — no change)
+
+| Parameter | Value | Status | Series |
+|-----------|-------|--------|--------|
+| SWING_ADX_BREAK (ADX_THRESHOLD) | 25.0 | EXHAUSTED | S-002 — local optimum; 20 and 30 REJECTED |
+| SWING_RSI_BUY (RSI_ENTRY) | 45 | SIGNAL-INERT | S-002 Run 3 — 45-50 range inert; filter stack ensures RSI>50 |
+| SWING_TIME_STOP (SWING_MAX_HOLD) | 15 | EXHAUSTED | S-005 — local optimum; 12 and 20 REJECTED |
+| SWING_MIN_SCORE | 7.5 | EXHAUSTED | S-004 — bimodal score distribution; 7.5-8.0 SIGNAL-INERT |
+| SWING_BB_PER (BB_PERIOD) | 20 | DEAD CODE | BB columns computed but never referenced in signal/sim |
+| SWING_BAND_STOP | 0.02 | DEAD CODE | ATR gate (MIN_BARS=252) makes fallback unreachable |
+
+### S-007 Status
+
+S-007 ("replace joint MACD condition `(mh>0 and ml>ms)` with `(mh>prev_mh)` alone for longs") is the
+coordinator's stated future research path from Pass 25. As of Pass 26 it remains NOT ASSIGNED to agent_swing.
+Once formally assigned, agent_swing will:
+  - Locate `mh > 0` condition in backtester.py `_build_swing_calendar`
+  - Establish fresh baseline (target: Sharpe≈0.2008, CAGR≈942.88%, DD≈28.8%, WR≈56.2%)
+  - Test `(mh > prev_mh)` replacement
+  - Gate: TEST_SHARPE ≥ 0.2108 AND TEST_DD ≤ 28.7% AND TEST_CAGR ≥ 936.76%
+
+### Step 7 — Log Entry
+
+```
+STATUS: STANDBY
+BASELINE:      Sharpe=0.2008   CAGR=942.88%    DD=28.8%   WR=56.2%
+               (last fresh run: 2026-06-01 run 17; no code changes since)
+TEST:          Not run — no testable scope assigned
+DELTA:         N/A
+GATE:          N/A — STANDBY
+PROPOSED CHANGE: None
+ROLLBACK: N/A — no changes made to any file
+```
+
+_Run 24 complete. STANDBY confirmed. No code changes. All production parameters verified at expected values.
+Smoke test PASSED. Equity $96,369.71 PAPER.
+Pass 26 reviewed: agent_swing SCOPE EXHAUSTED — no new assignments. C-P-038 DEPLOYED (moonshot layer, out of scope).
+S-007 is coordinator's stated future path but NOT formally assigned to agent_swing as of this run.
+No further action possible until coordinator opens S-007 or assigns new testable scope._
+
+---
+
+## 2026-06-04 (run 21) — STANDBY: Scope exhausted, no new assignments
+
+STATUS: STANDBY — no actionable SWING parameters; no new coordinator scope assigned
+
+### Pre-Run State Check
+
+Queue file reviewed: all tasks through run 20 (2026-06-04 overnight) confirmed CLOSED/EXHAUSTED/REJECTED/STANDBY.
+work_queue_log.md Pass 16 (2026-06-03) reviewed: agent_swing listed as EXHAUSTED — no new assignments.
+No S-006 or equivalent scope assignment found.
+
+### Verification Evidence (superpowers:verification-before-completion invoked)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| SWING_ADX_BREAK = 25.0 (exhausted) | `grep SWING_ADX_BREAK backtester.py` | `SWING_ADX_BREAK = 25.0` ✓ |
+| SWING_RSI_BUY = 45 (signal-inert) | `grep SWING_RSI_BUY backtester.py` | `SWING_RSI_BUY = 45` ✓ |
+| SWING_TIME_STOP = 15 (exhausted) | `grep SWING_TIME_STOP backtester.py` | `SWING_TIME_STOP = 15` ✓ |
+| SWING_MIN_SCORE = 7.5 (exhausted) | `grep SWING_MIN_SCORE backtester.py` | `SWING_MIN_SCORE = 7.5` ✓ |
+| SWING_BB_PER = 20 (dead code gate) | `grep SWING_BB_PER backtester.py` | `SWING_BB_PER = 20` — computed but not used as signal filter ✓ |
+| SWING_BAND_STOP = 0.02 (dead code) | `grep SWING_BAND_STOP backtester.py` | `SWING_BAND_STOP = 0.02` — fallback unreachable (ATR gate) ✓ |
+| No new queue tasks | agent_swing_queue.md reviewed | Last entry: Run 18 STANDBY (2026-06-02); Run 20 was overnight night-mode session ✓ |
+| No new coordinator scope | work_queue_log.md Pass 16 | agent_swing: EXHAUSTED — no new assignments ✓ |
+| Bot layers healthy | Smoke test (see below) | ALL SMOKE TESTS PASSED ✓ |
+
+### Step 6 — Smoke Test (2026-06-04 run 21)
+
+```
+2026-06-04 18:31:18,037 [INFO] Broker mode: PAPER
+2026-06-04 18:31:18,738 [INFO] Alpaca connected — equity: 98438.51
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+Note: Equity $98,438.51 PAPER — down from $98,811.99 at coordinator Pass 16 (2026-06-03 23:42);
+delta -$373.48 from prior coordinator smoke. Context: N-002 (run 20) identified service running
+stale code causing intraday churn; coordinator Pass 16 restarted service. Any losses before
+restart were from stale-code churn, not new position behavior.
+
+### Complete Scope Status (run 21 — no change from run 19)
+
+| Parameter | Value | Status | Series |
+|-----------|-------|--------|--------|
+| SWING_ADX_BREAK | 25.0 | EXHAUSTED | S-002 — local optimum; 20 and 30 REJECTED |
+| SWING_RSI_BUY | 45 | SIGNAL-INERT | S-002 Run 3 — 45-50 range inert; filter stack ensures RSI>50 |
+| SWING_RSI_SELL | 55 | NOT TESTABLE | SPY bull gate blocks SELL signals entirely |
+| SWING_BAND_STOP | 0.02 | DEAD CODE | S-003 — ATR gate (MIN_BARS=252) makes fallback unreachable |
+| SWING_BB_PER | 20 | NOT A GATE | 2026-06-01 — BB columns computed but not used in signal/sim |
+| SWING_TIME_STOP | 15 | EXHAUSTED | S-005 — local optimum; 12 and 20 REJECTED |
+| SWING_MIN_SCORE | 7.5 | EXHAUSTED | S-004 — bimodal score distribution; 7.5-8.0 SIGNAL-INERT |
+
+### Pending Items That Could Open New Scope
+
+| Proposal | Priority | Status | Impact on agent_swing |
+|----------|----------|--------|----------------------|
+| C-P-048 Option B — wire bb_width as squeeze filter | — | Not yet proposed by agent_codebase | Would make SWING_BB_PER testable if coordinator assigns S-006 |
+| C-P-049 (C-023) — align TIME_STOP_DAYS 30→15 in live bot | HIGH | PENDING_REVIEW | Closes live/backtester divergence; no new backtest scope |
+| C-P-060 — notional cap for high-priced stocks | HIGH | PENDING_REVIEW | No new SWING param scope; affects entry eligibility only |
+
+### Step 7 — Log Entry
+
+```
+STATUS: STANDBY
+BASELINE:      Sharpe=0.2008   CAGR=942.88%    DD=28.8%   WR=56.2%
+               (last fresh run: 2026-06-01 run 17; no code changes since)
+TEST:          Not run — no testable scope assigned
+DELTA:         N/A
+GATE:          N/A — STANDBY
+PROPOSED CHANGE: None
+ROLLBACK: N/A — no changes made to any file
+```
+
+_Run 21 complete. STANDBY confirmed. No code changes. All production parameters verified at
+expected values. Smoke test PASSED. Equity $98,438.51 PAPER.
+No further action possible until coordinator assigns new testable scope
+(e.g., SWING_BB_PER squeeze filter via C-P-048 Option B + new S-006 assignment)._
+
+---
+
+## 2026-06-06 (run 23) — STANDBY: S-006 COORDINATOR_REJECTED; S-007 not yet assigned
+
+STATUS: STANDBY — no actionable SWING parameters; S-006 COORDINATOR_REJECTED this session; S-007 future path not yet formally assigned
+
+### Pre-Run State Check
+
+Queue reviewed: all tasks through run 22 (2026-06-05) confirmed CLOSED/EXHAUSTED/REJECTED/STANDBY.
+work_queue_log.md Pass 25 (2026-06-06) reviewed: S-006 (pre-crossover MACD sign-gate) COORDINATOR_REJECTED —
+`(mh > 0)` is algebraically identical to `(ml > ms)`, so removing the sign-gate adds zero new signal bars.
+Gated/ungated runs identical across all 503 symbols (correlation 1.000000, max diff 0.00). OOS Sharpe remains 2.53.
+S-007 candidate noted in Pass 25 ("Replace joint MACD condition with `(mh > prev_mh)` alone for longs") — NOT YET
+assigned to agent_swing; coordinator note says "Future path (not yet assigned)".
+
+### Verification Evidence (superpowers:verification-before-completion invoked — fresh this session)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| SWING_ADX_BREAK = 25.0 | `bt.SWING_ADX_BREAK` | `25.0` ✓ |
+| SWING_RSI_BUY = 45 | `bt.SWING_RSI_BUY` | `45` ✓ |
+| SWING_TIME_STOP = 15 | `bt.SWING_TIME_STOP` | `15` ✓ |
+| SWING_MIN_SCORE = 7.5 | `bt.SWING_MIN_SCORE` | `7.5` ✓ |
+| SWING_BB_PER = 20 | `bt.SWING_BB_PER` | `20` ✓ |
+| SWING_BAND_STOP = 0.02 | `bt.SWING_BAND_STOP` | `0.02` ✓ |
+| No new scope | Pass 25 reviewed | S-007 "not yet assigned" ✓ |
+| Bot layers healthy | Smoke test (see below) | ALL SMOKE TESTS PASSED ✓ |
+
+### Step 6 — Smoke Test (2026-06-06 run 23)
+
+```
+2026-06-06 18:31:21,805 [INFO] Broker mode: PAPER
+2026-06-06 18:31:22,502 [INFO] Alpaca connected — equity: 96369.71
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+Equity $96,369.71 PAPER — up $30.94 from run 22 ($96,338.77).
+
+### Step 7 — Log Entry
+
+```
+STATUS: STANDBY
+BASELINE:      Sharpe=0.2008   CAGR=942.88%    DD=28.8%   WR=56.2%
+               (last fresh run: 2026-06-01 run 17; no code changes since)
+TEST:          Not run — no testable scope assigned
+DELTA:         N/A
+GATE:          N/A — STANDBY
+PROPOSED CHANGE: None
+ROLLBACK: N/A — no changes made to any file
+```
+
+_Run 23 complete. STANDBY confirmed. No code changes. All production parameters verified at expected values.
+Smoke test PASSED. Equity $96,369.71 PAPER.
+S-006 COORDINATOR_REJECTED (algebraic identity — `(mh>0)` ≡ `(ml>ms)`). OOS Sharpe 2.53 unchanged.
+S-007 ("replace joint MACD condition with `(mh>prev_mh)` alone") is the coordinator's stated future path
+but is NOT yet assigned to agent_swing. Standby until coordinator opens S-007 with formal gate criteria._
+
+---
+
+## 2026-06-05 (run 22) — STANDBY: Weekend kaizen pass, no new scope
+
+STATUS: STANDBY — no actionable SWING parameters; no new coordinator scope assigned
+
+### Pre-Run State Check
+
+Queue reviewed: all tasks through run 21 (2026-06-04) confirmed CLOSED/EXHAUSTED/REJECTED/STANDBY.
+Weekend kaizen (kaizen_weekend_2026-06-05.md) reviewed: swing & hold queues noted as EXHAUSTED
+experiment logs; no new S-006+ scope opened.
+work_queue_log.md Pass 23 (2026-06-05) reviewed: agent_swing still STANDBY; S-006 remains
+OPEN and assigned to agent_quant (walk-forward not yet run).
+
+### Verification Evidence (superpowers:verification-before-completion invoked)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| SWING_ADX_BREAK = 25.0 | `bt.SWING_ADX_BREAK` | `25.0` ✓ |
+| SWING_RSI_BUY = 45 | `bt.SWING_RSI_BUY` | `45` ✓ |
+| SWING_TIME_STOP = 15 | `bt.SWING_TIME_STOP` | `15` ✓ |
+| SWING_MIN_SCORE = 7.5 | `bt.SWING_MIN_SCORE` | `7.5` ✓ |
+| SWING_BB_PER = 20 | `bt.SWING_BB_PER` | `20` ✓ |
+| SWING_BAND_STOP = 0.02 | `bt.SWING_BAND_STOP` | `0.02` ✓ |
+| No new scope | work_queue_log.md Pass 23 | agent_swing: STANDBY ✓ |
+| S-006 status | work_queue_log.md Pass 23 | OPEN — agent_quant walk-forward pending ✓ |
+| Bot layers healthy | Smoke test (see below) | ALL SMOKE TESTS PASSED ✓ |
+
+### Step 6 — Smoke Test (2026-06-05 run 22)
+
+```
+2026-06-05 18:31:49,978 [INFO] Broker mode: PAPER
+2026-06-05 18:31:50,869 [INFO] Alpaca connected — equity: 96338.77
+2026-06-05 18:31:51,772 [INFO] BP ledger reconciliation: removed 2 phantom reservation(s) freeing $67,947.00 (AAPL, XOVR)
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+Note: Equity $96,338.77 PAPER — down from $98,438.51 at run 21 (2026-06-04); delta -$2,099.74.
+BP ledger removed 2 phantom reservations (AAPL, XOVR) freeing $67,947 — likely remnants from
+prior stale-code churn sessions. No new positions to concern agent_swing.
+
+### Step 7 — Log Entry
+
+```
+STATUS: STANDBY
+BASELINE:      Sharpe=0.2008   CAGR=942.88%    DD=28.8%   WR=56.2%
+               (last fresh run: 2026-06-01 run 17; no code changes since)
+TEST:          Not run — no testable scope assigned
+DELTA:         N/A
+GATE:          N/A — STANDBY
+PROPOSED CHANGE: None
+ROLLBACK: N/A — no changes made to any file
+```
+
+_Run 22 complete. STANDBY confirmed. No code changes. All production parameters verified at
+expected values. Smoke test PASSED. Equity $96,338.77 PAPER.
+Weekend kaizen made no SWING-layer code changes (datetime deprecation fix at swing_trading_bot_v2.py:3459
+is non-order, non-strategy macro-cache timestamp path — no SWING signal behavior affected).
+No further action possible until agent_quant completes S-006 walk-forward
+(gate: OOS Sharpe ≥ 2.656) and coordinator opens new scope._
+
+---
+
+## 2026-06-04 (run 20) — NIGHT MODE: Overnight research N-000 through N-005
+
+SESSION START: 2026-06-04 ~02:25 ET | Mode: off_peak (verified: `batture_time.current_mode()` → "off_peak")
+SWING scope: STANDBY (no new coordinator assignment; all params exhausted as of run 19)
+
+---
+
+### N-000: Hygiene check
+
+- Mode confirmed: off_peak ✓
+- human_action_required.md reviewed. Open blockers carried from prior sessions:
+  - Item 2: C-P-045 StartWhenAvailable=False (CRITICAL, UAC required)
+  - Item 3: DDOG orphan order `464278ba` (CRITICAL, Alpaca dashboard cancel)
+  - Item 4: Zombie claude.exe sweep (CRITICAL, UAC required)
+  - Item 9: C-014 WHEEL backtest not built (HIGH, coordinator decision)
+  - All "Last seen: 2026-06-03" — no date update needed (already current)
+- New blocker discovered during N-002 → added as Item 13 (see below, human_action_required.md)
+
+---
+
+### N-001: Signal research
+
+NIGHT_SIGNAL: NONE
+
+Reddit HTTP 403 on all 6 subreddits (wallstreetbets, investing, stocks, options, SecurityAnalysis,
+pennystocks). Zero posts returned. This is the known reddit_fetch_blocked issue. No signals
+available via this channel. Trend scan: 0 posts, 0 symbol mentions, 0 trusted author hits.
+
+No NIGHT_SIGNAL entries this session.
+
+---
+
+### N-002: Code review — NIGHT_REVIEW
+
+**FINDING 1 — CRITICAL: BattureBot-Main service likely running stale code [PENDING_REVIEW]**
+
+STATUS: NIGHT_REVIEW | PENDING_REVIEW (coordinator action required)
+SEVERITY: CRITICAL
+
+EVIDENCE:
+- `grep -c "signal_below_threshold" swing_trading_bot_v2.py` → 0 (confirmed absent from disk)
+- Production SWING exit reasons on disk: "time_stop", "dead_money", "grad_trail_stop", "stop_loss", "full_tp"
+- `grep -c "signal_below_threshold" archive/TEMP_tail.py` → 2 (present in archived code)
+- `tests/test_batturebot.py:1251` asserts: `"signal_below_threshold" not in src`
+- BUT trade_log.jsonl shows 24 exits on 2026-06-03 with exit_reason="signal_below_threshold" (all AAPL)
+- git status shows `M swing_trading_bot_v2.py` — file modified AFTER the June 1 initial commit
+
+ROOT CAUSE HYPOTHESIS: BattureBot-Main NSSM service loaded the pre-modification version of
+swing_trading_bot_v2.py at service-start time. Python does not hot-reload; the service is
+running code that predates the removal of `signal_below_threshold` exits. The disk file has
+been updated (removal confirmed by grep) but the running process has not been restarted to
+pick up the changes.
+
+IMPACT: SWING layer is using the old conviction-exit path that was explicitly removed as BUG 1
+(see test comment: "BUG 1 — Conviction / threshold_tie exit fully removed"). This causes:
+- Positions closed with score-drop trigger (intraday) instead of STOP/TARGET/TIME
+- ALL 24 June 3 AAPL exits: hold_days=0, exit_reason=signal_below_threshold
+- Total PnL bleed: -$152.86 on June 3 from premature exits
+- Strategy divergence: backtester never uses this exit (Sharpe 2.99); live bot is using it
+
+ACTION: Service restart required (picks up current disk code). BattureBot-Main → needs NSSM
+restart with admin, or trigger `schtasks /run /tn "batture-service-start"` (registered June 3,
+per human_action_required Item 11 RESOLVED). Adding to human_action_required.md as Item 13.
+
+ROLLBACK: N/A — no code change, just restart needed.
+
+VERIFICATION:
+- grep count=0 in disk file: confirmed ✓
+- 24 exits on 2026-06-03 with signal_below_threshold: confirmed ✓
+- Production exit reasons on disk match backtester STOP/TARGET/TIME model: confirmed ✓
+
+---
+
+**FINDING 2 — LOW: stop_trail_log.csv has test/diagnostic AAPL entry at price=100.00**
+
+STATUS: NIGHT_REVIEW (informational, no action required)
+
+`logs/stop_trail_log.csv` contains AAPL trail entries from 2026-06-03 18:30 with
+entry_price=100.00 (not a real AAPL entry; AAPL was ~$311 on June 3). These appear to be
+from the smoke test or a diagnostic run (smoke test fires at 18:32 per run 19 log). The
+trail logger is capturing test data alongside real data. Not a production correctness issue
+since these entries aren't used for trading decisions, but could add noise to calibration reports.
+
+No action needed unless the calibration report is used for automated decisions.
+
+---
+
+### N-003: Backtest calibration review
+
+NIGHT_CALIBRATION: Stop logs found in `logs/` (not `data/` as searched by Glob).
+
+**stop_autopsy_log.csv** (5 entries):
+
+| timestamp | symbol | exit_type | entry_to_exit_pct | hwm_pct | gave_back_pct | verdict |
+|-----------|--------|-----------|-------------------|---------|---------------|---------|
+| 2026-05-29 09:50 | SMH | manual | +0.89% | +1.76% | 5.18 | TOO_TIGHT |
+| 2026-05-29 10:08 | QQQ | stop | +0.06% | +0.06% | 0.00 | TOO_TIGHT |
+| 2026-06-01 13:00 | SPY | manual | -0.01% | -0.01% | 0.00 | TOO_TIGHT |
+| 2026-06-01 13:03 | SPY | manual | +0.03% | +0.03% | 0.00 | TOO_TIGHT |
+
+PATTERN: 4/4 verdicts = TOO_TIGHT. Stop system is flagging every exit as having fired
+too tightly. HOWEVER:
+- n=4 is insufficient for statistical significance
+- Most entries show gave_back_pct ≈ 0 (stopped at or near HWM), which is optimal for a
+  trailing stop — the verdict logic may be calibrated to expect more gave-back tolerance
+- SMH manual exit: +0.89% gain vs 1.76% HWM — position gave back 0.87pp from HWM. In a
+  swing trade with a 6-12% target, stopping at 0.89% is premature; this confirms tight stop
+- QQQ stop: stopped exactly at HWM (0 gave-back) — could indicate the stop prevented a
+  drawdown, OR the trade would have recovered. Cannot determine from autopsy data alone.
+
+NIGHT_CALIBRATION PROPOSAL [PENDING_REVIEW]: With only 4 data points (all "TOO_TIGHT"),
+no statistically meaningful calibration change is warranted. Recommendation: let stop logs
+accumulate to 30+ entries before adjusting grad_trail thresholds. Flag for coordinator.
+NOTE: Stop calibration changes require coordinator sign-off (affect live stop logic).
+
+**stop_trail_log.csv**: 13 entries, all AAPL at entry_price=$100 — diagnostic/test data from
+smoke test runs. Not production trail data; does not represent live positions.
+
+---
+
+### N-004: Watchlist catalyst maintenance
+
+NIGHT_CATALYST: watchlist_catalysts.md updated.
+
+- Existing file was already comprehensive (created ~02:15 ET by agent_macro overnight session)
+- Added 18 additional symbols in compact table format:
+  PLTR, GEV, CEG, EQIX, ADSK, SMCI, CRDO, IFF, DELL, EUAD, SHLD, XOVR, IPAR, MU, AMD, AMZN, HD, NKE
+- All with "No active catalyst in 14-day window" notation + relevant status notes
+- Updated timestamp to 02:45 ET
+- Key active setups already covered: AVBO Q2 beat (ENTER DIP June 4), MRVL +24% premarket,
+  NFP June 5, FOMC June 11, hormuz basket triggers, TMHC merger arb, SPCE watch_only to June 10
+
+Verification: `tail -10 agents/watchlist_catalysts.md` → updated content confirmed ✓
+
+---
+
+### N-005: Trade log pattern analysis
+
+NIGHT_PATTERN: Critical patterns identified in trade_log.jsonl.
+
+**Summary statistics (verified):**
+- Total records: 131 | Entry records: 68 | Exit records: 57
+- Total PnL across all exits: -$422.97
+- ALL exit hold_days = 0 (100% intraday exits — no position held overnight)
+- Date range: 2026-05-27 to 2026-06-03
+
+**Per-symbol breakdown:**
+
+| Symbol | Exits | PnL | Exit reasons |
+|--------|-------|-----|--------------|
+| AAPL | 37 | +$9.78 | threshold_tie(16), signal_below_threshold(21) |
+| DDOG | 11 | +$90.22 | threshold_tie(11) — all |
+| QQQ | 5 | -$415.98 | stop_loss(2), signal_below_threshold(2), full_tp(1) |
+| BAC | 3 | -$108.00 | signal_below_threshold(3) |
+| SPY | 1 | +$1.01 | stop_loss(1) |
+
+**Per-day breakdown:**
+
+| Date | Exits | PnL | Primary reason |
+|------|-------|-----|----------------|
+| 2026-05-29 | 16 | -$325.76 | threshold_tie (pre-code-cleanup era) |
+| 2026-06-01 | 1 | +$1.01 | stop_loss (functioning correctly) |
+| 2026-06-02 | 16 | +$54.64 | threshold_tie (all DDOG — still old service) |
+| 2026-06-03 | 24 | -$152.86 | signal_below_threshold (all AAPL — stale service) |
+
+**Key patterns (NIGHT_PATTERN):**
+
+1. AAPL CONCENTRATION: 37/57 exits (65%) are AAPL. Bot is entering AAPL repeatedly then
+   exiting intraday. AAPL had consistently high scores (8.5) across all entries, suggesting
+   the entry signal is valid but the exit is premature. Direct result of stale service (N-002).
+   Net AAPL PnL = +$9.78 on 37 exits (essentially flat → churn with transaction costs).
+
+2. QQQ IS THE MAIN P&L DESTROYER: -$415.98 on 5 exits. Two stop_loss exits (at least one
+   functioning correctly per stop_autopsy_log). But QQQ also has 2 signal_below_threshold
+   exits = likely also affected by stale service code on those 2.
+
+3. DDOG PROFITABLE UNDER OLD CODE: threshold_tie exits on DDOG generated +$90.22 (11 exits).
+   Counterintuitively, the old conviction-exit code was profitable for DDOG. This may reflect
+   DDOG's high volatility (quick in-out trades). NOT a reason to restore threshold_tie exits —
+   the backtester Sharpe 2.99 proves the new exit model is superior over the full sample.
+
+4. BAC THREE-EXIT LOSS (-$108): All three BAC exits are signal_below_threshold (stale service).
+   BAC was likely entered as a short (it appears in the watch_only caution list but not the
+   short basket). -$108 = significant loss on what should be a held position.
+
+5. TIME-OF-DAY: All June 3 entries fire every ~2 minutes starting ~14:54. This is the churn
+   cycle: enter → signal_below_threshold exit (from stale service exit logic) → wait 5-minute
+   cooldown → re-enter. The 5-minute cooldown is working, but the churn-breaker (3x/hour cap)
+   is being reset each time the service restarts (zombie instances, item 4 human_action_required).
+
+6. ZERO OVERNIGHT HOLDS: 0/57 exits have hold_days > 0. The bot has never successfully held
+   a SWING position overnight since the log began. Root cause: stale service exits positions
+   same-day. Once service is restarted with current code (STOP/TARGET/TIME exits only),
+   this pattern should shift toward hold_days distribution matching backtester (avg ~8 days).
+
+**Connecting to N-002:** All patterns trace back to one root cause — BattureBot-Main service
+running old code. Service restart → expected resolution of the entire churn/intraday-exit pattern.
+
+---
+
+### Summary / Coordinator actions required
+
+| Priority | Item | Action |
+|----------|------|--------|
+| CRITICAL | Stale service code (N-002) | Restart BattureBot-Main via `schtasks /run /tn "batture-service-start"` OR nssm restart. Verify new bot uses STOP/TARGET/TIME exits only. |
+| CRITICAL | DDOG orphan order (Item 3) | Cancel order ID `464278ba` via Alpaca dashboard |
+| HIGH | Stop calibration (N-003) | Accumulate 30+ autopsy entries before adjusting grad_trail thresholds |
+| INFO | Reddit blocked (N-001) | Known issue; no new signals this session |
+| INFO | stop_trail test data | Diagnostic AAPL entries at $100 in stop_trail_log — cosmetic only |
+
+---
+
+### Verification Evidence (superpowers:verification-before-completion invoked)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| signal_below_threshold absent from disk | `grep -c "signal_below_threshold" swing_trading_bot_v2.py` | 0 ✓ |
+| signal_below_threshold in archive | `grep -c "signal_below_threshold" archive/TEMP_tail.py` | 2 ✓ |
+| Production exit reasons correct | `grep -o '"time_stop"\|"dead_money"\|...' swing_trading_bot_v2.py` | All 5 exit strings found ✓ |
+| June 3 all signal_below_threshold | Python analysis of trade_log.jsonl | 24 exits, reasons={'signal_below_threshold'} ✓ |
+| All hold_days = 0 | Python analysis | all_hold_zero=True ✓ |
+| Total PnL = -$422.97 | Python sum | -422.97 ✓ |
+| Stop logs in logs/ not data/ | `ls logs/stop_autopsy_log.csv` | File found ✓ |
+| watchlist_catalysts.md updated | `tail -10 agents/watchlist_catalysts.md` | New content confirmed ✓ |
+
+---
+
+_Run 20 complete. Night research session done. No code changes — all findings PENDING_REVIEW.
+Highest-priority coordinator action: restart BattureBot-Main service to pick up current code._
+
+---
+
+## 2026-06-03 (run 19) — STANDBY: Scope exhausted, no new assignments
+STATUS: STANDBY — no actionable SWING parameters; no new coordinator scope assigned
+
+### Pre-Run State Check
+
+Queue file reviewed: all tasks through run 18 (2026-06-02) confirmed CLOSED/EXHAUSTED/REJECTED/STANDBY.
+work_queue_log.md Pass 15 (2026-06-03) reviewed: agent_swing listed as EXHAUSTED — no new assignments.
+No S-006 or equivalent scope assignment found.
+
+MACD alignment sensitivity sweep (queued Pass 15 by quant-analyst) still PENDING — no results yet
+in agent_quant_log.md. If sweep shows Sharpe +5% / DD flat: coordinator may deploy the `curr_hist > 0`
+gate to score_trending in swing_trading_bot_v2.py. That is NOT a SWING parameter change (it is a
+live-bot scoring alignment fix); it would not open new agent_swing scope but would shift the IS/OOS
+divergence gap the quant-analyst flagged.
+
+### Verification Evidence (fresh — superpowers:verification-before-completion invoked)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| SWING_ADX_BREAK = 25.0 (exhausted) | `grep SWING_ADX_BREAK backtester.py` | line 65: `SWING_ADX_BREAK = 25.0` ✓ |
+| SWING_RSI_BUY = 45 (signal-inert) | `grep SWING_RSI_BUY backtester.py` | line 70: `SWING_RSI_BUY = 45` ✓ |
+| SWING_TIME_STOP = 15 (exhausted) | `grep SWING_TIME_STOP backtester.py` | line 63: `SWING_TIME_STOP = 15` ✓ |
+| SWING_MIN_SCORE = 7.5 (exhausted) | `grep SWING_MIN_SCORE backtester.py` | line 72: `SWING_MIN_SCORE = 7.5` ✓ |
+| SWING_BB_PER = 20 (dead code gate) | `grep SWING_BB_PER backtester.py` | line 61: computed in precompute, NOT used as signal filter ✓ |
+| SWING_BAND_STOP = 0.02 (dead code) | `grep SWING_BAND_STOP backtester.py` | line 64: fallback unreachable (ATR gate) ✓ |
+| No new queue tasks | agent_swing_queue.md reviewed | Last entry: Run 18 STANDBY (2026-06-02) ✓ |
+| No new coordinator scope | work_queue_log.md Pass 15 | agent_swing: EXHAUSTED — no new assignments ✓ |
+| Bot layers healthy | Smoke test (see below) | ALL SMOKE TESTS PASSED ✓ |
+
+### Step 6 — Smoke Test (2026-06-03 run 19)
+
+```
+2026-06-03 18:32:03,170 [INFO] Broker mode: PAPER
+2026-06-03 18:32:03,724 [INFO] Alpaca connected — equity: 98874.99
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+Note: Equity $98,874.99 — up from $98,294.71 at run 18 (2026-06-02); delta +$580.28. PAPER mode.
+
+### Pending Items That Could Open New Scope
+
+| Proposal | Priority | Status | Impact on agent_swing |
+|----------|----------|--------|----------------------|
+| C-P-048 (C-022) — remove SWING_BB_W_EQ/FX dead constants | LOW | PENDING_REVIEW | No new scope; cosmetic cleanup only |
+| C-P-048 Option B — wire bb_width as squeeze filter | — | Not proposed yet (agent_codebase deferred to agent_swing) | **Would make SWING_BB_PER testable** if coordinator assigns S-006 |
+| C-P-049 (C-023) — align TIME_STOP_DAYS 30→15 in live bot | HIGH | PENDING_REVIEW | Closes live/backtester divergence; no new backtest scope |
+| MACD sign-gate alignment (quant-analyst PENDING_REVIEW) | — | Sensitivity sweep running | Affects live scoring; NOT a SWING param change; no scope impact |
+
+### Complete Scope Status (run 19 — no change from run 18)
+
+| Parameter | Value | Status | Series |
+|-----------|-------|--------|--------|
+| SWING_ADX_BREAK | 25.0 | EXHAUSTED | S-002 — local optimum; 20 and 30 REJECTED |
+| SWING_RSI_BUY | 45 | SIGNAL-INERT | S-002 Run 3 — 45-50 range inert; filter stack ensures RSI>50 |
+| SWING_RSI_SELL | 55 | NOT TESTABLE | SPY bull gate blocks SELL signals entirely |
+| SWING_BAND_STOP | 0.02 | DEAD CODE | S-003 — ATR gate (MIN_BARS=252) makes fallback unreachable |
+| SWING_BB_PER | 20 | NOT A GATE | 2026-06-01 — BB columns computed but not used in signal/sim |
+| SWING_TIME_STOP | 15 | EXHAUSTED | S-005 — local optimum; 12 and 20 REJECTED |
+| SWING_MIN_SCORE | 7.5 | EXHAUSTED | S-004 — bimodal score distribution; 7.5-8.0 SIGNAL-INERT |
+
+### Step 7 — Log Entry
+
+```
+STATUS: STANDBY
+BASELINE:      Sharpe=0.2008   CAGR=942.88%    DD=28.8%   WR=56.2%
+               (last fresh run: 2026-06-01 run 17; no code changes since)
+TEST:          Not run — no testable scope assigned
+DELTA:         N/A
+GATE:          N/A — STANDBY
+PROPOSED CHANGE: None
+ROLLBACK: N/A — no changes made to any file
+```
+
+_Run 19 complete. STANDBY confirmed. No code changes. Equity up +$580.28 since run 18.
+No further action possible until coordinator assigns new testable scope
+(e.g., SWING_BB_PER squeeze filter via C-P-048 Option B + new S-006 assignment,
+or if MACD alignment sweep triggers a baseline shift requiring re-validation)._
+
+---
+
+## 2026-06-02 (run 18) — STANDBY: Scope exhausted, no new assignments
+STATUS: STANDBY — no actionable SWING parameters; no new coordinator scope assigned
+
+### Pre-Run State Check
+
+Queue file reviewed: S-001 through S-005 all CLOSED/EXHAUSTED/REJECTED as of 2026-06-01 run 17.
+work_queue_log.md reviewed through Pass 16 (2026-06-02): agent_swing listed as STANDBY.
+No new S-006 or equivalent scope assignment found.
+
+### Verification Evidence (fresh — superpowers:verification-before-completion invoked)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| SWING_ADX_BREAK = 25.0 (exhausted) | `grep SWING_ADX_BREAK backtester.py` | line 65: `SWING_ADX_BREAK = 25.0` ✓ |
+| SWING_RSI_BUY = 45 (signal-inert) | `grep SWING_RSI_BUY backtester.py` | line 70: `SWING_RSI_BUY = 45` ✓ |
+| SWING_TIME_STOP = 15 (exhausted) | `grep SWING_TIME_STOP backtester.py` | line 63: `SWING_TIME_STOP = 15` ✓ |
+| SWING_MIN_SCORE = 7.5 (exhausted) | `grep SWING_MIN_SCORE backtester.py` | line 72: `SWING_MIN_SCORE = 7.5` ✓ |
+| SWING_BB_PER = 20 (not used as gate) | `grep SWING_BB_PER backtester.py` | lines 61/365/366 — computed in precompute, NOT used as signal filter ✓ |
+| SWING_BB_W_EQ/FX still dead code | `grep SWING_BB_W` backtester.py | lines 66-67 defined only; no downstream usage ✓ |
+| No new queue tasks | agent_swing_queue.md reviewed | Last entry: S-005 Run 2 + SCOPE EXHAUSTED (2026-06-01) ✓ |
+| No new coordinator scope | work_queue_log.md through Pass 16 | agent_swing: STANDBY — no new assignments ✓ |
+| Bot layers healthy | Smoke test (see below) | ALL SMOKE TESTS PASSED ✓ |
+
+### Step 6 — Smoke Test (2026-06-02 run 18)
+
+```
+2026-06-02 18:31:50,783 [INFO] Broker mode: PAPER
+2026-06-02 18:31:51,115 [INFO] Alpaca connected — equity: 98294.71
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+Note: Equity $98,294.71 — down from $98,551.82 at run 17 (2026-06-01); delta ~-$257. PAPER mode.
+
+### Pending Items That Could Open New Scope
+
+| Proposal | Priority | Status | Impact on agent_swing |
+|----------|----------|--------|----------------------|
+| C-P-048 (C-022) — remove SWING_BB_W_EQ/FX dead constants | LOW | PENDING_REVIEW | No new scope; cosmetic cleanup |
+| C-P-048 Option B — wire bb_width as squeeze filter | — | Not proposed (agent_codebase deferred to agent_swing) | **Would make SWING_BB_PER testable** if coordinator assigns |
+| C-P-049 (C-023) — align TIME_STOP_DAYS 30→15 in live bot | HIGH | PENDING_REVIEW | Closes live/backtester divergence; no new backtest scope |
+
+If coordinator wants to open new scope for agent_swing, the highest-value candidate is:
+- **SWING_BB_PER squeeze filter**: wire `bb_width < SWING_BB_W_EQ` as an entry condition in
+  `_simulate_one`. This would make BB_PERIOD and BB_STD testable as signal parameters, not
+  just precompute inputs. Requires coordinator to assign the wiring to agent_codebase first
+  (Option B of C-P-048 is explicitly agent_swing scope per C-P-048 note).
+
+### Complete Scope Status (run 18 — no change from run 17)
+
+| Parameter | Value | Status | Series |
+|-----------|-------|--------|--------|
+| SWING_ADX_BREAK | 25.0 | EXHAUSTED | S-002 — local optimum; 20 and 30 REJECTED |
+| SWING_RSI_BUY | 45 | SIGNAL-INERT | S-002 Run 3 — 45-50 range inert; filter stack ensures RSI>50 |
+| SWING_RSI_SELL | 55 | NOT TESTABLE | SPY bull gate blocks SELL signals entirely |
+| SWING_BAND_STOP | 0.02 | DEAD CODE | S-003 — ATR gate (MIN_BARS=252) makes fallback unreachable |
+| SWING_BB_PER | 20 | NOT A GATE | 2026-06-01 — BB columns computed but not used in signal/sim |
+| SWING_TIME_STOP | 15 | EXHAUSTED | S-005 — local optimum; 12 and 20 REJECTED |
+| SWING_MIN_SCORE | 7.5 | EXHAUSTED | S-004 — bimodal score distribution; 7.5-8.0 SIGNAL-INERT |
+
+### Step 7 — Log Entry
+
+```
+STATUS: STANDBY
+BASELINE:      Sharpe=0.2008   CAGR=942.88%    DD=28.8%   WR=56.2%
+               (last fresh run: 2026-06-01 run 17; no code changes since)
+TEST:          Not run — no testable scope assigned
+DELTA:         N/A
+GATE:          N/A — STANDBY
+PROPOSED CHANGE: None
+ROLLBACK: N/A — no changes made to any file
+```
+
+_Run 18 complete. STANDBY confirmed. No code changes. No further action possible until
+coordinator assigns new testable scope (e.g., SWING_BB_PER squeeze filter via C-P-048 Option B,
+or a new parameter hypothesis)._
+
+---
+
 ## 2026-05-31 (run 14) — S-004: BLOCKED (C-021 not yet complete)
 STATUS: BLOCKED — structural precondition unmet; no test run this session
 
@@ -1957,3 +2789,135 @@ ROLLBACK: N/A — no changes made to any file
    - Gate: TEST_SHARPE ≥ 0.2108, TEST_DD ≤ 28.7%, TEST_CAGR ≥ 936.76%
 
 _Run 16 complete. S-004 still BLOCKED. No code changes. No further action possible until C-P-044 applied._
+
+---
+
+## 2026-06-01 (run 17) — S-004 Run 2: SWING_MIN_SCORE 7.5 → 8.0
+STATUS: REJECTED — SIGNAL-INERT
+
+### Pre-Run Status
+
+C-P-044 applied by coordinator since run 16. Fresh grep confirms:
+- `SWING_MIN_SCORE = 7.5` present at backtester.py line 72 ✓
+- `if conf_score < SWING_MIN_SCORE: continue` wired at line 983 ✓
+- S-004 unblocked — proceeding with S-004 Run 2.
+
+### Step 1 — Baseline (fresh run, kaizen_swing_s004_r2.py, 2026-06-01)
+
+```
+BASELINE_SHARPE   = 0.2008
+BASELINE_CAGR     = 942.88%
+BASELINE_DRAWDOWN = 28.8%
+BASELINE_WIN_RATE = 56.2%
+```
+
+Period 1993-01-01 → 2026-06-01. Starting cap $25,000. All 4 production flags ON.
+SWING_MIN_SCORE = 7.5 (C-P-044 production value). SWING signal days: 3,551.
+
+Note: CAGR slightly lower than prior sessions (942.88% vs 955.87%) due to today's date
+advancing the denominator by 1 day; all other metrics are structurally identical.
+
+### Step 2 — Hypothesis
+
+HYPOTHESIS: Raising SWING_MIN_SCORE from 7.5 to 8.0 will filter out marginal SWING entries
+in the 7.5–7.99 conf_score tier (1.5% risk allocation each). Removing this tier should reduce
+noise, improve Sharpe, and potentially reduce drawdown. CAGR impact uncertain.
+
+### Score Tier Distribution (diagnostic — run 17)
+
+Across 6,446 total swing signal entries in the 3,551 signal days:
+
+| Tier          | Entries | % of total | Effect |
+|---------------|---------|------------|--------|
+| < 7.5         | 2,130   | 33.0%      | Blocked by BASELINE gate (7.5) |
+| 7.5 – 8.0     | **1**   | **0.0%**   | **Blocked by TEST gate (8.0)** |
+| 8.0 – 8.5     | 22      | 0.3%       | Pass both gates |
+| >= 8.5        | 4,293   | 66.6%      | Pass both gates |
+
+Finding: The confluence score distribution is **strongly bimodal** — entries cluster below 7.5
+or above 8.5. The 7.5–8.0 band contains only **1 signal entry** in the entire 33-year backtest.
+The existing SWING filter stack (ADX>25 + EMA + MACD + vol) pre-filters entries such that
+qualified entries tend to have strong confluence scores (≥8.5), not marginal ones.
+
+### Step 3 — Test Param
+
+```python
+# KAIZEN TEST — agent_swing S-004 Run 2
+SWING_MIN_SCORE_TEST = 8.0  # was 7.5
+```
+
+Applied as `bt.SWING_MIN_SCORE = 8.0` before `_simulate_one`. Swing calendar shared (gate
+only affects simulation, not signal building).
+
+### Step 4 — Test Result
+
+```
+TEST_SHARPE   = 0.2008
+TEST_CAGR     = 942.88%
+TEST_DRAWDOWN = 28.8%
+TEST_WIN_RATE = 56.2%
+```
+
+Identical to baseline — zero delta. Only 1 entry blocked across 33-year backtest.
+
+### Step 5 — Gate Check (superpowers:verification-before-completion invoked)
+
+- [ ] TEST_SHARPE ≥ BASELINE × 1.05: FAIL (need 0.2108, got 0.2008)
+- [x] TEST_DRAWDOWN ≤ BASELINE: PASS (28.8% ≤ 28.8%)
+- [x] TEST_CAGR ≥ BASELINE × 0.98: PASS (942.88% ≥ 924.02%)
+- [x] Smoke tests: PASS (see Step 6)
+
+Sharpe gate fails — zero improvement possible when test equals baseline.
+
+### Step 6 — Smoke Test (2026-06-01 run 17)
+
+```
+2026-06-01 20:46:27,516 [INFO] Broker mode: PAPER
+2026-06-01 20:46:27,863 [INFO] Alpaca connected — equity: 98551.82
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+### Step 7 — Log Entry
+
+```
+STATUS: REJECTED — SIGNAL-INERT
+HYPOTHESIS: SWING_MIN_SCORE 7.5 → 8.0 filters marginal 7.5-8.0 tier entries
+BASELINE: Sharpe=0.2008  CAGR=942.88%  DD=28.8%  WR=56.2%
+TEST:     Sharpe=0.2008  CAGR=942.88%  DD=28.8%  WR=56.2%
+DELTA:    Sharpe +0.0000 / CAGR +0.00% / DD +0.0%
+GATE:     Sharpe✗ (zero delta) / Drawdown✓ / CAGR✓ / Smoke✓
+PROPOSED CHANGE: None — signal-inert, no production change warranted
+ROLLBACK: N/A — bt.SWING_MIN_SCORE restored to 7.5 after test; backtester.py not modified
+```
+
+### S-004 Exhaustion Analysis
+
+Testing SWING_MIN_SCORE = 8.5 would be the next logical step, but:
+- The 8.0–8.5 tier contains only 22 entries (0.3% of 6,446) in 33 years
+- Expected delta: near-zero (same signal-inert outcome)
+- The bimodal distribution makes all values in the 7.5–8.5 range SIGNAL-INERT
+
+**SWING_MIN_SCORE = 7.5 is confirmed as a non-tunable gate.** The production value of 7.5
+matches the natural score discontinuity. Testing higher thresholds would cut into the
+dominant ≥8.5 tier (4,293 entries), where filtering would materially reduce edge — not an
+improvement hypothesis. S-004 EXHAUSTED.
+
+### Complete Scope Status (run 17 — final)
+
+| Parameter | Value | Status | Notes |
+|-----------|-------|--------|-------|
+| SWING_ADX_BREAK | 25.0 | EXHAUSTED (S-002) | Local optimum; 20 and 30 REJECTED |
+| SWING_RSI_BUY | 45 | SIGNAL-INERT (S-002 Run 3) | 45-50 range inert; filter stack ensures RSI>50 |
+| SWING_RSI_SELL | 55 | NOT TESTABLE | SPY bull gate blocks SELL signals entirely |
+| SWING_BAND_STOP | 0.02 | DEAD CODE (S-003) | ATR gate (MIN_BARS=252) makes fallback unreachable |
+| SWING_BB_PER | 20 | DEAD CODE (2026-06-01) | BB columns computed but never used; C-022 assigned |
+| SWING_TIME_STOP | 15 | EXHAUSTED (S-005) | Local optimum; 12 and 20 REJECTED |
+| SWING_MIN_SCORE | 7.5 | EXHAUSTED (S-004) | Bimodal score distribution; 7.5-8.0 SIGNAL-INERT |
+
+**agent_swing scope fully exhausted.** No actionable SWING parameters remain.
+Next agent_swing session: standby until coordinator identifies new testable scope
+(e.g., new parameters from agent_codebase structural work, or coordinator assigns
+a new hypothesis).
+
+_Run 17 complete. S-004 EXHAUSTED. agent_swing scope exhausted. No code changes made._

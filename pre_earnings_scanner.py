@@ -183,7 +183,9 @@ def _atm_iv_from_chain(ticker, expiry: str, spot: float) -> Optional[float]:
     for side in (chain.calls, chain.puts):
         if side is None or side.empty or "impliedVolatility" not in side.columns:
             continue
-        side_sorted = side.iloc[(side["strike"] - spot).abs().argsort()[:_ATM_STRIKE_COUNT]]
+        # positional argsort (numpy) — robust to a non-RangeIndex options frame
+        _near = (side["strike"] - spot).abs().to_numpy().argsort()[:_ATM_STRIKE_COUNT]
+        side_sorted = side.iloc[_near]
         for iv in side_sorted["impliedVolatility"].tolist():
             try:
                 iv_f = float(iv)

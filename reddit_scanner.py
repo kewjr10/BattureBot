@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -125,7 +126,6 @@ def _contains_symbol(text: str, symbol: str) -> bool:
     if not text or not symbol:
         return False
     # Look for the ticker surrounded by non-alphanumeric chars or string edges
-    import re
     pattern = r"(?<![A-Z$])(?i:" + re.escape(symbol.upper()) + r")(?![A-Z])"
     return bool(re.search(pattern, text, re.IGNORECASE))
 

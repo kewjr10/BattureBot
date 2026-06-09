@@ -81,9 +81,14 @@ PF_GRAD_TRAIL      = True   # HOLD graduated trail: 20%→15%→10% by gain tier
 PF_SCORE_SIZING    = True   # SWING score-weighted risk: 1.5–2.5% by score tier
 
 # HOLD parameters
-HOLD_MAX         = 3
-HOLD_TRAIL_PCT   = 0.20
-HOLD_SPY_BEAR    = 20
+HOLD_MAX             = 3
+HOLD_TRAIL_PCT       = 0.20
+HOLD_TRAIL_PCT_MID   = 0.15    # graduated trail: Tier1–100% gain  (C-P-033)
+HOLD_TRAIL_PCT_HIGH  = 0.10    # graduated trail: >100% gain       (C-P-033)
+HOLD_TRAIL_TIER1_PCT = 0.50    # graduated trail Tier 1 threshold (gain% to enter mid-tier)
+# KAIZEN TEST — agent_hold H-SR-001 2026-06-08
+# HOLD_TRAIL_TIER1_PCT_TEST = 0.30  # was 0.50 — BLOCKED pending C-023 (WHEEL collateral bug)
+HOLD_SPY_BEAR        = 20
 
 # MOONSHOT parameters
 MOON_MAX         = 1
@@ -93,6 +98,17 @@ MOON_LEVERAGE    = 25.0
 MOON_WIN_PCT     = 0.08
 MOON_LOSS_PCT    = 0.05
 MOON_MAX_HOLD    = 45
+
+# WHEEL simulation parameters (C-P-077 — primary KAIZEN test variable: WHEEL_SIM_DELTA)
+WHEEL_SIM_MAX        = 3       # max concurrent wheel slots
+WHEEL_SIM_ALLOC      = 0.10    # equity fraction per slot (matches live WHEEL_ALLOC)
+WHEEL_SIM_DELTA      = 0.25    # CSP target delta — primary KAIZEN test variable
+WHEEL_SIM_DTE        = 37      # target DTE (midpoint of 30–45 range)
+WHEEL_SIM_PREM_BASE  = 0.018   # monthly premium yield at delta=0.25 (~1.8%/mo empirical)
+WHEEL_SIM_PROFIT_PCT = 0.50    # 50% profit-close rule
+WHEEL_SIM_SCORE_MIN  = 6.0     # min conf_score (matches live WHEEL_SCORE_MIN)
+WHEEL_SIM_IV_MIN     = 0.20    # min annualized realized vol (proxy for IV >= 30%)
+WHEEL_SIM_ADX_MAX    = 25.0    # falling-knife gate (ADX below this = trending down, skip)
 
 # Allocation fractions
 HOLD_ALLOC       = 0.30
@@ -587,6 +603,17 @@ def _close_trade(t: Trade, dt: date, price: float, reason: str,
         else:
             underlying_pct = price / t.entry_price - 1
             gross = max(-prem, MOON_LEVERAGE * underlying_pct * prem)
+    elif t.layer == "WHEEL":
+        # t.entry_price = CSP strike; t.score = total premium collected (repurposed field)
+        # t.position_dollar = notional committed (underlying value of shares covered)
+        lot_size = round(t.position_dollar / t.entry_price) if t.entry_price > 0 else 1
+        if reason == "WHEEL_WIN":
+            gross = t.score * WHEEL_SIM_PROFIT_PCT   # closed at 50% profit target
+        elif reason == "WHEEL_ASSIGN":
+            # Assigned: receive shares at strike; P&L = (current_price - strike) * lots + premium
+            gross = (price - t.entry_price) * lot_size + t.score
+        else:  # WHEEL_TIME or OPEN_AT_END — collect full premium at expiry
+            gross = t.score
     else:
         gross = 0.0
 
@@ -681,6 +708,65 @@ def _build_div_capture_calendar(
     return cal
 
 
+# ── WHEEL calendar builder (C-P-077) ─────────────────────────────────────────
+
+def _build_wheel_calendar(
+    tradeable: Dict[str, pd.DataFrame],
+    ts_idx:    Dict[str, Dict[pd.Timestamp, int]],
+) -> Dict[pd.Timestamp, List[Tuple[float, float, str]]]:
+    """
+    Pre-build WHEEL entry signals: {ts: [(vol_21d, close_price, symbol)]} sorted
+    descending by vol_21d (highest IV proxy first).
+
+    Eligible symbols: equity (no forex), ema20 >= ema50, 21-day realized vol >=
+    WHEEL_SIM_IV_MIN, sufficient history (i >= 21).
+
+    Repurposed Trade fields for WHEEL:
+      entry_price     = CSP strike (entry × (1 − delta × vol_1mo))
+      score           = total premium collected
+      position_dollar = notional committed (close_price × lot_size)
+    """
+    wheel_cal: Dict[pd.Timestamp, List[Tuple[float, float, str]]] = defaultdict(list)
+
+    for sym, df in tradeable.items():
+        if sym == "SPY" or sym in FOREX_SYMBOLS:
+            continue
+        if sym not in ts_idx:
+            continue
+
+        cl   = df["Close"].values
+        e20  = df["ema20"].values
+        e50  = df["ema50"].values
+        idx_map = ts_idx[sym]
+
+        # Compute log returns once
+        log_ret = np.full(len(cl), np.nan)
+        for i in range(1, len(cl)):
+            if cl[i - 1] > 0 and cl[i] > 0:
+                log_ret[i] = np.log(cl[i] / cl[i - 1])
+
+        for ts, i in idx_map.items():
+            if i < 21:
+                continue
+            if not (np.isfinite(e20[i]) and np.isfinite(e50[i])):
+                continue
+            if e20[i] < e50[i]:   # falling-knife gate: avoid downtrends
+                continue
+            window = log_ret[i - 20: i + 1]
+            if not np.all(np.isfinite(window)):
+                continue
+            vol_21d = float(np.std(window, ddof=1) * np.sqrt(252))
+            if vol_21d < WHEEL_SIM_IV_MIN:
+                continue
+            wheel_cal[ts].append((vol_21d, float(cl[i]), sym))
+
+    for ts in wheel_cal:
+        wheel_cal[ts].sort(reverse=True)   # highest vol first
+
+    log.info(f"WHEEL signal days: {len(wheel_cal):,}")
+    return wheel_cal
+
+
 # ── One simulation pass ────────────────────────────────────────────────────────
 
 def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> dict:
@@ -702,6 +788,7 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
     div_cap_cal  = prep["div_cap_cal"]
     div_data     = prep["div_data"]
     trading_days = prep["trading_days"]
+    wheel_cal    = prep.get("wheel_cal", {})   # C-P-077: optional; empty dict = no WHEEL
 
     equity           = starting_capital
     open_trades:     Dict[str, Trade] = {}
@@ -821,9 +908,9 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                 if graduated_trail:
                     _gain_pct = t.highest_close / t.entry_price - 1.0
                     if _gain_pct >= 1.0:
-                        _trail_pct = 0.10
-                    elif _gain_pct >= 0.5:
-                        _trail_pct = 0.15
+                        _trail_pct = HOLD_TRAIL_PCT_HIGH   # C-P-033: was literal 0.10
+                    elif _gain_pct >= HOLD_TRAIL_TIER1_PCT:
+                        _trail_pct = HOLD_TRAIL_PCT_MID    # C-P-033: was literal 0.15
                     else:
                         _trail_pct = HOLD_TRAIL_PCT
                 else:
@@ -863,6 +950,23 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                 elif t.hold_days >= MOON_MAX_HOLD:
                     _close_trade(t, dt, close_val, "MOON_TIME"); closed = True
 
+            # ── WHEEL exits (C-P-077) ──────────────────────────────────────────
+            elif t.layer == "WHEEL":
+                strike = t.entry_price
+                half_dte = WHEEL_SIM_DTE // 2
+                if close_val >= strike * 1.005 and t.hold_days >= half_dte:
+                    # Price stayed above strike: 50% profit target met
+                    _close_trade(t, dt, close_val, "WHEEL_WIN"); closed = True
+                    equity += t.position_dollar   # release collateral
+                elif t.hold_days >= WHEEL_SIM_DTE and close_val < strike:
+                    # Expiry: price below strike → assignment
+                    _close_trade(t, dt, close_val, "WHEEL_ASSIGN"); closed = True
+                    equity += t.position_dollar
+                elif t.hold_days >= WHEEL_SIM_DTE:
+                    # Expiry: price at/above strike → expire worthless, collect full prem
+                    _close_trade(t, dt, close_val, "WHEEL_TIME"); closed = True
+                    equity += t.position_dollar
+
             if closed:
                 equity += t.pnl  # second-half only (partial already credited)
                 # Fold partial exit into trade totals for reporting / profit factor
@@ -895,6 +999,7 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
         swing_open = sum(1 for t in open_trades.values() if t.layer == "SWING")
         hold_open  = sum(1 for t in open_trades.values() if t.layer == "HOLD")
         moon_open  = sum(1 for t in open_trades.values() if t.layer == "MOONSHOT")
+        wheel_open = sum(1 for t in open_trades.values() if t.layer == "WHEEL")
 
         # ── MOONSHOT entries (no forex) ────────────────────────────────────────
         if moon_open < MOON_MAX and spy_bull:
@@ -965,6 +1070,41 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                     highest_close=entry, score=score, equity_at_entry=equity,
                 )
                 open_trades[sym] = t; allocated += alloc; hold_open += 1
+
+        # ── WHEEL entries (C-P-077) ────────────────────────────────────────────
+        if wheel_open < WHEEL_SIM_MAX and wheel_cal:
+            for vol_21d, sym_close, sym in wheel_cal.get(ts, []):
+                if wheel_open >= WHEEL_SIM_MAX:
+                    break
+                if sym in open_trades or sym in FOREX_SYMBOLS:
+                    continue
+                alloc_usd = equity * WHEEL_SIM_ALLOC
+                if allocated + alloc_usd > equity * MAX_EQUITY_USE:
+                    continue
+                if ts not in ts_idx.get(sym, {}):
+                    continue
+                i = ts_idx[sym][ts]
+                entry = float(tradeable[sym]["Close"].iloc[i])
+                if entry <= 0:
+                    continue
+                lot_size = max(1, int(alloc_usd / entry))
+                notional = entry * lot_size
+                # Strike: entry × (1 − delta × vol_1mo)
+                vol_1mo = vol_21d * (WHEEL_SIM_DTE / 252) ** 0.5
+                strike  = entry * (1.0 - WHEEL_SIM_DELTA * vol_1mo)
+                # Premium scales linearly with delta (higher delta = more premium)
+                premium = (notional * WHEEL_SIM_PREM_BASE
+                           * (WHEEL_SIM_DELTA / 0.25)
+                           * (WHEEL_SIM_DTE / 30.0))
+                t = Trade(
+                    symbol=sym, layer="WHEEL", direction="PUT",
+                    entry_date=dt, entry_price=round(strike, 4),
+                    position_dollar=notional, score=premium,
+                    highest_close=entry, equity_at_entry=equity,
+                )
+                open_trades[sym] = t
+                allocated  += notional
+                wheel_open += 1
 
         # ── SWING entries (regular + dividend capture) ─────────────────────────
         if swing_open < SWING_MAX and spy_bull:
@@ -1091,6 +1231,13 @@ def _build_swing_calendar(
     vol_filter:      bool = False,   # True → require equity VolRatio >= 1.5; False → no vol gate
     rsi_buy:         float = 45,     # live-bot: RSI >= 45 for longs
     rsi_sell:        float = 55,     # live-bot: RSI <= 55 for shorts
+    macd_sign_gate:  bool = True,    # S-006: True → require mh>0; False → no sign gate.
+                                     # NOTE: (mh>0) ≡ (ml>ms) algebraically — removing it
+                                     # has zero behavioral effect. Parameter kept for API
+                                     # compatibility with run_walkforward_comparison().
+    # KAIZEN TEST — agent_swing S-007 2026-06-08
+    s007_prev_mh_only: bool = False, # S-007: True → replace joint condition with (mh>prev_mh) alone
+                                     # (histogram rising regardless of sign/crossover)
 ) -> Dict[pd.Timestamp, List[Tuple[str, str, float, float, float]]]:
     """
     SWING entry signals matching swing_trading_bot_v2.py score_trending() logic.
@@ -1135,10 +1282,20 @@ def _build_swing_calendar(
         bear_ema = (e20 < e50) & (e50 < e200)
 
         # ── MACD: histogram positive+rising / negative+falling ────────────────
-        macd_bull = ml.notna() & ms.notna() & mh.notna() & prev_mh.notna() & \
-                    (ml > ms) & (mh > 0) & (mh > prev_mh)
-        macd_bear = ml.notna() & ms.notna() & mh.notna() & prev_mh.notna() & \
-                    (ml < ms) & (mh < 0) & (mh < prev_mh)
+        # S-006 note: (mh>0) is algebraically identical to (ml>ms) since mh=ml-ms.
+        # macd_sign_gate=False is a no-op — kept for API compatibility only.
+        # S-007 KAIZEN TEST: s007_prev_mh_only=True drops the sign+crossover gates,
+        # admitting pre-crossover entries when histogram is rising from any level.
+        if s007_prev_mh_only:
+            macd_bull = mh.notna() & prev_mh.notna() & (mh > prev_mh)
+            macd_bear = mh.notna() & prev_mh.notna() & (mh < prev_mh)
+        else:
+            _sign_bull = (mh > 0) if macd_sign_gate else pd.Series(True, index=mh.index)
+            _sign_bear = (mh < 0) if macd_sign_gate else pd.Series(True, index=mh.index)
+            macd_bull = ml.notna() & ms.notna() & mh.notna() & prev_mh.notna() & \
+                        (ml > ms) & _sign_bull & (mh > prev_mh)
+            macd_bear = ml.notna() & ms.notna() & mh.notna() & prev_mh.notna() & \
+                        (ml < ms) & _sign_bear & (mh < prev_mh)
 
         # ── Trending regime (ADX > SWING_ADX_BREAK) ─────────────────────────
         trending = adx.notna() & (adx > SWING_ADX_BREAK)          # C-P-031
@@ -1307,12 +1464,16 @@ def run_profit_factor_walkforward() -> None:
     div_cap_cal  = _build_div_capture_calendar(
         tradeable, ts_idx, spy_bull_map, div_data, trading_days)
 
+    log.info("PF Walk-forward: building WHEEL calendar…")
+    wheel_cal = _build_wheel_calendar(tradeable, ts_idx)    # C-P-077
+
     prep = dict(
         tradeable=tradeable, ts_idx=ts_idx,
         spy_bull_map=spy_bull_map, spy_bear_map=spy_bear_map, spy_death=spy_death,
         hold_cal=hold_cal, moon_cal=moon_cal, swing_cal=swing_cal,
         div_cap_cal=div_cap_cal, div_data=div_data,
         trading_days=trading_days,
+        wheel_cal=wheel_cal,                                # C-P-077
     )
 
     split_dt  = date.fromisoformat(WF_SPLIT_DATE)
@@ -1544,12 +1705,16 @@ def run_backtest():
     div_cap_cal  = _build_div_capture_calendar(
         tradeable, ts_idx, spy_bull_map, div_data, trading_days)
 
+    log.info("Scanning WHEEL signals…")
+    wheel_cal = _build_wheel_calendar(tradeable, ts_idx)    # C-P-077
+
     prep = dict(
         tradeable=tradeable, ts_idx=ts_idx,
         spy_bull_map=spy_bull_map, spy_bear_map=spy_bear_map, spy_death=spy_death,
         hold_cal=hold_cal, moon_cal=moon_cal, swing_cal=swing_cal,
         div_cap_cal=div_cap_cal, div_data=div_data,
         trading_days=trading_days,
+        wheel_cal=wheel_cal,                                # C-P-077
     )
 
     # ── Run each scenario ──────────────────────────────────────────────────────
@@ -1752,11 +1917,21 @@ def run_walkforward_comparison() -> None:
     log.info(f"  Baseline: {len(swing_base):,} signal days | "
              f"Vol-filtered: {len(swing_vol):,} signal days "
              f"({(1-len(swing_vol)/max(1,len(swing_base)))*100:.1f}% reduction)")
+    # S-006: pre-crossover MACD gate test (vol_filter=True, macd_sign_gate=False)
+    log.info("Walk-forward: building S-006 MACD-gate calendar (vol_filter=True, sign_gate=False)…")
+    swing_macd_test = _build_swing_calendar(
+        tradeable, spy_bull_map, spy_bear_map, hold_dates_set, vol_filter=True,
+        rsi_buy=SWING_RSI_BUY, rsi_sell=SWING_RSI_SELL, macd_sign_gate=False)  # S-006
+    log.info(f"  S-006 gate=False: {len(swing_macd_test):,} signal days "
+             f"(vs vol_filter gate=True {len(swing_vol):,})")
 
     start_ts     = pd.Timestamp(START_DATE)
     trading_days = spy_df.index[spy_df.index >= start_ts]
     div_cap_cal  = _build_div_capture_calendar(
         tradeable, ts_idx, spy_bull_map, div_data, trading_days)
+
+    log.info("Walk-forward: building WHEEL calendar…")
+    wheel_cal = _build_wheel_calendar(tradeable, ts_idx)    # C-P-077
 
     def make_prep(sc):
         return dict(
@@ -1765,12 +1940,16 @@ def run_walkforward_comparison() -> None:
             hold_cal=hold_cal, moon_cal=moon_cal, swing_cal=sc,
             div_cap_cal=div_cap_cal, div_data=div_data,
             trading_days=trading_days,
+            wheel_cal=wheel_cal,                            # C-P-077
         )
 
     log.info("Walk-forward: running baseline simulation ($1,000)…")
     r_base = _simulate_one(1_000.0, make_prep(swing_base))
     log.info("Walk-forward: running vol-filter simulation ($1,000)…")
     r_vol  = _simulate_one(1_000.0, make_prep(swing_vol))
+    # S-006: pre-crossover MACD test
+    log.info("Walk-forward: running S-006 MACD-gate=False simulation ($1,000)…")
+    r_macd = _simulate_one(1_000.0, make_prep(swing_macd_test))  # S-006
 
     split_dt  = date.fromisoformat(WF_SPLIT_DATE)
     start_dt  = date.fromisoformat(START_DATE)
@@ -1910,6 +2089,62 @@ def run_walkforward_comparison() -> None:
         w("            Do not apply this change to swing_trading_bot_v2.py.")
     w()
     w(SEP)
+
+    # ── S-006: MACD sign-gate walk-forward comparison ─────────────────────────
+    w()
+    w(SEP)
+    w("  S-006: MACD SIGN-GATE WALK-FORWARD (pre-crossover rising histogram)")
+    w("  KAIZEN gate: OOS Sharpe >= 2.656 | MDD <= 23.0% | WR >= 72.3%")
+    w(SEP)
+    w()
+    w("  TESTED: relax mh>0 gate in _build_swing_calendar (keep mh>prev_mh).")
+    w("  GATED  = vol_filter=True, macd_sign_gate=True  (production config)")
+    w("  TEST   = vol_filter=True, macd_sign_gate=False (pre-crossover signals)")
+    w()
+    for period_label, since, until in [
+        ("IN-SAMPLE     (1993-2013)", start_dt, train_end),
+        ("OUT-OF-SAMPLE (2014-2026)", test_start, None),
+    ]:
+        mg = compute_trade_metrics(_swing_subset(r_vol ["all_trades"], since, until))
+        mt = compute_trade_metrics(_swing_subset(r_macd["all_trades"], since, until))
+        w(f"  {period_label}")
+        w(f"    {'Metric':<22} {'GATED (prod)':>14} {'TEST (gate=F)':>14}")
+        w(f"    {'-'*22} {'-'*14} {'-'*14}")
+        w(f"    {'Trades':<22} {mg['n']:>14,} {mt['n']:>14,}")
+        w(f"    {'Win Rate':<22} {mg['win_rate']:>13.1f}% {mt['win_rate']:>13.1f}%")
+        pf_fmt2 = lambda v: f"{v:>14.2f}" if v < 999 else f"{'inf':>14}"
+        w(f"    {'Profit Factor':<22} {pf_fmt2(mg['profit_factor'])} {pf_fmt2(mt['profit_factor'])}")
+        w(f"    {'Avg Win %':<22} {mg['avg_win_pct']:>13.2f}% {mt['avg_win_pct']:>13.2f}%")
+        w(f"    {'Avg Loss %':<22} {mg['avg_loss_pct']:>13.2f}% {mt['avg_loss_pct']:>13.2f}%")
+        w(f"    {'Sharpe (ann.)':<22} {mg['sharpe']:>14.2f} {mt['sharpe']:>14.2f}")
+        w(f"    {'Max Drawdown %':<22} {mg['max_drawdown_pct']:>13.1f}% {mt['max_drawdown_pct']:>13.1f}%")
+        w()
+
+    # S-006 KAIZEN gate check
+    oos_g = compute_trade_metrics(_swing_subset(r_vol ["all_trades"], test_start, None))
+    oos_t = compute_trade_metrics(_swing_subset(r_macd["all_trades"], test_start, None))
+    s006_sharpe_pass = oos_t["sharpe"]                  >= 2.656
+    s006_mdd_pass    = abs(oos_t["max_drawdown_pct"])   <= 23.0
+    s006_wr_pass     = oos_t["win_rate"]                >= 72.3
+    s006_pass        = s006_sharpe_pass and s006_mdd_pass and s006_wr_pass
+    s006_verdict     = "READY_FOR_REVIEW" if s006_pass else "REJECTED"
+    w(DASH)
+    w(f"  S-006 KAIZEN GATE CHECK (OOS period)")
+    w(DASH)
+    w(f"  Sharpe  : {oos_t['sharpe']:>6.2f}  gate >= 2.656  {'PASS' if s006_sharpe_pass else 'FAIL'}")
+    w(f"  MDD     : {abs(oos_t['max_drawdown_pct']):>6.1f}%  gate <= 23.0%  {'PASS' if s006_mdd_pass else 'FAIL'}")
+    w(f"  Win Rate: {oos_t['win_rate']:>6.1f}%  gate >= 72.3%  {'PASS' if s006_wr_pass else 'FAIL'}")
+    w(f"  BASELINE OOS (gated prod): Sharpe={oos_g['sharpe']:.2f}  MDD={abs(oos_g['max_drawdown_pct']):.1f}%  WR={oos_g['win_rate']:.1f}%")
+    w()
+    w(f"  S-006 VERDICT: {s006_verdict}")
+    if s006_pass:
+        w("  ACTION: Coordinator to relax macd_sign_gate in _build_swing_calendar AND")
+        w("          remove curr_hist > 0 from score_trending (swing_trading_bot_v2.py).")
+    else:
+        w("  ACTION: Retain macd_sign_gate=True (production). Revert S-006 test code.")
+    w()
+    w(SEP)
+    # ── end S-006 ──────────────────────────────────────────────────────────────
 
     out_path = Path(__file__).parent / "edge_expansion_results.txt"
     out_path.write_text("\n".join(lines), encoding="utf-8")
@@ -2120,7 +2355,7 @@ def _append_scenario_detail(r: dict, lines: List[str], years: float) -> None:
     w()
     w(DASH); w("  LAYER BREAKDOWN"); w(DASH)
     w(f"  {'Layer':<10} {'Trades':>7} {'Win%':>7} {'Total P&L':>16} {'Avg P&L':>12} {'Avg Hold':>9}")
-    for layer in ["SWING", "HOLD", "MOONSHOT"]:
+    for layer in ["SWING", "HOLD", "MOONSHOT", "WHEEL"]:
         g = df[df["layer"] == layer]
         if g.empty: w(f"  {layer:<10}       —"); continue
         gw = g[g["pnl"] > 0]

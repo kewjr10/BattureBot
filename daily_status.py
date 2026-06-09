@@ -536,7 +536,7 @@ def main() -> None:
     """
     os.makedirs(REPORT_DIR, exist_ok=True)
     out_path = os.path.join(REPORT_DIR, f"status_{date.today().isoformat()}.html")
-    print(f"Generating daily status report...")
+    print("Generating daily status report...")
     doc, snapshot = generate()
     with open(out_path, "w", encoding="utf-8") as fh:
         fh.write(doc)

@@ -30,7 +30,7 @@ import logging
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 # ── repo-root on sys.path ────────────────────────────────────────────────────
@@ -303,6 +303,30 @@ def _queue_pre_earnings_signals(results: List[Dict[str, Any]]) -> None:
     """Append PENDING_REVIEW entries for each flagged ticker to the night queue."""
     if not results:
         return
+
+    # C-P-068: Dedup — skip append when detection set is unchanged from last write.
+    # Prevents the 120x identical block growth seen in agent_night_queue.md.
+    import hashlib as _hashlib
+    _detection_key = "|".join(
+        f"{r.get('symbol', '?')}:{r.get('recommendation', '?')}"
+        for r in sorted(results, key=lambda r: r.get("symbol", ""))
+    )
+    _content_hash = _hashlib.md5(_detection_key.encode()).hexdigest()
+    _HASH_PATH = os.path.join(_REPO_ROOT, "data", "pre_earnings_last_hash.txt")
+    try:
+        if os.path.exists(_HASH_PATH):
+            with open(_HASH_PATH) as _fh:
+                if _fh.read().strip() == _content_hash:
+                    logger.debug("pre_earnings: detection set unchanged — skipping append")
+                    return
+    except Exception:
+        pass
+    try:
+        with open(_HASH_PATH, "w") as _fh:
+            _fh.write(_content_hash)
+    except Exception:
+        pass
+
     lines: List[str] = [
         "## Pre-Earnings Signal Surfacing",
         f"Generated: {_now_et_str()}",

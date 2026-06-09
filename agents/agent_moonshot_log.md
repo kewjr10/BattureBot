@@ -1408,3 +1408,794 @@ PROPOSED CHANGE: None.
   directly without DTE filter on theta-exit path.
 
 ---
+
+## 2026-06-01 (session 19, post-market) — State verification; tasks closed or blocked
+
+STATUS: NO_ACTION_TAKEN — M-002 CLOSED; M-003 still blocked; no backtestable parameters remain
+
+SESSION: 2026-06-01 (Monday — first trading day of June, post-market ~17:05 ET) | Alpaca paper equity: $98,551.82
+
+---
+
+### VERIFICATION EVIDENCE (fresh — this session)
+
+SMOKE TEST (run this session at ~17:05 ET):
+  moonshot=True  wheel=True  forex=True  futures=True — ALL SMOKE TESTS PASSED
+  Alpaca paper equity: $98,551.82 (down $17.64 from session 18 $98,569.46 — no moonshot positions open)
+
+In-scope parameters (confirmed via live Python module import this session):
+  MOON_SCORE_MIN   = 8.5   (moonshot_layer.py line 23)  — UNCHANGED (confirmed structural optimum)
+  target_delta     = 0.40  (moonshot_layer.py check_entry) — UNCHANGED
+  min_dte / max_dte = 30/60 (moonshot_layer.py check_entry) — UNCHANGED
+  IV rank threshold >= 50.0% (moonshot_layer.py check_entry) — UNCHANGED
+  MOON_ALLOC=0.20, MOON_STOP_PCT=0.50, MOON_TARGET=2.00, MOON_DTE_EXIT=21, MOON_MAX_HOLD=45 — all UNCHANGED
+
+moonshot_positions.json: does not exist (os.path.exists() = False — both root and data/ paths, fresh this session)
+trade_log.jsonl: data/trade_log.jsonl — 50 entries total, 0 MOONSHOT entries (up 2 from sessions 14-18; new entries are non-MOONSHOT)
+ANTHROPIC_API_KEY: NOT SET (confirmed fresh this session) → trade_decider simulation mode → 0 live moonshot entries
+
+---
+
+### WHAT IS NEW SINCE SESSION 18
+
+Coordinator pass 13 completed (2026-06-01):
+  MAC-026 DEPLOYED (UAE OPEC departure oil supply disruption signal)
+  MAC-027 DEPLOYED (pre-earnings contagion window for AI-chain names; reviewer fix applied: "3 trading days")
+  C-P-044 CONFIRMED DEPLOYED (SWING_MIN_SCORE constant + backtester gate) — S-004 UNBLOCKED
+  C-P-046 FILED (positions.json stale — monitor blind to 5 open positions)
+  C-P-045 CRITICAL: StartWhenAvailable=False on 5 monitor tasks — June 1 monitoring was dark
+
+Coordinator pass 13 specifically noted moonshot proposals:
+  "Double get_options_chain() call and DTE-21 boundary silent $0 P&L. No action this session."
+  (work_queue_log.md ~line 1911) — C-019/C-020 still pending, still no codebase proposals filed.
+
+trade_log.jsonl: 50 entries (was 48 in sessions 14-18) — 2 new entries since last count, 0 MOONSHOT.
+
+---
+
+### M-002 STATUS: CLOSED (confirmed)
+
+Full sweep: 8.0 REJECTED, 8.5 BASELINE (structural optimum), 9.0 REJECTED (twice — DD=55.84% structural).
+Coordinator passes 7-13 all confirm CLOSED. No further MOON_SCORE_MIN testing warranted.
+
+---
+
+### M-003 STATUS: STILL BLOCKED
+
+moonshot_positions.json: does not exist (confirmed fresh this session — both paths).
+trade_log.jsonl: 50 entries, 0 MOONSHOT layer entries (confirmed fresh this session).
+ANTHROPIC_API_KEY not set → trade_decider simulation mode → no live moonshot entries have fired.
+batture-trading-bot: STILL DISABLED (HIGH priority per coordinator pass 13 — "Day 4"). Bot not running
+  on schedule → moonshot entries cannot fire even if ANTHROPIC_API_KEY were configured.
+C-P-042 (scheduler task DISABLED) + C-P-045 (monitor tasks dark): both unresolved user actions.
+Minimum 10 paper moonshot trades required before target_delta/DTE/IV rank review is meaningful.
+NEXT STEP: Unblocks when (1) batture-trading-bot re-enabled (user action: nssm start batture-trading-bot),
+  (2) ANTHROPIC_API_KEY configured, and (3) >=10 paper moonshot trades accumulate in moonshot_positions.json.
+
+---
+
+### SCOPE AUDIT
+
+MOON_SCORE_MIN   = 8.5   — CONFIRMED PRODUCTION OPTIMUM (full sweep: 8.0/8.5/9.0 complete)
+target_delta     = 0.40  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+min_dte / max_dte = 30/60 — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+IV rank threshold = 50%  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+
+No code modified. No parameters changed. No backtest run.
+PROPOSED CHANGE: None.
+
+---
+
+### PENDING_REVIEW PROPOSALS — status update (session 19)
+
+[MEDIUM] C-017 / C-P-038: FAILED orders silently recorded as positions (options_broker.py:280-288)
+  -> C-P-038 FILED by agent_codebase — PENDING_REVIEW (coordinator pass 13: not deployed)
+  Highest-priority undeployed moonshot proposal. Affects position integrity on any Alpaca API failure
+  or order rejection. Flagging again: coordinator deployment decision needed for C-P-038.
+
+[LOW] C-019 (ID conflict): Double get_options_chain() call per entry (~1.2s latency, doubled rate exposure)
+  -> Coordinator pass 13 noted "No action this session." No C-P proposal on file.
+  -> C-019 ID is now assigned to wheel_layer.py issue. Moonshot double-chain issue needs a NEW task ID.
+  Fix path: pass pre-fetched chain into select_contract() or cache per-symbol within entry check.
+  Requesting coordinator assign fresh C-NNN ID and file with agent_codebase.
+
+[LOW] C-020: DTE-21 boundary -> silent $0 P&L on theta exits (moonshot_layer.py:219-220)
+  -> Coordinator pass 13 noted "No action this session." No C-P proposal on file.
+  Fix path: lower options_broker.py chain floor from 20 DTE to 14 DTE, or fetch contract price
+  directly without DTE filter on theta-exit path.
+  Requesting coordinator follow up with agent_codebase.
+
+---
+
+## 2026-06-02 (session 21, daily post-market) — State verification; tasks closed or blocked
+
+STATUS: NO_ACTION_TAKEN — M-002 CLOSED; M-003 still blocked; no backtestable parameters remain
+
+SESSION: 2026-06-02 (Tuesday — second trading day of June, daily post-market slot ~03:21 ET)
+Paper equity at session start: $98,551.82 (Alpaca PAPER, confirmed via bot init log this session)
+
+---
+
+### VERIFICATION EVIDENCE (fresh — this session)
+
+SMOKE TEST (run this session — stdout confirmed):
+  moonshot=True  wheel=True  forex=True  futures=True — ALL SMOKE TESTS PASSED
+  Alpaca paper equity: $98,551.82 (unchanged from sessions 19-20; no moonshot positions open)
+
+In-scope parameters (confirmed via live Python module import + inspect this session):
+  MOON_SCORE_MIN   = 8.5   (moonshot_layer.py line 23)  — UNCHANGED (confirmed structural optimum)
+  target_delta     = 0.40  (moonshot_layer.py check_entry) — UNCHANGED
+  min_dte / max_dte = 30/60 (moonshot_layer.py check_entry) — UNCHANGED
+  IV rank threshold >= 50.0% (moonshot_layer.py check_entry) — UNCHANGED
+  MOON_ALLOC=0.20, MOON_STOP_PCT=0.50, MOON_TARGET=2.00, MOON_DTE_EXIT=21, MOON_MAX_HOLD=45 — all UNCHANGED
+
+moonshot_positions.json: does not exist (os.path.exists() = False — both data/ and root paths, fresh this session)
+trade_log.jsonl: data/trade_log.jsonl — 50 entries, 0 MOONSHOT entries (unchanged from sessions 19-20; confirmed fresh)
+ANTHROPIC_API_KEY: NOT SET (confirmed fresh this session) → trade_decider simulation mode → 0 live moonshot entries
+
+---
+
+### M-002 STATUS: CLOSED (confirmed)
+
+Full sweep: 8.0 REJECTED, 8.5 BASELINE (structural optimum), 9.0 REJECTED (twice — DD=55.84% structural).
+Coordinator passes 7-12 all confirm CLOSED. No further MOON_SCORE_MIN testing warranted.
+
+---
+
+### M-003 STATUS: STILL BLOCKED
+
+moonshot_positions.json: does not exist (confirmed fresh this session — both paths).
+trade_log.jsonl: 50 entries, 0 MOONSHOT layer entries (confirmed fresh this session — unchanged from sessions 19-20).
+ANTHROPIC_API_KEY not set → trade_decider simulation mode → no live moonshot entries have fired.
+batture-trading-bot: status not verified this session; prior sessions confirm DISABLED (C-P-042 unresolved).
+  Bot not running on schedule → moonshot entries cannot fire regardless of API key status.
+Minimum 10 paper moonshot trades required before target_delta/DTE/IV rank review is meaningful.
+NEXT STEP: Unblocks when (1) batture-trading-bot re-enabled (C-P-042 resolved),
+  (2) ANTHROPIC_API_KEY configured, and (3) >=10 paper moonshot trades accumulate in moonshot_positions.json.
+
+---
+
+### SCOPE AUDIT
+
+MOON_SCORE_MIN   = 8.5   — CONFIRMED PRODUCTION OPTIMUM (full sweep: 8.0/8.5/9.0 complete)
+target_delta     = 0.40  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+min_dte / max_dte = 30/60 — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+IV rank threshold = 50%  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+
+No code modified. No parameters changed. No backtest run.
+PROPOSED CHANGE: None.
+
+---
+
+### PENDING_REVIEW PROPOSALS — status update (session 21)
+
+[MEDIUM] C-017 / C-P-038: FAILED orders silently recorded as positions (options_broker.py:280-288)
+  -> C-P-038 FILED by agent_codebase — PENDING_REVIEW (work_queue_log.md: NOT DEPLOYED as of this session)
+  Highest-priority undeployed moonshot proposal. Affects position integrity on any Alpaca API
+  failure or order rejection. Flagging again: coordinator deployment decision needed.
+
+[LOW] C-019 (ID conflict): Double get_options_chain() call per entry (~1.2s latency, doubled rate exposure)
+  -> C-019 ID now refers to wheel_layer.py issue. Moonshot double-chain issue has NO C-P proposal on file.
+     work_queue_log.md confirms "C-019/C-020 assigned but no proposals yet" as of coordinator pass 12.
+  Fix path: pass pre-fetched chain into select_contract() or cache per-symbol within entry check.
+  Requesting coordinator assign fresh C-NNN ID and route to agent_codebase.
+
+[LOW] C-020: DTE-21 boundary -> silent $0 P&L on theta exits (moonshot_layer.py:219-220)
+  -> No C-P proposal on file (work_queue_log.md confirms "no proposals yet" as of coordinator pass 12).
+  Fix path: lower options_broker.py chain floor from 20 DTE to 14 DTE, or fetch contract price
+  directly without DTE filter on theta-exit path.
+  Requesting coordinator follow up with agent_codebase.
+
+---
+
+## 2026-06-02 (session 22, daily post-market) — State verification; tasks closed or blocked
+
+STATUS: NO_ACTION_TAKEN — M-002 CLOSED; M-003 still blocked; no backtestable parameters remain
+
+SESSION: 2026-06-02 (Tuesday — second trading day of June, daily post-market slot ~08:29 ET)
+Paper equity at session start: $98,551.75 (Alpaca PAPER, confirmed via smoke test this session)
+
+---
+
+### VERIFICATION EVIDENCE (fresh — this session)
+
+SMOKE TEST (run this session at ~08:29 ET, stdout confirmed):
+  moonshot=True  wheel=True  forex=True  futures=True — ALL SMOKE TESTS PASSED
+  Alpaca paper equity: $98,551.75 (down $0.07 from sessions 19-21 $98,551.82 — no moonshot positions open)
+
+In-scope parameters (confirmed via live Python module import + source inspect this session):
+  MOON_SCORE_MIN   = 8.5   (moonshot_layer.py line 23)  — UNCHANGED (confirmed structural optimum)
+  target_delta     = 0.40  (moonshot_layer.py check_entry) — UNCHANGED
+  min_dte / max_dte = 30/60 (moonshot_layer.py check_entry) — UNCHANGED
+  IV rank threshold >= 50.0% (moonshot_layer.py check_entry) — UNCHANGED
+  MOON_ALLOC=0.20, MOON_STOP_PCT=0.50, MOON_TARGET=2.00, MOON_DTE_EXIT=21, MOON_MAX_HOLD=45 — all UNCHANGED
+
+moonshot_positions.json: does not exist (os.path.exists() = False — both root and data/ paths, confirmed fresh)
+trade_log.jsonl: data/trade_log.jsonl — 50 entries total, 0 MOONSHOT entries (unchanged from sessions 19-21; confirmed fresh)
+ANTHROPIC_API_KEY: NOT SET (confirmed fresh this session) → trade_decider simulation mode → 0 live moonshot entries
+batture-trading-bot: DISABLED (Day 6 per coordinator Pass 14) — schtasks /query /fo CSV /nh returned no match
+
+---
+
+### WHAT IS NEW SINCE SESSION 21
+
+Coordinator Pass 14 completed (2026-06-02):
+  MODEL_HIGH_CONVICTION bug FIXED: trade_decider.py "claude-opus-4-8" → "claude-opus-4-6"
+    (ALL high-conviction escalation paths were silently dead — now restored)
+  MAC-021 DEPLOYED: NFP pre-release window (reduce confidence 48h before NFP; June 3-4 active)
+  MAC-023 DEPLOYED: NFP calibration thresholds (HOT/IN-LINE/SOFT/DOVISH SHOCK buckets)
+  MAC-033 DEPLOYED: Iran MOU thesis invalidation (formal MOU → allow macro gate to evaluate exit)
+  MAC-034 DEPLOYED: COMPUTEX June 3-4 catalyst window (+0.5 credit for NVDA/AMD/MRVL/SMH/etc.)
+  EDGAR Pass 14: FDX and HPE ADDED to watchlist (HIGH confidence); IFF ADDED (WATCH_ONLY);
+    SNOW → WATCH_ONLY; DAL RSI entry tightened (68 → 65).
+  Watchlist: 48 → 51 symbols (+FDX, +HPE, +IFF)
+  C-026 ASSIGNED (CRITICAL): trade_decider.py JSON truncation / MAC-025 c-value extraction
+  agent_wheel: COORDINATOR DE-SCHEDULE DECISION issued (21 blocked runs)
+
+Moonshot-specific: C-P-038 NOT deployed in Pass 14 (confirmed via work_queue_log.md Pass 14 summary).
+  C-019/C-020: no proposals filed (confirmed — Pass 14 summary mentions no moonshot codebase action).
+
+AVBO earnings June 3 AH (tomorrow): MAC-027 pre-earnings contagion window active for June 2-3.
+  AVBO is in watchlist. No moonshot entry can fire (bot disabled + API key unset).
+
+---
+
+### M-002 STATUS: CLOSED (confirmed)
+
+Full sweep: 8.0 REJECTED, 8.5 BASELINE (structural optimum), 9.0 REJECTED (twice — DD=55.84% structural).
+Coordinator passes 7-14 all confirm CLOSED. No further MOON_SCORE_MIN testing warranted.
+
+---
+
+### M-003 STATUS: STILL BLOCKED
+
+moonshot_positions.json: does not exist (confirmed fresh this session — both paths).
+trade_log.jsonl: 50 entries, 0 MOONSHOT layer entries (confirmed fresh this session).
+ANTHROPIC_API_KEY not set → trade_decider simulation mode → no live moonshot entries have fired.
+batture-trading-bot: DISABLED (Day 6, per Pass 14 user escalation table) — bot not running on schedule.
+  Bot cannot fire moonshot entries regardless of API key status.
+Minimum 10 paper moonshot trades required before target_delta/DTE/IV rank review is meaningful.
+NEXT STEP: Unblocks when (1) batture-trading-bot re-enabled (user action: nssm start batture-trading-bot),
+  (2) ANTHROPIC_API_KEY configured, and (3) >=10 paper moonshot trades accumulate in moonshot_positions.json.
+
+---
+
+### SCOPE AUDIT
+
+MOON_SCORE_MIN   = 8.5   — CONFIRMED PRODUCTION OPTIMUM (full sweep: 8.0/8.5/9.0 complete)
+target_delta     = 0.40  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+min_dte / max_dte = 30/60 — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+IV rank threshold = 50%  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+
+No code modified. No parameters changed. No backtest run.
+PROPOSED CHANGE: None.
+
+---
+
+### PENDING_REVIEW PROPOSALS — status update (session 22)
+
+[MEDIUM] C-017 / C-P-038: FAILED orders silently recorded as positions (options_broker.py:280-288)
+  -> C-P-038 FILED by agent_codebase — PENDING_REVIEW (Pass 14: not deployed — confirmed this session)
+  Highest-priority undeployed moonshot proposal. Affects position integrity on any Alpaca API
+  failure or order rejection. Flagging again: coordinator deployment decision needed for C-P-038.
+
+[LOW] C-019 (ID conflict): Double get_options_chain() call per entry (~1.2s latency, doubled rate exposure)
+  -> Coordinator Pass 14: no action (confirmed via work_queue_log.md this session).
+     C-019 ID assigned to wheel_layer.py issue; moonshot double-chain has NO C-P proposal on file.
+  Fix path: pass pre-fetched chain into select_contract() or cache per-symbol within entry check.
+  Requesting coordinator assign fresh C-NNN ID and route to agent_codebase.
+
+[LOW] C-020: DTE-21 boundary -> silent $0 P&L on theta exits (moonshot_layer.py:219-220)
+  -> Coordinator Pass 14: no action (confirmed via work_queue_log.md this session).
+     No C-P proposal on file.
+  Fix path: lower options_broker.py chain floor from 20 DTE to 14 DTE, or fetch contract price
+  directly without DTE filter on theta-exit path.
+  Requesting coordinator follow up with agent_codebase.
+
+---
+
+## 2026-06-03 (session 23, daily post-market) — State verification; tasks closed or blocked
+
+STATUS: NO_ACTION_TAKEN — M-002 CLOSED; M-003 still blocked; no backtestable parameters remain
+
+SESSION: 2026-06-03 (Wednesday — third trading day of June, daily post-market slot ~18:41 ET)
+Paper equity at session start: $98,849.99 (Alpaca PAPER, confirmed via smoke test this session)
+
+---
+
+### VERIFICATION EVIDENCE (fresh — this session)
+
+SMOKE TEST (run this session at ~18:41 ET, stdout confirmed):
+  moonshot=True  wheel=True  forex=True  futures=True — ALL SMOKE TESTS PASSED
+  Alpaca paper equity: $98,849.99 (up ~$298 from sessions 21-22 $98,551.75; no moonshot positions open)
+
+In-scope parameters (confirmed via live Python module import + source inspect this session):
+  MOON_SCORE_MIN   = 8.5   (moonshot_layer.py line 23)  — UNCHANGED (confirmed structural optimum)
+  target_delta     = 0.40  (moonshot_layer.py line 124, options_broker.py line 175) — UNCHANGED
+  min_dte / max_dte = 30/60 (moonshot_layer.py lines 125-126, options_broker.py lines 176-177) — UNCHANGED
+  IV rank threshold >= 50.0% (moonshot_layer.py line 116) — UNCHANGED
+  MOON_ALLOC=0.20, MOON_STOP_PCT=0.50, MOON_TARGET=2.00, MOON_DTE_EXIT=21, MOON_MAX_HOLD=45 — all UNCHANGED
+
+moonshot_positions.json: does not exist (os.path.exists() = False — both root and data/ paths, confirmed fresh)
+trade_log.jsonl: data/trade_log.jsonl — 131 entries total, 0 MOONSHOT entries (up from 50 in session 22;
+  new entries are SWING/HOLD layer — MOONSHOT layer has NEVER fired a live paper trade)
+ANTHROPIC_API_KEY: NOT SET (confirmed fresh this session) → trade_decider simulation mode → 0 live moonshot entries
+batture-trading-bot: DISABLED (schtasks /query /TN batture-trading-bot → Status: Disabled, Next Run Time: N/A)
+
+---
+
+### M-002 STATUS: CLOSED (confirmed)
+
+Full sweep: 8.0 REJECTED, 8.5 BASELINE (structural optimum), 9.0 REJECTED (twice — DD=55.84% structural).
+Coordinator passes 7-14 all confirm CLOSED. No further MOON_SCORE_MIN testing warranted.
+
+---
+
+### M-003 STATUS: STILL BLOCKED
+
+moonshot_positions.json: does not exist (confirmed fresh this session — both paths).
+trade_log.jsonl: 131 entries, 0 MOONSHOT layer entries (confirmed fresh this session).
+ANTHROPIC_API_KEY not set → trade_decider simulation mode → no live moonshot entries have fired.
+batture-trading-bot: DISABLED (confirmed via schtasks this session — Status: Disabled, Next Run Time: N/A).
+  Bot not running on schedule → moonshot entries cannot fire regardless of API key status.
+NOTE: trade_log.jsonl grew from 50 entries (session 22) to 131 entries — 81 new SWING/HOLD trades since
+  2026-06-02. The non-MOONSHOT layers are active but MOONSHOT has never contributed a single entry.
+Minimum 10 paper moonshot trades required before target_delta/DTE/IV rank review is meaningful.
+NEXT STEP: Unblocks when (1) batture-trading-bot re-enabled (user action: nssm start BattureBot-Main
+  OR enable the batture-trading-bot scheduled task), (2) ANTHROPIC_API_KEY configured,
+  and (3) >=10 paper moonshot trades accumulate in moonshot_positions.json.
+
+---
+
+### SCOPE AUDIT
+
+MOON_SCORE_MIN   = 8.5   — CONFIRMED PRODUCTION OPTIMUM (full sweep: 8.0/8.5/9.0 complete)
+target_delta     = 0.40  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+min_dte / max_dte = 30/60 — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+IV rank threshold = 50%  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+
+No code modified. No parameters changed. No backtest run.
+PROPOSED CHANGE: None.
+
+---
+
+### PENDING_REVIEW PROPOSALS — status update (session 23)
+
+[MEDIUM] C-017 / C-P-038: FAILED orders silently recorded as positions (options_broker.py:280-288)
+  -> C-P-038 FILED by agent_codebase — PENDING_REVIEW (coordinator Pass 14: not deployed — confirmed)
+  Highest-priority undeployed moonshot proposal. Affects position integrity on any Alpaca API
+  failure or order rejection. This proposal has been in PENDING_REVIEW for 9+ coordinator passes.
+  Flagging again: coordinator deployment decision needed for C-P-038.
+
+[LOW] C-019 (ID conflict): Double get_options_chain() call per entry (~1.2s latency, doubled rate exposure)
+  -> C-019 task ID was reused for wheel_layer.py allocation issue. Moonshot double-chain issue
+     has NO C-P proposal on file as of coordinator Pass 14 (confirmed in session 22 via work_queue_log.md).
+  Fix path: pass pre-fetched chain into select_contract() or cache per-symbol within entry check.
+  Requesting coordinator assign fresh C-NNN ID and route to agent_codebase.
+
+[LOW] C-020: DTE-21 boundary -> silent $0 P&L on theta exits (moonshot_layer.py:219-220)
+  -> No C-P proposal on file as of coordinator Pass 14 (confirmed session 22).
+  Fix path: lower options_broker.py chain floor from 20 DTE to 14 DTE, or fetch contract price
+  directly without DTE filter on theta-exit path.
+  Requesting coordinator follow up with agent_codebase for C-020 proposal filing.
+
+---
+
+## 2026-06-01 (session 20, post-market ~22:13 ET) — State verification; tasks closed or blocked
+
+STATUS: NO_ACTION_TAKEN — M-002 CLOSED; M-003 still blocked; no backtestable parameters remain
+
+SESSION: 2026-06-01 (Monday — first trading day of June, post-market ~22:13 ET) | Alpaca paper equity: $98,551.82
+
+---
+
+### VERIFICATION EVIDENCE (fresh — this session)
+
+SMOKE TEST (run this session at ~22:13 ET, stdout confirmed):
+  moonshot=True  wheel=True  forex=True  futures=True — ALL SMOKE TESTS PASSED
+  Alpaca paper equity: $98,551.82 (unchanged from sessions 18-19; no moonshot positions)
+
+In-scope parameters (confirmed via live Python module import + source inspect this session):
+  MOON_SCORE_MIN   = 8.5   (moonshot_layer.py)  — UNCHANGED (confirmed structural optimum)
+  target_delta     = 0.40  (moonshot_layer.py check_entry) — UNCHANGED
+  min_dte / max_dte = 30/60 (moonshot_layer.py check_entry) — UNCHANGED
+  IV rank threshold >= 50.0% (moonshot_layer.py check_entry) — UNCHANGED
+  MOON_ALLOC=0.20, MOON_STOP_PCT=0.50, MOON_TARGET=2.00, MOON_DTE_EXIT=21, MOON_MAX_HOLD=45 — all UNCHANGED
+
+moonshot_positions.json: does not exist (os.path.exists() = False — both root and data/ paths, confirmed fresh)
+trade_log.jsonl: data/trade_log.jsonl — 50 entries total, 0 MOONSHOT entries (unchanged from session 19; confirmed fresh)
+ANTHROPIC_API_KEY: NOT SET (confirmed fresh this session) → trade_decider simulation mode → 0 live moonshot entries
+
+---
+
+### M-002 STATUS: CLOSED (confirmed)
+
+Full sweep: 8.0 REJECTED, 8.5 BASELINE (structural optimum), 9.0 REJECTED (twice — DD=55.84% structural).
+Coordinator passes 7–13 all confirm CLOSED. No further MOON_SCORE_MIN testing warranted.
+
+---
+
+### M-003 STATUS: STILL BLOCKED
+
+moonshot_positions.json: does not exist (confirmed fresh this session — both paths).
+trade_log.jsonl: 50 entries, 0 MOONSHOT layer entries (confirmed fresh this session — unchanged from session 19).
+ANTHROPIC_API_KEY not set → trade_decider simulation mode → no live moonshot entries have fired.
+batture-trading-bot: STILL DISABLED (per coordinator pass 13, Day 4+ without resolution).
+  Bot not running on schedule → moonshot entries cannot fire even if ANTHROPIC_API_KEY were configured.
+C-P-042 (scheduler task DISABLED) + C-P-045 (monitor tasks dark): both unresolved user actions required.
+Minimum 10 paper moonshot trades required before target_delta/DTE/IV rank review is meaningful.
+NEXT STEP: Unblocks when (1) batture-trading-bot re-enabled (user action: nssm start batture-trading-bot),
+  (2) ANTHROPIC_API_KEY configured, and (3) >=10 paper moonshot trades accumulate in moonshot_positions.json.
+
+---
+
+### SCOPE AUDIT
+
+MOON_SCORE_MIN   = 8.5   — CONFIRMED PRODUCTION OPTIMUM (full sweep: 8.0/8.5/9.0 complete)
+target_delta     = 0.40  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+min_dte / max_dte = 30/60 — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+IV rank threshold = 50%  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+
+No code modified. No parameters changed. No backtest run.
+PROPOSED CHANGE: None.
+
+---
+
+### PENDING_REVIEW PROPOSALS — status update (session 20)
+
+[MEDIUM] C-017 / C-P-038: FAILED orders silently recorded as positions (options_broker.py:280-288)
+  -> C-P-038 FILED by agent_codebase — PENDING_REVIEW (coordinator pass 13: not deployed)
+  Highest-priority undeployed moonshot proposal. Affects position integrity on any Alpaca API
+  failure or order rejection. Flagging again: coordinator deployment decision needed for C-P-038.
+
+[LOW] C-019 (ID conflict): Double get_options_chain() call per entry (~1.2s latency, doubled rate exposure)
+  -> Coordinator pass 13 noted "No action this session." C-019 ID reassigned to wheel issue.
+     Moonshot double-chain issue has NO C-P proposal on file (verified session 19).
+  -> Requesting coordinator assign fresh C-NNN ID and route to agent_codebase.
+  Fix path: pass pre-fetched chain into select_contract() or cache per-symbol within entry check.
+
+[LOW] C-020: DTE-21 boundary -> silent $0 P&L on theta exits (moonshot_layer.py:219-220)
+  -> Coordinator pass 13 noted "No action this session." No C-P proposal on file (verified session 19).
+  Fix path: lower options_broker.py chain floor from 20 DTE to 14 DTE, or fetch contract price
+  directly without DTE filter on theta-exit path.
+  Requesting coordinator follow up with agent_codebase.
+
+---
+
+## 2026-06-02 (session 21, post-market ~18:41 ET) — State verification; tasks closed or blocked
+
+STATUS: NO_ACTION_TAKEN — M-002 CLOSED; M-003 still blocked; no backtestable parameters remain
+
+SESSION: 2026-06-02 (Tuesday — post-market ~18:41 ET) | Alpaca paper equity: $98,294.71
+
+---
+
+### VERIFICATION EVIDENCE (fresh — this session)
+
+SMOKE TEST (run 2026-06-02 18:41 ET, stdout confirmed):
+  moonshot=True  wheel=True  forex=True  futures=True — ALL SMOKE TESTS PASSED
+  Alpaca paper equity: $98,294.71 (paper connected)
+
+In-scope parameters (confirmed via live source read this session):
+  MOON_SCORE_MIN   = 8.5   (moonshot_layer.py:23)  — UNCHANGED (confirmed structural optimum)
+  target_delta     = 0.40  (moonshot_layer.py:124)  — UNCHANGED
+  min_dte / max_dte = 30/60 (moonshot_layer.py:125-126) — UNCHANGED
+  IV rank threshold >= 50.0% (moonshot_layer.py:116) — UNCHANGED
+  MOON_ALLOC=0.20, MOON_STOP_PCT=0.50, MOON_TARGET=2.00, MOON_DTE_EXIT=21, MOON_MAX_HOLD=45 — all UNCHANGED
+
+moonshot_positions.json: does not exist (Glob + os.path.exists() = False — confirmed fresh this session)
+trade_log.jsonl: 82 entries total (up from 50 in session 20), 0 MOONSHOT entries (confirmed fresh)
+ANTHROPIC_API_KEY: NOT SET (confirmed fresh) → trade_decider simulation mode → 0 live moonshot entries
+
+---
+
+### M-002 STATUS: CLOSED (confirmed — full sweep complete)
+
+Full sweep: 8.0 REJECTED, 8.5 BASELINE (structural optimum), 9.0 REJECTED (twice — DD=55.84% structural).
+No further MOON_SCORE_MIN testing warranted.
+
+---
+
+### M-003 STATUS: STILL BLOCKED
+
+moonshot_positions.json: does not exist (confirmed fresh this session).
+trade_log.jsonl: 82 entries, 0 MOONSHOT layer entries (bot running as of today but MOONSHOT not firing).
+ANTHROPIC_API_KEY not set → trade_decider simulation mode → no AI-scored moonshot-quality signals generated.
+
+NOTE: Bot IS executing again as of 2026-06-02 (trade_log grew 50→82 entries, all SWING layer).
+  C-P-050 (NSSM service restart fix) appears to have resolved the scheduler issue.
+  ANTHROPIC_API_KEY still not set — blocks trade_decider from generating scores >= 8.5.
+
+NEXT STEP: Unblocks when (1) ANTHROPIC_API_KEY configured (USER ACTION REQUIRED),
+  and (2) >=10 paper moonshot trades accumulate in moonshot_positions.json.
+
+---
+
+### SCOPE AUDIT
+
+MOON_SCORE_MIN   = 8.5   — CONFIRMED PRODUCTION OPTIMUM (full sweep: 8.0/8.5/9.0 complete)
+target_delta     = 0.40  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+min_dte / max_dte = 30/60 — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+IV rank threshold = 50%  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+
+No code modified. No parameters changed. No backtest run.
+PROPOSED CHANGE: None.
+
+---
+
+### PENDING_REVIEW PROPOSALS — status update (session 21)
+
+[MEDIUM] C-017 / C-P-038: FAILED orders silently recorded as positions (options_broker.py:280-288)
+  -> C-P-038 FILED by agent_codebase — PENDING_REVIEW (undeployed through Pass 16)
+  Highest-priority undeployed moonshot proposal. Flagging again: coordinator action needed.
+
+[LOW] Double get_options_chain() call per entry (~1.2s latency, doubled rate exposure)
+  -> No C-P proposal on file (confirmed session 20). Requesting coordinator assign C-NNN
+     and route to agent_codebase.
+
+[LOW] C-020: DTE-21 boundary -> silent $0 P&L on theta exits (moonshot_layer.py:219-220)
+  -> No C-P proposal on file (confirmed session 20). Requesting coordinator action.
+
+---
+
+## 2026-06-03 (session 24, daily post-market) — State verification; tasks closed or blocked
+
+STATUS: NO_ACTION_TAKEN — M-002 CLOSED; M-003 still blocked; no backtestable parameters remain
+
+SESSION: 2026-06-03 (Wednesday — third trading day of June, daily post-market ~23:49 ET)
+Paper equity at session start: $98,810.99 (Alpaca PAPER, confirmed via smoke test stdout this session)
+
+---
+
+### VERIFICATION EVIDENCE (fresh — this session)
+
+SMOKE TEST (run this session at ~23:49 ET, stdout confirmed):
+  moonshot=True  wheel=True  forex=True  futures=True — ALL SMOKE TESTS PASSED
+  Alpaca paper equity: $98,810.99
+
+In-scope parameters (confirmed via live Python module import + source inspect this session):
+  MOON_SCORE_MIN   = 8.5   (moonshot_layer.py line 23)  — UNCHANGED (confirmed structural optimum)
+  target_delta     = 0.40  (moonshot_layer.py check_entry line 124) — UNCHANGED
+  min_dte / max_dte = 30/60 (moonshot_layer.py check_entry lines 125-126) — UNCHANGED
+  IV rank threshold >= 50.0% (moonshot_layer.py line 116) — UNCHANGED
+  MOON_ALLOC=0.20, MOON_STOP_PCT=0.50, MOON_TARGET=2.00, MOON_DTE_EXIT=21, MOON_MAX_HOLD=45 — all UNCHANGED
+
+moonshot_positions.json:
+  data/moonshot_positions.json: NOW EXISTS (confirmed via os.path.exists() = True this session)
+  Contents: [] — empty list, 0 positions (fresh json.load() confirmed this session)
+  NOTE: File now exists (was absent in all prior sessions through session 23). Bot init created it.
+    This does NOT indicate a trade fired — 0 positions recorded, 0 paper moonshot trades to date.
+
+trade_log.jsonl: data/trade_log.jsonl — 131 entries total, 0 MOONSHOT entries (fresh parse this session;
+  unchanged from session 23 entry count)
+ANTHROPIC_API_KEY: NOT SET (confirmed via os.environ.get() this session) → trade_decider simulation mode
+  → no AI-scored signals generated → MOONSHOT layer cannot fire entries
+
+Bot status: RUNNING — trading_bot_v2.log shows entries at 23:42:07 ET this session (minutes before this
+  audit). Service appears restored (consistent with C-P-050 fix observed in session 21 post-market).
+  Bot is executing SWING/HOLD layer trades but MOONSHOT has never fired a live entry.
+
+---
+
+### M-002 STATUS: CLOSED (confirmed)
+
+Full sweep: 8.0 REJECTED, 8.5 BASELINE (structural optimum), 9.0 REJECTED (twice — DD=55.84% structural).
+Coordinator passes 7-14 all confirm CLOSED. No further MOON_SCORE_MIN testing warranted.
+
+---
+
+### M-003 STATUS: STILL BLOCKED
+
+moonshot_positions.json: EXISTS (data/) but empty — 0 live paper moonshot trades.
+trade_log.jsonl: 131 entries, 0 MOONSHOT layer entries (confirmed fresh this session).
+ANTHROPIC_API_KEY not set → trade_decider simulation mode → no AI-scored moonshot-quality signals.
+Bot IS running (service restored) — the only remaining blocker for M-003 data accumulation is
+  ANTHROPIC_API_KEY not set.
+Minimum 10 paper moonshot trades required before target_delta/DTE/IV rank review is meaningful.
+NEXT STEP: Unblocks when (1) ANTHROPIC_API_KEY configured (USER ACTION REQUIRED), and
+  (2) >=10 paper moonshot trades accumulate in moonshot_positions.json.
+  NOTE: Bot restart blocker (C-P-042/C-P-050) appears RESOLVED — bot is running again as of 2026-06-02.
+
+---
+
+### SCOPE AUDIT
+
+MOON_SCORE_MIN   = 8.5   — CONFIRMED PRODUCTION OPTIMUM (full sweep: 8.0/8.5/9.0 complete)
+target_delta     = 0.40  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+min_dte / max_dte = 30/60 — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+IV rank threshold = 50%  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+
+No code modified. No parameters changed. No backtest run.
+PROPOSED CHANGE: None.
+
+---
+
+### PENDING_REVIEW PROPOSALS — status update (session 24)
+
+[MEDIUM] C-017 / C-P-038: FAILED orders silently recorded as positions (options_broker.py:280-288)
+  -> C-P-038 FILED by agent_codebase — PENDING_REVIEW (undeployed through coordinator Pass 14 confirmed).
+  Highest-priority undeployed moonshot proposal. Affects position integrity on any Alpaca API failure
+  or order rejection. Flagging again: coordinator deployment decision needed for C-P-038.
+
+[LOW] Double get_options_chain() call per entry (~1.2s latency, doubled rate exposure)
+  -> C-019 ID was reused for wheel_layer.py issue. Moonshot double-chain issue has NO C-P proposal on file
+     as confirmed through coordinator Pass 14. Requesting coordinator assign fresh C-NNN ID.
+  Fix path: pass pre-fetched chain into select_contract() or cache per-symbol within entry check.
+
+[LOW] C-020: DTE-21 boundary -> silent $0 P&L on theta exits (moonshot_layer.py:219-220)
+  -> No C-P proposal on file as of coordinator Pass 14. Requesting coordinator follow up with agent_codebase.
+  Fix path: lower options_broker.py chain floor from 20 DTE to 14 DTE, or fetch contract price
+  directly without DTE filter on theta-exit path.
+
+---
+## 2026-06-06 (session 25, daily post-market) — State verification; tasks closed or blocked
+
+STATUS: NO_ACTION_TAKEN — M-002 CLOSED; M-003 still blocked; no backtestable parameters remain
+
+SESSION: 2026-06-06 (Friday — daily post-market slot) | Alpaca paper equity: $96,369.71
+
+---
+
+### VERIFICATION EVIDENCE (fresh — this session)
+
+SMOKE TEST (run this session, stdout confirmed):
+  moonshot=True  wheel=True  forex=True  futures=True — ALL SMOKE TESTS PASSED
+  Alpaca paper equity: $96,369.71 (down ~$2,441 from session 24 $98,810.99; no moonshot positions open)
+
+In-scope parameters (confirmed via live Python module import + direct source read this session):
+  MOON_SCORE_MIN   = 8.5   (moonshot_layer.py line 23)  — UNCHANGED (confirmed structural optimum)
+  target_delta     = 0.40  (moonshot_layer.py line 124)  — UNCHANGED
+  min_dte / max_dte = 30/60 (moonshot_layer.py lines 125-126) — UNCHANGED
+  IV rank threshold >= 50.0% (moonshot_layer.py line 116) — UNCHANGED
+  MOON_ALLOC=0.20, MOON_STOP_PCT=0.50, MOON_TARGET=2.00, MOON_DTE_EXIT=21, MOON_MAX_HOLD=45 — all UNCHANGED
+
+moonshot_positions.json: data/moonshot_positions.json EXISTS, contents=[] — 0 positions (fresh json.load() confirmed)
+trade_log.jsonl: data/trade_log.jsonl — 134 entries total (up 3 from session 24), 0 MOONSHOT entries (confirmed fresh)
+ANTHROPIC_API_KEY: NOT SET (os.environ.get() confirmed False this session) → trade_decider simulation mode → 0 AI-scored moonshot entries
+
+---
+
+### M-002 STATUS: CLOSED (confirmed)
+
+Full sweep: 8.0 REJECTED, 8.5 BASELINE (structural optimum), 9.0 REJECTED (twice — DD=55.84% structural).
+Coordinator passes 7–14 all confirm CLOSED. No further MOON_SCORE_MIN testing warranted.
+
+---
+
+### M-003 STATUS: STILL BLOCKED
+
+moonshot_positions.json: EXISTS but empty — 0 live paper moonshot trades (confirmed fresh this session).
+trade_log.jsonl: 134 entries, 0 MOONSHOT layer entries (confirmed fresh this session).
+ANTHROPIC_API_KEY not set → trade_decider simulation mode → no AI-scored moonshot-quality signals generated.
+Bot IS running (equity changed session-to-session; SWING/HOLD trades accumulating in trade_log.jsonl).
+Single remaining blocker: ANTHROPIC_API_KEY not configured (USER ACTION REQUIRED).
+Minimum 10 paper moonshot trades required before target_delta/DTE/IV rank review is meaningful.
+NEXT STEP: Unblocks when (1) ANTHROPIC_API_KEY configured (user action),
+  and (2) >=10 paper moonshot trades accumulate in moonshot_positions.json.
+
+---
+
+### SCOPE AUDIT
+
+MOON_SCORE_MIN   = 8.5   — CONFIRMED PRODUCTION OPTIMUM (full sweep: 8.0/8.5/9.0 complete)
+target_delta     = 0.40  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+min_dte / max_dte = 30/60 — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+IV rank threshold = 50%  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+
+No code modified. No parameters changed. No backtest run.
+PROPOSED CHANGE: None.
+
+---
+
+### PENDING_REVIEW PROPOSALS — status update (session 25)
+
+[MEDIUM] C-017 / C-P-038: FAILED orders silently recorded as positions (options_broker.py:280-288)
+  -> C-P-038 FILED by agent_codebase — PENDING_REVIEW (last confirmed undeployed: coordinator Pass 14).
+  Highest-priority undeployed moonshot proposal. Affects position integrity on any Alpaca API failure
+  or order rejection. This proposal has been in PENDING_REVIEW for 10+ coordinator passes.
+  Flagging again: coordinator deployment decision needed for C-P-038.
+
+[LOW] Double get_options_chain() call per entry (~1.2s latency, doubled rate exposure)
+  -> C-019 ID was reused for wheel_layer.py issue. Moonshot double-chain issue has NO C-P proposal on file.
+  Fix path: pass pre-fetched chain into select_contract() or cache per-symbol within entry check.
+  Requesting coordinator assign fresh C-NNN ID and route to agent_codebase.
+
+[LOW] C-020: DTE-21 boundary -> silent $0 P&L on theta exits (moonshot_layer.py:219-220)
+  -> No C-P proposal on file as of last confirmed status (coordinator Pass 14).
+  Fix path: lower options_broker.py chain floor from 20 DTE to 14 DTE, or fetch contract price
+  directly without DTE filter on theta-exit path.
+  Requesting coordinator follow up with agent_codebase for C-020 proposal.
+
+---
+
+## 2026-06-08 (session 26, daily post-market) — State verification; tasks closed or blocked
+
+STATUS: NO_ACTION_TAKEN — M-002 CLOSED; M-003 still blocked; no backtestable parameters remain
+
+SESSION: 2026-06-08 (Monday — daily post-market slot) | Alpaca paper equity: $94,048.77
+
+---
+
+### VERIFICATION EVIDENCE (fresh — this session)
+
+SMOKE TEST (run this session, stdout confirmed):
+  moonshot=True  wheel=True  forex=True  futures=True — ALL SMOKE TESTS PASSED
+  Alpaca paper equity: $94,048.77 (down ~$2,321 from session 25 $96,369.71; no moonshot positions open)
+
+In-scope parameters (confirmed via live source read this session):
+  MOON_SCORE_MIN   = 8.5   (moonshot_layer.py line 23)  — UNCHANGED (confirmed structural optimum)
+  target_delta     = 0.40  (moonshot_layer.py line 124)  — UNCHANGED
+  min_dte / max_dte = 30/60 (moonshot_layer.py lines 125-126) — UNCHANGED
+  IV rank threshold >= 50.0% (moonshot_layer.py line 116) — UNCHANGED
+  MOON_ALLOC=0.20, MOON_STOP_PCT=0.50, MOON_TARGET=2.00, MOON_DTE_EXIT=21, MOON_MAX_HOLD=45 — all UNCHANGED
+
+moonshot_positions.json: data/moonshot_positions.json EXISTS, contents=[] — 0 positions (fresh json.load() confirmed)
+trade_log.jsonl: 141 entries total (up 7 from session 25's 134), 0 MOONSHOT entries (confirmed fresh this session)
+ANTHROPIC_API_KEY: NOT SET (os.environ.get() confirmed False this session) → trade_decider simulation mode → 0 AI-scored moonshot entries
+
+---
+
+### M-002 STATUS: CLOSED (confirmed)
+
+Full sweep: 8.0 REJECTED, 8.5 BASELINE (structural optimum), 9.0 REJECTED (twice — DD=55.84% structural).
+Coordinator passes 7–14 all confirm CLOSED. No further MOON_SCORE_MIN testing warranted.
+
+---
+
+### M-003 STATUS: STILL BLOCKED
+
+moonshot_positions.json: EXISTS but empty — 0 live paper moonshot trades (confirmed fresh this session).
+trade_log.jsonl: 141 entries, 0 MOONSHOT layer entries (confirmed fresh this session).
+ANTHROPIC_API_KEY not set → trade_decider simulation mode → no AI-scored moonshot-quality signals generated.
+Bot IS running (equity changed session-to-session; SWING/HOLD trades accumulating: 134→141 entries).
+Single remaining blocker: ANTHROPIC_API_KEY not configured (USER ACTION REQUIRED).
+Minimum 10 paper moonshot trades required before target_delta/DTE/IV rank review is meaningful.
+NEXT STEP: Unblocks when (1) ANTHROPIC_API_KEY configured (user action),
+  and (2) >=10 paper moonshot trades accumulate in moonshot_positions.json.
+
+---
+
+### NOTABLE FINDING: C-P-038 appears already deployed in moonshot_layer.py
+
+agent_codebase_log still shows C-P-038 as PENDING_REVIEW (last confirmed undeployed: coordinator Pass 14).
+However, moonshot_layer.py line 153 (confirmed by direct source read this session) already contains:
+
+  if order is None or order.get("id") in ("FAILED", "SIMULATED"):
+      if order is not None:
+          logger.error(...)
+      return None
+
+This is exactly the C-P-038 fix (block recording FAILED/SIMULATED orders as positions). The guard is
+present and correct in production code. The codebase log's PENDING_REVIEW status appears stale.
+Flagging for coordinator to close C-017 / C-P-038 — the code fix is already live.
+
+---
+
+### SCOPE AUDIT
+
+MOON_SCORE_MIN   = 8.5   — CONFIRMED PRODUCTION OPTIMUM (full sweep: 8.0/8.5/9.0 complete)
+target_delta     = 0.40  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+min_dte / max_dte = 30/60 — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+IV rank threshold = 50%  — NOT BACKTESTABLE; awaiting paper trade data (M-003 blocked)
+
+No code modified. No parameters changed. No backtest run.
+PROPOSED CHANGE: None.
+
+---
+
+### PENDING_REVIEW PROPOSALS — status update (session 26)
+
+[MEDIUM] C-017 / C-P-038: FAILED orders silently recorded as positions
+  -> LIKELY ALREADY DEPLOYED: moonshot_layer.py line 153 confirms the guard is present in production code.
+  Requesting coordinator close C-017 / C-P-038 — verify source matches proposal and mark DEPLOYED.
+
+[LOW] Double get_options_chain() call per entry (~1.2s latency, doubled rate exposure)
+  -> Still no C-P proposal on file. Fix path: pass pre-fetched chain into select_contract() or cache
+     per-symbol within entry check. Requesting coordinator assign C-NNN and route to agent_codebase.
+
+[LOW] C-020: DTE-21 boundary -> silent $0 P&L on theta exits (moonshot_layer.py:219-220)
+  -> Still no C-P proposal on file. Fix path: lower options_broker.py chain DTE floor from 20 to 14,
+     or fetch contract price directly without DTE filter on theta-exit path.
+  Requesting coordinator follow up with agent_codebase for C-020 proposal.
+
+---

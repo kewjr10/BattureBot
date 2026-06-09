@@ -73,3 +73,45 @@ optimal for the current KAIZEN gate criteria.
 COORDINATOR ACTION NEEDED: Mark HOLD KAIZEN COMPLETE for current architecture.
 Any further improvement requires structural redesign (new signal types, hybrid stop
 curves, graduated tier value changes) — not single-parameter tuning.
+
+## Task H-SR-001: Test graduated trail Tier 1 threshold 50% → 30%  [AUTHORIZED BY COORDINATOR 2026-06-08]
+
+STATUS: BLOCKED_PENDING_C-023 — same WHEEL collateral-release bug that blocked S-007 (agent_swing
+run 25, 2026-06-08). Backtester baseline is corrupted: CAGR=5434%, DD=0.0%. Gate values
+(Sharpe>=0.2108, DD<=28.7%, CAGR>=936.76%) are pre-WHEEL and invalid. C-023 assigned to
+agent_codebase (CRITICAL) -- see agent_codebase_queue.md. H-SR-001 resumes after C-023 fix.
+
+KAIZEN TEST comment added to backtester.py line 89 (not active -- commented out).
+HOLD_TRAIL_TIER1_PCT = 0.50 production value unchanged. py_compile PASS. Smoke PASS.
+See agent_hold_log.md 2026-06-08 for full session details.
+
+HYPOTHESIS (SR-H-001 from KAIZEN.md backlog): Lowering the Tier 1 gain threshold from
+50% → 30% in the graduated trail block protects moderate profits earlier, without the
+"cuts winners early" failure mode of H-001 (flat 15% stop). The asymmetric structure
+preserves entry protection for positions with <30% gain.
+
+GATE (same as all H-series tests):
+  TEST_SHARPE   ≥ 0.2108  (baseline × 1.05)
+  TEST_DRAWDOWN ≤ 28.7%
+  TEST_CAGR     ≥ 936.76%
+
+KAIZEN STEP 3 — ISOLATE:
+  In backtester.py _simulate_one(), change:
+    elif _gain_pct >= 0.5:   →   elif _gain_pct >= 0.3:
+  This is the ONLY change. HOLD_TRAIL_PCT_MID value (0.15) and HOLD_TRAIL_PCT_HIGH
+  value (0.10) are unchanged. C-P-033 constants are now deployed — use them in
+  the test variable block (# KAIZEN TEST tag required).
+
+CONTEXT: C-P-033 was deployed this session (2026-06-08). HOLD_TRAIL_PCT_MID and
+HOLD_TRAIL_PCT_HIGH are now named constants in backtester.py. The test changes
+only the threshold at which HOLD_TRAIL_PCT_MID kicks in (0.5 → 0.3), not the
+trail percentage value itself.
+
+BASELINE TARGET (use fresh run — code was changed this session):
+  Re-run backtester.py with current production params to establish fresh baseline.
+  Expected: Sharpe≈0.2008, CAGR≈942%, DD≈28.7%, WR≈56.2% (WHEEL layer now included).
+  Note: WHEEL simulation is now active. Absolute equity values may differ from prior
+  H-series baseline runs but the SWING+HOLD metrics should be comparable.
+
+EXPECTED OUTCOME: Proposal flagged READY_FOR_REVIEW or REJECTED per KAIZEN gate.
+ROLLBACK: `elif _gain_pct >= 0.5:` — one-character change reversal.

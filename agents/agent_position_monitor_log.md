@@ -466,3 +466,442 @@ _no open positions_
 ## 2026-06-01 16:00:03 ET | session=pre_close
 _no open positions_
 - 2026-06-01 15:00:52 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-01T15:00:52.849651-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-01 16:22:09 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-01T16:22:09.952215-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-02 09:30:03 ET | session=pre_open
+_no open positions_
+- 2026-06-02 14:02:47 [BP_ENCUMBRANCE] REJECTED stop update AAPL qty=10 new_stop=97.00 -- new_notional=$970.00 exceeds available_bp=$-348,606.00 (account_bp=$100,000.00). Old broker stop left intact.
+- 2026-06-02 14:02:47 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-02T14:02:47.687606+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-02 09:14:56 [BP_ENCUMBRANCE] REJECTED QQQ BUY x65 -- unrounded_notional=$48,391.20 > 20% of equity=$98,549.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+
+
+## 2026-06-02 10:30:03 ET | session=at_open
+_no open positions_
+- 2026-06-02 09:59:23 [BP_ENCUMBRANCE] REJECTED QQQ BUY x65 -- unrounded_notional=$48,378.20 > 20% of equity=$98,538.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 09:59:30 [BP_ENCUMBRANCE] REJECTED QQQ BUY x65 -- unrounded_notional=$48,378.20 > 20% of equity=$98,539.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:03:46 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-02T10:03:46.619292-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-02 10:07:37 [BP_ENCUMBRANCE] REJECTED QQQ BUY x65 -- unrounded_notional=$48,378.20 > 20% of equity=$98,539.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:08:15 [BP_ENCUMBRANCE] REJECTED QQQ BUY x65 -- unrounded_notional=$48,395.10 > 20% of equity=$98,540.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:15:41 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,687.68 > 20% of equity=$98,532.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:16:57 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,692.80 > 20% of equity=$98,530.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:24:44 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,685.76 > 20% of equity=$98,525.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:25:41 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,700.48 > 20% of equity=$98,525.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:32:55 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,669.12 > 20% of equity=$98,532.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:34:32 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,684.48 > 20% of equity=$98,532.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:40:58 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,697.92 > 20% of equity=$98,527.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:43:16 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,707.52 > 20% of equity=$98,530.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:48:58 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,699.84 > 20% of equity=$98,531.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:52:01 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,704.96 > 20% of equity=$98,532.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 10:57:03 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,731.20 > 20% of equity=$98,535.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:00:49 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,714.56 > 20% of equity=$98,534.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:05:14 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,703.68 > 20% of equity=$98,537.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:08:50 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,756.80 > 20% of equity=$98,534.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:13:22 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,735.68 > 20% of equity=$98,532.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:17:36 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,733.12 > 20% of equity=$98,529.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:22:00 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,672.32 > 20% of equity=$98,534.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:26:19 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,688.96 > 20% of equity=$98,535.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:31:30 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,687.04 > 20% of equity=$98,537.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:35:33 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,672.32 > 20% of equity=$98,535.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:41:07 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,667.20 > 20% of equity=$98,537.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:44:27 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,666.56 > 20% of equity=$98,535.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:49:32 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,694.08 > 20% of equity=$98,535.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:53:11 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,715.20 > 20% of equity=$98,530.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:57:42 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,715.20 > 20% of equity=$98,530.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 11:57:52 [BP_ENCUMBRANCE] REJECTED bracket AAPL BUY x100 @ stop=305.73 -- stop_notional=$30,573.00 exceeds available_bp=$-54,223.00 (account_bp=$394,383.00, encumbered=$448,606.00)
+- 2026-06-02 12:01:13 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,726.08 > 20% of equity=$98,526.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 12:01:22 [BP_ENCUMBRANCE] REJECTED bracket AAPL BUY x100 @ stop=306.03 -- stop_notional=$30,603.00 exceeds available_bp=$-54,223.00 (account_bp=$394,383.00, encumbered=$448,606.00)
+- 2026-06-02 12:06:05 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,739.52 > 20% of equity=$98,526.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 12:06:06 [BP_ENCUMBRANCE] REJECTED bracket AAPL BUY x100 @ stop=306.37 -- stop_notional=$30,637.00 exceeds available_bp=$-54,223.00 (account_bp=$394,383.00, encumbered=$448,606.00)
+- 2026-06-02 12:10:16 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,724.80 > 20% of equity=$98,528.75 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 12:11:52 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-02T12:11:52.602808-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-02 12:19:20 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,679.36 > 20% of equity=$98,501.71 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 12:28:14 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,638.40 > 20% of equity=$98,471.95 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+
+
+## 2026-06-02 13:30:03 ET | session=midday
+_no open positions_
+- 2026-06-02 12:37:07 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,628.80 > 20% of equity=$98,454.27 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 12:46:13 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,638.40 > 20% of equity=$98,438.73 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 12:55:15 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,651.20 > 20% of equity=$98,426.69 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 13:04:24 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,617.28 > 20% of equity=$98,413.10 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 13:14:08 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,662.08 > 20% of equity=$98,403.04 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 13:23:23 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,641.60 > 20% of equity=$98,375.58 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 13:32:21 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,666.56 > 20% of equity=$98,358.44 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 13:50:04 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,637.12 > 20% of equity=$98,333.84 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 14:06:49 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,690.88 > 20% of equity=$98,347.05 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 14:15:05 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,703.68 > 20% of equity=$98,337.01 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 14:23:58 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,714.56 > 20% of equity=$98,320.97 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-02 14:32:55 [BP_ENCUMBRANCE] REJECTED QQQ BUY x64 -- unrounded_notional=$47,687.68 > 20% of equity=$98,303.39 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+
+
+## 2026-06-02 16:00:03 ET | session=pre_close
+_no open positions_
+- 2026-06-02 21:35:47 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-02T21:35:47.261150-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-02 22:30:34 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-02T22:30:34.296456-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-02 22:31:01 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-02T22:31:01.315307-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 07:52:00 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T07:52:00.603262-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 08:25:06 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T08:25:06.190579-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-03 09:30:03 ET | session=pre_open
+_no open positions_
+- 2026-06-03 09:02:59 [BP_ENCUMBRANCE] REJECTED EQIX BUY x42 -- unrounded_notional=$45,863.16 > 20% of equity=$98,333.51 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 14:03:15 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T14:03:15.614293+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 09:06:25 [BP_ENCUMBRANCE] REJECTED EQIX BUY x42 -- unrounded_notional=$45,928.26 > 20% of equity=$98,323.35 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:10:16 [BP_ENCUMBRANCE] REJECTED EQIX BUY x42 -- unrounded_notional=$46,052.58 > 20% of equity=$98,294.38 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:13:32 [BP_ENCUMBRANCE] REJECTED EQIX BUY x42 -- unrounded_notional=$46,021.50 > 20% of equity=$98,330.88 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:13:41 [BP_ENCUMBRANCE] REJECTED GS BUY x28 -- unrounded_notional=$29,158.92 > 20% of equity=$98,330.88 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:20:59 [BP_ENCUMBRANCE] REJECTED EQIX BUY x42 -- unrounded_notional=$45,982.86 > 20% of equity=$98,500.40 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:21:08 [BP_ENCUMBRANCE] REJECTED GS BUY x28 -- unrounded_notional=$28,932.68 > 20% of equity=$98,500.40 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:27:49 [BP_ENCUMBRANCE] REJECTED EQIX BUY x41 -- unrounded_notional=$45,075.40 > 20% of equity=$98,446.36 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:27:50 [BP_ENCUMBRANCE] REJECTED GS BUY x28 -- unrounded_notional=$29,067.92 > 20% of equity=$98,446.36 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:27:57 [BP_ENCUMBRANCE] REJECTED EQIX BUY x41 -- unrounded_notional=$45,075.40 > 20% of equity=$98,445.36 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:27:57 [BP_ENCUMBRANCE] REJECTED GS BUY x28 -- unrounded_notional=$29,060.08 > 20% of equity=$98,445.36 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+
+
+## 2026-06-03 10:30:03 ET | session=at_open
+_no open positions_
+- 2026-06-03 09:34:36 [BP_ENCUMBRANCE] REJECTED EQIX BUY x41 -- unrounded_notional=$45,166.01 > 20% of equity=$98,441.36 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:34:36 [BP_ENCUMBRANCE] REJECTED GS BUY x28 -- unrounded_notional=$29,163.68 > 20% of equity=$98,441.36 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:34:58 [BP_ENCUMBRANCE] REJECTED EQIX BUY x41 -- unrounded_notional=$45,132.39 > 20% of equity=$98,440.36 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:34:58 [BP_ENCUMBRANCE] REJECTED GS BUY x28 -- unrounded_notional=$29,163.96 > 20% of equity=$98,440.36 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:45:19 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T09:45:19.937857-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 09:51:27 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T09:51:27.937503-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 09:51:35 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T09:51:35.732630-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 09:51:35 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T09:51:35.796223-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 09:52:23 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T09:52:23.386375-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 09:52:23 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T09:52:23.479113-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 09:55:26 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$44,244.40 > 20% of equity=$98,375.48 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 09:56:09 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$44,230.80 > 20% of equity=$98,384.48 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 10:04:09 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$44,084.80 > 20% of equity=$98,353.12 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 10:04:18 [BP_ENCUMBRANCE] REJECTED GS BUY x28 -- unrounded_notional=$29,088.92 > 20% of equity=$98,353.12 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 10:09:29 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$44,207.20 > 20% of equity=$98,373.21 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 10:46:37 [BP_ENCUMBRANCE] REJECTED QQQ BUY x82 -- unrounded_notional=$60,967.82 > 20% of equity=$98,089.86 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 11:12:30 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T11:12:30.051458-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 11:12:30 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T11:12:30.119888-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 12:18:54 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T12:18:54.094932-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 12:18:54 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T12:18:54.161020-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 12:24:49 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T12:24:49.017890-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 12:24:49 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T12:24:49.544951-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 12:25:54 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T12:25:54.009346-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 12:25:54 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T12:25:54.082715-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 12:29:41 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T12:29:41.910565-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 12:29:41 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T12:29:41.979193-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-03 13:30:05 ET | session=midday
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 76.2 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-03 12:52:39 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,656.80 > 20% of equity=$98,447.01 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 12:57:42 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,549.20 > 20% of equity=$98,432.49 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 13:07:44 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,422.00 > 20% of equity=$98,417.99 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 13:17:35 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,297.60 > 20% of equity=$98,432.99 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 13:27:40 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,376.80 > 20% of equity=$98,454.00 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 13:37:32 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,444.00 > 20% of equity=$98,469.49 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 13:47:25 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,093.20 > 20% of equity=$98,439.99 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 13:58:00 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,294.40 > 20% of equity=$98,456.99 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 14:07:56 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,296.00 > 20% of equity=$98,480.99 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 14:17:49 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,280.80 > 20% of equity=$98,473.66 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-03 14:27:44 [BP_ENCUMBRANCE] REJECTED EQIX BUY x40 -- unrounded_notional=$43,226.80 > 20% of equity=$98,508.99 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+
+
+## 2026-06-03 16:00:03 ET | session=pre_close
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 76.2 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-03 18:30:05 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T18:30:05.161064-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 18:30:05 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T18:30:05.256559-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 19:19:48 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T19:19:48.545991-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 19:19:48 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T19:19:48.624812-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 19:24:48 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T19:24:48.463953-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 19:24:48 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T19:24:48.539859-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 20:53:55 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T20:53:55.812095-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 20:53:55 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T20:53:55.913129-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 20:54:20 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T20:54:20.240518-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 20:54:20 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T20:54:20.336495-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 21:06:09 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T21:06:09.687477-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 21:06:09 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T21:06:09.805181-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 23:42:07 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T23:42:07.536167-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-03 23:42:07 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-03T23:42:07.613522-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-04 09:30:03 ET | session=pre_open
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 76.2 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-04 14:03:46 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T14:03:46.133228+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 14:03:46 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T14:03:46.189254+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-04 10:30:03 ET | session=at_open
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 75.9 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-04 11:15:55 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T11:15:55.228441-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 11:15:55 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T11:15:55.317413-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 11:17:25 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T11:17:25.497787-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 11:17:25 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T11:17:25.579753-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+---
+## 2026-06-04 — FIX (coordinator-directed): break-even stop fill reconciliation
+
+**Incident:** Orphan hedge `SPY260710P00715000` (1 contract). The protective
+put outlived its underlying equity because a break-even stop the bot itself
+placed filled at the broker, but the internal `open_positions` book still
+showed the equity as open — so `_close_position`'s hedge-release path never
+fired. Coordinator directed (a) immediate market sell-to-close of the orphan
+put, and (b) a root-cause fix.
+
+**Execution:** `_exit_orphan_spy_put.py` — MARKET DAY sell-to-close, filled @
+$3.23, position confirmed gone (broker lookup → 404).
+
+**Root cause:** The monitor loop detects stop exits with a *close-based* test
+(`close <= effective_stop`). A tight break-even stop (clamped at entry) is
+filled by an intrabar wick, but when the daily close recovers ABOVE it the
+close-based test is false → the position lingers in the book → hedge orphaned.
+Looser trail stops happened to get caught because the close usually also
+stayed below them; the break-even case slipped through.
+
+**Fix:** New `SwingTradingBot._reconcile_stop_fills()` polls the broker's
+recently-filled orders and, for any open position whose live `stop_order_id`
+appears among them, settles it via `_close_position` (which logs the exit,
+releases BP, releases hedges, deletes from the book). `_close_position` places
+NO broker order, so this cannot double-sell. Guards against a scale-in
+residual by confirming the broker is actually flat before reconciling. Wired
+into the top of `monitor_positions()` (runs every 5 min), before the
+close-based monitor. Catches break-even AND ordinary/trailing stop fills —
+both flow through the same `stop_order_id`. Exit labeled `break_even_stop_fill`
+vs `stop_fill_reconciled` based on the break-even floor.
+
+**Tests:** `tests/test_batturebot.py::TestStopFillReconciliation` (5 new) +
+full suite green (146 passed). No `config.py` changes.
+- 2026-06-04 11:25:24 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T11:25:24.441225-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 11:25:24 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T11:25:24.548299-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 11:26:40 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T11:26:40.054164-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 11:26:40 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T11:26:40.163646-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+---
+## 2026-06-04 — FIX (coordinator-directed): concentration entry filter for unpriceable index ETFs
+
+**Problem:** SPY (and similarly index-priced ETFs like QQQ) keep scoring as
+high-signal SWING candidates, but at index prices one 100-share lot
+(SPY @ ~$752 = ~$75,200) is ~76% of a ~$98K account — far past the 20%
+concentration cap (~$19,600). The old path round-lotted down to 100 shares and
+entered ANYWAY with a hedge; the tight break-even stop then filled instantly,
+leaving an orphaned put. No valid round-lot entry exists for these names at the
+current account size.
+
+**Two-layer fix (single source of truth):**
+- New module constants `CONCENTRATION_CAP_PCT = 0.20` and `MIN_LOT_SHARES = 100`
+  (swing_trading_bot_v2.py). Existing inline `0.20` / `100` in the sizing and
+  round-lot paths now reference these.
+- New static helper `SwingTradingBot._min_lot_exceeds_cap(price, equity)` —
+  the shared "unpriceable at any round lot" test: `MIN_LOT_SHARES * price >
+  CONCENTRATION_CAP_PCT * equity`. Returns False on non-positive inputs.
+- **Fix 3 (pre-sizing filter, `scan_symbol`):** right after the MIN_PRICE
+  check, if `_min_lot_exceeds_cap` → log `ENTRY_SKIP: {symbol} min lot $X
+  exceeds concentration cap $Y at current account size` and return None. SPY/QQQ
+  never produce an entry signal. They remain on the watchlist for signal /
+  thesis tracking — only the entry is suppressed.
+- **Fix 2 (post-sizing guard, entry loop round-lot block):** after round-lot
+  sizing, if the rounded notional still exceeds the cap AND
+  `_min_lot_exceeds_cap` → log `CONCENTRATION_REJECT: ... minimum lot exceeds
+  cap at current price` and skip. Defense-in-depth backstop for any signal that
+  reaches the entry loop another way.
+
+**Tests:** `tests/test_batturebot.py::TestConcentrationEntryFilter` (6 new):
+helper rejects SPY @ $750/$100K, passes $15 stock/$100K, boundary (strict >),
+non-positive guards; integration — `scan_symbol` rejects an SPY-priced ($752)
+candidate before sizing (TradeCalculator.calculate never called) and lets a $15
+candidate through. Two pre-existing `TestSignalScoring` acceptance tests used a
+synthetic ~$177 close on a $50K account (a 100-sh lot = 35% > cap, correctly
+now filtered); their equity was raised to $250K to isolate the threshold gate
+they actually test. Full suite green (152 passed). No `config.py` changes.
+
+**SPY orphan put `SPY260710P00715000`:** confirmed closed — broker lookup 404,
+no lingering SPY option legs.
+
+
+## 2026-06-04 13:30:03 ET | session=midday
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 75.9 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-04 12:55:02 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T12:55:02.955679-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 12:55:03 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T12:55:03.091463-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 13:06:50 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T13:06:50.764665-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 13:06:50 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T13:06:50.889944-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 13:09:56 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T13:09:56.357345-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 13:09:56 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T13:09:56.477757-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:21:22 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:21:22.279770+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:21:22 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:21:22.349565+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:21:41 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:21:41.548189+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:21:41 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:21:41.620571+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:21:45 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:21:45.773594+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:21:45 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:21:45.845936+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:27:00 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:27:00.373593+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:28:10 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:28:10.410384+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:28:16 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:28:16.535764+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:38:31 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:38:31.277783+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 18:39:53 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T18:39:53.958295+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 19:21:03 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T19:21:03.029494+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 19:23:47 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T19:23:47.127410+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 15:16:07 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T15:16:07.735241-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-04 15:17:32 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-04T15:17:32.424987-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-04 18:34:44 ET | session=pre_close
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 75.9 | N | NOMINAL | - | score 7.00 within band |
+
+
+## 2026-06-04 18:35:02 ET | session=pre_close
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 75.9 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-05 00:22:47 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T00:22:47.168041+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 01:04:17 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T01:04:17.099597+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 04:47:25 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T04:47:25.827458+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 02:01:05 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T02:01:05.128566-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 02:03:42 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T02:03:42.719987-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-05 09:30:07 ET | session=pre_open
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 75.9 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-05 14:03:18 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T14:03:18.756988+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-05 10:30:07 ET | session=at_open
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 74.3 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-05 15:24:25 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T15:24:25.976046+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 15:26:52 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T15:26:52.929942+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 15:37:22 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T15:37:22.301110+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 10:45:02 [BP_ENCUMBRANCE] REJECTED QQQ BUY x77 -- unrounded_notional=$55,513.15 > 20% of equity=$98,720.87 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-05 10:45:25 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $311.92 = $31,192.00) exceeds cap $19,744.17 (20% of equity $98,720.87) — minimum lot exceeds cap at current price.
+- 2026-06-05 10:57:41 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $311.11 = $31,111.00) exceeds cap $19,598.14 (20% of equity $97,990.72) — minimum lot exceeds cap at current price.
+- 2026-06-05 11:09:37 [BP_ENCUMBRANCE] REJECTED QQQ BUY x76 -- unrounded_notional=$54,647.80 > 20% of equity=$97,952.97 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-05 11:09:58 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $310.39 = $31,039.00) exceeds cap $19,590.59 (20% of equity $97,952.97) — minimum lot exceeds cap at current price.
+- 2026-06-05 11:20:26 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $310.06 = $31,006.00) exceeds cap $19,431.58 (20% of equity $97,157.92) — minimum lot exceeds cap at current price.
+- 2026-06-05 11:35:21 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $309.88 = $30,988.00) exceeds cap $19,431.45 (20% of equity $97,157.27) — minimum lot exceeds cap at current price.
+- 2026-06-05 11:53:45 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $310.99 = $31,099.00) exceeds cap $19,379.55 (20% of equity $96,897.77) — minimum lot exceeds cap at current price.
+- 2026-06-05 12:03:14 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $311.24 = $31,124.00) exceeds cap $19,391.45 (20% of equity $96,957.27) — minimum lot exceeds cap at current price.
+- 2026-06-05 12:21:03 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.04 = $31,204.00) exceeds cap $19,364.83 (20% of equity $96,824.17) — minimum lot exceeds cap at current price.
+- 2026-06-05 12:27:40 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T12:27:40.021346-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-05 13:30:03 ET | session=midday
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 74.3 | N | NOMINAL | - | score 7.00 within band |
+| XOVR | long | 2000 | 8.50 | 7.00 | BUY | 52.7 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-05 12:37:46 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.28 = $31,228.00) exceeds cap $19,383.95 (20% of equity $96,919.77) — minimum lot exceeds cap at current price.
+- 2026-06-05 12:59:03 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.86 = $31,286.00) exceeds cap $19,392.35 (20% of equity $96,961.77) — minimum lot exceeds cap at current price.
+- 2026-06-05 13:16:27 [BP_ENCUMBRANCE] REJECTED EQIX BUY x39 -- unrounded_notional=$42,111.81 > 20% of equity=$97,038.77 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-05 13:16:37 [BP_ENCUMBRANCE] REJECTED QQQ BUY x72 -- unrounded_notional=$51,364.80 > 20% of equity=$97,038.77 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-05 13:16:46 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $313.04 = $31,304.00) exceeds cap $19,407.75 (20% of equity $97,038.77) — minimum lot exceeds cap at current price.
+- 2026-06-05 13:30:33 [BP_ENCUMBRANCE] REJECTED QQQ BUY x71 -- unrounded_notional=$50,481.00 > 20% of equity=$96,781.57 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+- 2026-06-05 13:30:34 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.86 = $31,286.00) exceeds cap $19,356.31 (20% of equity $96,781.57) — minimum lot exceeds cap at current price.
+- 2026-06-05 13:30:45 [BP_ENCUMBRANCE] REJECTED LLY BUY x21 -- unrounded_notional=$24,009.72 > 20% of equity=$96,781.57 requires hedge, but rounding to 100s yields 0 sh (< 100). Skipping.
+
+
+## 2026-06-05 16:00:15 ET | session=pre_close
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 73.2 | N | NOMINAL | - | score 7.00 within band |
+| XOVR | long | 2000 | 8.50 | 7.00 | BUY | 52.1 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-05 15:21:15 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T15:21:15.614633-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 15:24:01 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T15:24:01.202317-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 15:45:51 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T15:45:51.231004-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 17:19:01 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T17:19:01.456852-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 17:22:28 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T17:22:28.016575-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-05 20:11:25 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-05T20:11:25.745137-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-06 02:07:15 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-06T02:07:15.384146-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-06 14:03:19 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-06T14:03:19.041161+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-07 02:04:25 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-07T02:04:25.000900-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-07 14:03:22 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-07T14:03:22.516738+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 02:08:23 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T02:08:23.627066-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 02:09:46 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T02:09:46.699245-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+
+
+## 2026-06-08 09:30:07 ET | session=pre_open
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 73.2 | N | NOMINAL | - | score 7.00 within band |
+| XOVR | long | 2000 | 8.50 | 7.00 | BUY | 52.1 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-08 14:03:22 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T14:03:22.725229+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 09:05:52 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $311.97 = $31,197.00) exceeds cap $19,406.74 (20% of equity $97,033.71) — minimum lot exceeds cap at current price.
+- 2026-06-08 14:06:04 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T14:06:04.324152+00:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 09:16:25 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.87 = $31,287.00) exceeds cap $19,302.78 (20% of equity $96,513.91) — minimum lot exceeds cap at current price.
+- 2026-06-08 09:25:49 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $311.64 = $31,164.00) exceeds cap $19,276.13 (20% of equity $96,380.67) — minimum lot exceeds cap at current price.
+
+
+## 2026-06-08 10:30:11 ET | session=at_open
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 71.7 | N | NOMINAL | - | score 7.00 within band |
+| BAC | long | 700 | 8.50 | 7.50 | BUY | 30.4 | N | NOMINAL | - | score 7.50 within band |
+| GLD | short | 1 | — | 0.00 | NONE | 27.4 | N | NOMINAL | - | scorer returned no signal |
+| XOVR | long | 2000 | 8.50 | 7.00 | BUY | 51.0 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-08 09:35:09 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $311.99 = $31,199.00) exceeds cap $19,331.67 (20% of equity $96,658.36) — minimum lot exceeds cap at current price.
+- 2026-06-08 09:43:43 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $311.83 = $31,183.00) exceeds cap $19,252.96 (20% of equity $96,264.82) — minimum lot exceeds cap at current price.
+- 2026-06-08 09:54:44 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.36 = $31,236.00) exceeds cap $19,035.23 (20% of equity $95,176.14) — minimum lot exceeds cap at current price.
+- 2026-06-08 10:11:18 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $313.41 = $31,341.00) exceeds cap $19,084.31 (20% of equity $95,421.53) — minimum lot exceeds cap at current price.
+- 2026-06-08 10:27:51 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.71 = $31,271.00) exceeds cap $19,030.60 (20% of equity $95,153.01) — minimum lot exceeds cap at current price.
+- 2026-06-08 10:44:16 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.82 = $31,282.00) exceeds cap $18,992.44 (20% of equity $94,962.19) — minimum lot exceeds cap at current price.
+- 2026-06-08 11:01:02 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.45 = $31,245.00) exceeds cap $18,985.68 (20% of equity $94,928.42) — minimum lot exceeds cap at current price.
+- 2026-06-08 11:18:30 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.62 = $31,262.00) exceeds cap $18,979.42 (20% of equity $94,897.11) — minimum lot exceeds cap at current price.
+- 2026-06-08 11:29:46 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.57 = $31,257.00) exceeds cap $18,995.02 (20% of equity $94,975.12) — minimum lot exceeds cap at current price.
+- 2026-06-08 11:46:23 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.56 = $31,256.00) exceeds cap $18,969.31 (20% of equity $94,846.54) — minimum lot exceeds cap at current price.
+- 2026-06-08 12:03:52 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.04 = $31,204.00) exceeds cap $18,990.15 (20% of equity $94,950.74) — minimum lot exceeds cap at current price.
+- 2026-06-08 12:18:49 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $311.89 = $31,189.00) exceeds cap $18,966.38 (20% of equity $94,831.91) — minimum lot exceeds cap at current price.
+
+
+## 2026-06-08 13:30:12 ET | session=midday
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 71.7 | N | NOMINAL | - | score 7.00 within band |
+| BAC | long | 700 | 8.50 | 7.50 | BUY | 30.4 | N | NOMINAL | - | score 7.50 within band |
+| GLD | short | 1 | — | 0.00 | NONE | 27.4 | N | NOMINAL | - | scorer returned no signal |
+| XOVR | long | 2000 | 8.50 | 7.00 | BUY | 51.0 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-08 12:35:17 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $311.65 = $31,165.00) exceeds cap $18,940.33 (20% of equity $94,701.67) — minimum lot exceeds cap at current price.
+- 2026-06-08 12:51:57 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.25 = $31,225.00) exceeds cap $18,927.40 (20% of equity $94,637.02) — minimum lot exceeds cap at current price.
+- 2026-06-08 13:01:08 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.11 = $31,211.00) exceeds cap $18,908.12 (20% of equity $94,540.61) — minimum lot exceeds cap at current price.
+- 2026-06-08 13:18:27 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.58 = $31,258.00) exceeds cap $18,912.31 (20% of equity $94,561.54) — minimum lot exceeds cap at current price.
+- 2026-06-08 13:34:59 [BP_ENCUMBRANCE] CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $312.83 = $31,283.00) exceeds cap $18,921.98 (20% of equity $94,609.91) — minimum lot exceeds cap at current price.
+
+
+## 2026-06-08 16:00:06 ET | session=pre_close
+
+| symbol | side | qty | entry_score | curr_score | dir | ADX | EMA_rev | action | fill_status | reason |
+|---|---|---:|---:|---:|---|---:|:---:|---|---|---|
+| AAPL | long | 100 | 8.50 | 7.00 | BUY | 69.8 | N | NOMINAL | - | score 7.00 within band |
+| BAC | long | 700 | 8.50 | 5.50 | BUY | 30.4 | N | SCORE_DEGRADING | HEDGE_PLACED contract=BAC strike=29.5 expiry=2026-09-18 | score dropped 3.00 from entry (>= 2.0) |
+| GLD | short | 1 | — | 0.00 | NONE | 27.4 | N | NOMINAL | - | scorer returned no signal |
+| XOVR | long | 2000 | 8.50 | 7.00 | BUY | 51.0 | N | NOMINAL | - | score 7.00 within band |
+- 2026-06-08 19:06:40 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T19:06:40.840849-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 20:35:50 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T20:35:50.178714-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 20:46:16 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T20:46:16.527947-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 20:50:11 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T20:50:11.156294-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 20:50:33 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T20:50:33.372781-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 20:51:44 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T20:51:44.797671-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.
+- 2026-06-08 20:54:16 [BP_ENCUMBRANCE] CRITICAL: hedge-release completeness check failed for DDOG. active_hedges.json still has entry: {'symbol': 'DDOG260918P00070000', 'qty': 2, 'opened_at': '2026-06-08T20:54:16.276590-05:00', 'reason': 'concentration_guard'}. Running close_worthless_options sweep as cleanup.

@@ -4,14 +4,14 @@
 
 $ErrorActionPreference = "Stop"
 
-# ── Resolve paths ─────────────────────────────────────────────────────────────
-$Root       = Split-Path -Parent $PSScriptRoot   # BattureBot/ root
+# Resolve paths
+$Root       = Split-Path -Parent $PSScriptRoot
 $Dashboard  = Join-Path $Root "dashboard"
 $ServerPy   = Join-Path $Dashboard "widget_server.py"
 $HtmlFile   = Join-Path $Dashboard "batture_widget.html"
 $Port       = 7731
 
-# ── Sanity checks ─────────────────────────────────────────────────────────────
+# Sanity checks
 if (-not (Test-Path $ServerPy)) {
     Write-Error "widget_server.py not found at: $ServerPy"
     exit 1
@@ -21,7 +21,7 @@ if (-not (Test-Path $HtmlFile)) {
     exit 1
 }
 
-# ── Find python ───────────────────────────────────────────────────────────────
+# Find python
 $Python = $null
 foreach ($candidate in @("python", "python3", "py")) {
     try {
@@ -34,7 +34,7 @@ if (-not $Python) {
     exit 1
 }
 
-# ── Kill any previous server on the same port ─────────────────────────────────
+# Kill any previous server on the same port
 $existing = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
 if ($existing) {
     Write-Host "[launcher] Killing existing process on port $Port..."
@@ -44,7 +44,7 @@ if ($existing) {
     Start-Sleep -Milliseconds 500
 }
 
-# ── Launch server in background ───────────────────────────────────────────────
+# Launch server in background
 Write-Host "[launcher] Starting widget_server.py from $Root ..."
 $serverArgs = @("-u", $ServerPy)
 $proc = Start-Process -FilePath $Python `
@@ -55,7 +55,7 @@ $proc = Start-Process -FilePath $Python `
 
 Write-Host "[launcher] Server PID: $($proc.Id)"
 
-# ── Wait for server to be ready (up to 6s) ────────────────────────────────────
+# Wait for server to be ready (up to 6s)
 $ready = $false
 for ($i = 0; $i -lt 12; $i++) {
     Start-Sleep -Milliseconds 500
@@ -66,10 +66,10 @@ for ($i = 0; $i -lt 12; $i++) {
 }
 
 if (-not $ready) {
-    Write-Warning "[launcher] Server did not respond in time. Opening browser anyway — try refreshing in a moment."
+    Write-Warning "[launcher] Server did not respond in time. Opening browser anyway - try refreshing in a moment."
 }
 
-# ── Open HTML in default browser ──────────────────────────────────────────────
+# Open HTML in default browser
 Write-Host "[launcher] Opening $HtmlFile ..."
 Start-Process $HtmlFile
 

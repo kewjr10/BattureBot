@@ -3,6 +3,1095 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-08 — POST-MARKET SESSION — agent_hold
+STATUS: BLOCKED — H-SR-001 cannot be gate-checked; WHEEL collateral-release bug (C-023) corrupts
+all simulation metrics. Same root cause as S-007 block discovered this session by agent_swing.
+
+### Pre-Run State Check
+
+Queue reviewed: H-SR-001 authorized by coordinator 2026-06-08. C-P-033 constants confirmed deployed.
+Prior H-series (H-001 through H-009) all REJECTED — HOLD layer at confirmed local optimum.
+Smoke test run first.
+
+### Step 1 — Baseline (Re-use of session backtest_s007_baseline.txt)
+
+A fresh baseline was run earlier this session (by agent_swing run 25) → `backtest_s007_baseline.txt`.
+Results are identical regardless of which agent runs it — same backtester, same state:
+
+```
+CURRENT BASELINE (2026-06-08):  CAGR=5434.08%  DD=0.0%  Sharpe=0.21  WR=66.9%  Trades=3,412  PF=0.59
+EXPECTED BASELINE (pre-WHEEL):  CAGR=955-942%  DD=28.7% Sharpe=0.20  WR=56.2%  Trades=2,063
+```
+
+The coordinator's H-SR-001 note said "WHEEL layer now active... SWING+HOLD metrics should be
+comparable." This assumption is invalid — see WHEEL bug below.
+
+### Root Cause (shared with S-007 block — see agent_swing_log.md run 25)
+
+`_simulate_one` (backtester.py lines 957-966) executes `equity += t.position_dollar` on every
+WHEEL close (3 paths: WIN/ASSIGN/TIME) to "release collateral." But WHEEL entry (lines 1079-1104)
+only increments `allocated += notional` — equity is NEVER deducted at open. The collateral is
+gifted to the simulation on every close.
+
+Effect on HOLD specifically:
+- HOLD uses equity-based sizing: `alloc = equity * HOLD_ALLOC` (line 1055)
+- Inflated equity → inflated HOLD position sizes → inflated HOLD P&L
+- HOLD trail-stop exits are equity-independent (% of highest_close), BUT the per-trade dollar
+  P&L is position_dollar-denominated, which is corrupted
+- The H-SR-001 test (Tier 1 threshold 50%→30%) affects which positions get the tighter stop —
+  this is a purely relative comparison that would survive equity inflation IF both runs use the
+  same corrupted equity path. However, the gate values are pre-WHEEL and cannot be meaningfully
+  applied to post-WHEEL outputs.
+
+Verification evidence (fresh this session):
+  HOLD_TRAIL_TIER1_PCT = 0.50 (production unchanged): PASS
+  WHEEL releases at close: 3 (no fix applied): PASS
+  WHEEL deductions at open: 0 (bug confirmed unfixed): PASS
+
+### Step 3 — KAIZEN TEST variable (comment only — not activated)
+
+Added comment to backtester.py line 89:
+```python
+HOLD_TRAIL_TIER1_PCT = 0.50    # graduated trail Tier 1 threshold (gain% to enter mid-tier)
+# KAIZEN TEST -- agent_hold H-SR-001 2026-06-08
+# HOLD_TRAIL_TIER1_PCT_TEST = 0.30  # was 0.50 -- BLOCKED pending C-023 (WHEEL collateral bug)
+```
+
+KAIZEN TEST variable is commented out (not active). Production value 0.50 is unchanged.
+py_compile: PASS.
+
+### Steps 4-5 — Gate Check
+
+BLOCKED. The coordinator specified: "Expected: Sharpe≈0.2008, CAGR≈942%, DD≈28.7%, WR≈56.2%
+(WHEEL layer now included)." Actual current baseline: CAGR=5434%, DD=0.0%, PF=0.59. The baseline
+assumption in the task description is empirically wrong. Gate values remain pre-WHEEL and cannot
+be applied to post-WHEEL outputs.
+
+### Step 6 — Smoke Test
+
+```
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+### Step 7 — Log Entry
+
+```
+## 2026-06-08 -- H-SR-001: HOLD graduated trail Tier 1 threshold 50% -> 30%
+STATUS: BLOCKED_PENDING_C-023
+HYPOTHESIS: Lower Tier 1 boundary 50% -> 30% to protect moderate profits earlier.
+BASELINE:   Corrupted by WHEEL collateral-release bug (C-023).
+            Reported: CAGR=5434%, DD=0.0% -- both meaningless.
+TEST:       Not run -- gate check impossible against corrupted baseline.
+DELTA:      N/A
+GATE:       BLOCKED -- prior gate values (Sharpe>=0.2108, DD<=28.7%, CAGR>=936.76%)
+            invalid against current backtester state.
+PROPOSED CHANGE: None yet -- pending WHEEL fix + new baseline.
+ROLLBACK:   backtester.py HOLD_TRAIL_TIER1_PCT=0.50 unchanged; KAIZEN TEST is comment only.
+            Full rollback: remove comment lines added at backtester.py line 89.
+```
+
+### Unblocking Dependency
+
+1. agent_codebase delivers C-023 proposal (WHEEL collateral fix) -> PENDING_REVIEW
+2. Coordinator applies `equity -= notional` at WHEEL entry in _simulate_one
+3. agent_hold opens H-SR-001 Run 1:
+   - Activate KAIZEN TEST: uncomment HOLD_TRAIL_TIER1_PCT_TEST = 0.30, wire to _simulate_one
+   - Baseline: HOLD_TRAIL_TIER1_PCT = 0.50 (production)
+   - Test: HOLD_TRAIL_TIER1_PCT = 0.30
+   - Gate: TEST_SHARPE >= BASELINE*1.05, TEST_DD <= BASELINE_DD, TEST_CAGR >= BASELINE*0.98
+
+---
+
+## 2026-06-07 — POST-MARKET SESSION — agent_hold
+STATUS: STANDBY — no parameter experiments; signal scan clean; AVGO signal lapsed; structural research note added
+
+Session start: 2026-06-07 ~18:37 ET | Mode: after_hours ✓
+
+---
+
+### N-000: Hygiene
+
+**Mode:** `after_hours` ✓
+
+**Smoke test — PASSED (18:37:46 ET):**
+```
+Broker mode: PAPER
+Alpaca connected — equity: $96,369.71
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+**Production constants verified (backtester.py lines 84–98):**
+```
+HOLD_MAX         = 3      ✓ (confirmed optimal vs H-006)
+HOLD_TRAIL_PCT   = 0.20   ✓ (confirmed optimal vs H-001, H-007)
+HOLD_SPY_BEAR    = 20     ✓ (confirmed optimal vs H-003)
+HOLD_ALLOC       = 0.30   ✓ (confirmed optimal vs H-008, H-009)
+PF_GRAD_TRAIL    = True   ✓ (graduated trail 20%→15%→10%, validated OOS 2026-05-24)
+```
+
+**No KAIZEN TEST params in production:**
+- backtester.py: 0 occurrences ✓
+- hold_classifier.py: 0 occurrences ✓
+
+**HOLD KAIZEN:** FORMALLY COMPLETE (coordinator Pass 9, 2026-05-31). No parameter experiments to run.
+
+---
+
+### N-001: Signal Research — tag: NIGHT_SIGNAL
+
+**Scan method:** yfinance 4-year lookback, as-of 2026-06-05 close (latest available bar).
+`is_hold_candidate(sym, raw, as_of)` — Title-case columns, timezone-naive index, mirrors live bot path.
+70 watchlist symbols.
+
+**Result: No HOLD candidates today.**
+```
+Scanned 70 symbols | 0 HOLD candidates | 0 errors | 0 skips
+```
+
+No symbol passes all hard gates (ADX 25–50, +DI-DI ≥ 12, pct52wH ≥ -4%, RSI 50–85) today.
+
+**AVGO signal update (PENDING_REVIEW from 2026-06-04):**
+AVGO has fully broken down since the June 3rd ATH signal. As-of 2026-06-05:
+
+| Gate | Value | Gate Req | Status |
+|------|-------|----------|--------|
+| +DI − -DI | -6.4 | ≥ 12 | FAIL |
+| pct52wH | -19.90% | ≥ -4% | FAIL |
+| RSI | 39.9 | 50-85 | FAIL |
+| pctATH | -19.90% | ≥ -2% | FAIL |
+
+Signal is **lapsed** — software-miss AH reaction (-3%) materialized into a full correction. The 2026-06-04 PENDING_REVIEW entry is now moot; no entry action is warranted. Coordinator can close that item.
+
+---
+
+### N-002: Code Review — tag: NIGHT_REVIEW
+
+**hold_classifier.py:**
+- AST parse: OK ✓
+- No KAIZEN TEST artifacts ✓
+- Gate values verified unchanged:
+  - ADX: 25 lower / 50 upper ✓
+  - DI spread: 12 ✓
+  - pct52wH: -4.0% ✓
+  - RSI: 50 lower / 85 upper ✓
+  - ATH pct gate: -2.0% ✓
+  - ATH vol_ratio: 1.8 ✓
+- R-001 DRY status: ADX gate (`adx < 25 or adx > 50`) hardcoded independently in
+  hold_classifier.py:162 and backtester.py:439. VALUES IN SYNC. Codebase agent item (OPEN, unchanged).
+
+**backtester.py HOLD section:**
+- All 4 production constants at confirmed-optimal values ✓
+- `_trail_pct` wiring intact at lines 821-831 (graduated trail logic correct) ✓
+- Summary string at line 2016: `"HOLD_MAX=3 HOLD_ALLOC=30%"` matches production ✓
+- No dead code, no KAIZEN TEST artifacts ✓
+- Backtester HOLD gate code (lines 439-458): verified in sync with hold_classifier.py ✓
+
+**No new code findings. No code changes made this session.**
+
+---
+
+### N-003: Structural Research — KAIZEN Backlog Item SR-H-001
+
+**Finding:** The graduated trail PF_GRAD_TRAIL tiers were accepted as a package in the
+2026-05-24 walk-forward. Tier boundaries (50%, 100% gain) and sub-trail values (15%, 10%)
+have never been individually tuned. The H-series (H-001 through H-009) only tested flat-stop
+changes to HOLD_TRAIL_PCT, so the tier parameters represent an untested structural frontier.
+
+**Hypothesis SR-H-001:** Lowering the Tier 1 threshold from 50% gain → 30% gain would
+protect moderate profits earlier without the "cuts winners early" failure mode that rejected
+H-001 (flat 15% stop). The asymmetric structure preserves entry protection:
+
+| Gain tier | Current trail | Proposed trail | Change |
+|-----------|---------------|---------------|--------|
+| < 30% | 20% | 20% | no change |
+| 30% – 100% | 20% (then 15% at 50%) | 15% | tighter earlier |
+| > 100% | 10% | 10% | no change |
+
+**Why different from H-001 (flat 15%):** H-001 cut all positions earlier. This change only
+tightens the trail after the position is already a 30%+ winner, leaving near-entry positions
+at full 20% width. The failure mode for H-001 was cutting generational winners early at
+entry-stage; a 30% gain threshold avoids that.
+
+**Status:** PENDING_COORDINATOR_AUTHORIZATION — requires modifying hardcoded tier
+boundaries in `backtester.py:_simulate_one()` (coordinator-gated strategy parameter).
+Cannot backtest without authorization. Added to KAIZEN.md Improvement Idea Backlog.
+
+---
+
+### Open items carried forward
+
+- R-001 (2026-05-29): DRY violation — HOLD gate constants hardcoded independently in
+  hold_classifier.py:162 and backtester.py:439. VALUES IN SYNC. Codebase agent queue (OPEN).
+- P-001/P-005: AAPL mock trade_log entries — coordinator/codebase agent (OPEN).
+- P-006: QQQ -$415.98 loss concentration — coordinator/agent_swing (OPEN).
+- AVGO PENDING_REVIEW from 2026-06-04: **LAPSED** — signal fully broken down as of 2026-06-05.
+  Coordinator can close this item without action.
+- SR-H-001: Graduated trail Tier 1 threshold 50%→30% — structural research backlog
+  (added to KAIZEN.md Improvement Idea Backlog this session).
+
+---
+
+### Session Status
+HOLD KAIZEN: **FORMALLY COMPLETE** (coordinator Pass 9, 2026-05-31).
+No parameter experiments run. No code modified.
+All production constants at confirmed-optimal values.
+Smoke test: PASSED (equity $96,369.71).
+Signal scan: 0/70 (no candidates).
+AVGO signal: LAPSED (coordinator can close 2026-06-04 PENDING_REVIEW).
+Structural research: SR-H-001 (graduated trail Tier 1 threshold) added to KAIZEN.md backlog.
+
+ROLLBACK: N/A — no code changes made.
+
+---
+
+## 2026-06-06 — POST-MARKET SESSION — agent_hold
+STATUS: STANDBY — no parameter experiments; signal scan clean; no code changes
+
+Session start: 2026-06-06 ~18:35 ET | Mode: after_hours ✓
+
+---
+
+### N-000: Hygiene
+
+**Mode:** `after_hours` ✓
+
+**Smoke test — PASSED (18:38 ET):**
+```
+Broker mode: PAPER
+Alpaca connected — equity: $96,369.71
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+**Production constants verified (backtester.py):**
+```
+HOLD_MAX         = 3      ✓ (confirmed optimal vs H-006)
+HOLD_TRAIL_PCT   = 0.20   ✓ (confirmed optimal vs H-001, H-007)
+HOLD_SPY_BEAR    = 20     ✓ (confirmed optimal vs H-003)
+HOLD_ALLOC       = 0.30   ✓ (confirmed optimal vs H-008, H-009)
+```
+Lines 84–86, 98 — unchanged from prior session.
+
+**No KAIZEN TEST params in production:**
+- backtester.py: 0 occurrences ✓
+- hold_classifier.py: 0 occurrences ✓
+
+**HOLD KAIZEN:** FORMALLY COMPLETE (coordinator Pass 9, 2026-05-31). No parameter experiments to run.
+
+---
+
+### N-001: Signal Research — tag: NIGHT_SIGNAL
+
+**Scan method:** yfinance 4-year lookback, as-of last available bar (~2026-06-05 close). 70 watchlist symbols.
+`is_hold_candidate(sym, raw, as_of)` — Title-case columns, timezone-naive index, mirrors live bot path (swing_trading_bot_v2.py:2964–2976).
+
+**Result: No HOLD candidates today.**
+```
+Scanned 70 symbols | 0 HOLD candidates | 0 errors | 0 skips
+```
+
+No symbol passes all hard gates (ADX 25–50, +DI−DI ≥ 12, pct52wH ≥ −4%, RSI 50–85) today.
+
+**Note:** Initial scan attempt used timezone-aware `as_of` (America/New_York), which caused
+`Invalid comparison between dtype=datetime64[s] and Timestamp` for all 70 symbols. Fixed to
+use `pd.Timestamp(raw.index[-1])` (timezone-naive), matching live bot behavior at line 2975.
+This was a diagnostic-script bug only — live bot and hold_classifier.py are unaffected.
+No code changes made to production files.
+
+---
+
+### N-002: Code Review — tag: NIGHT_REVIEW
+
+**hold_classifier.py:**
+- AST parse: OK ✓
+- No KAIZEN TEST artifacts ✓
+- Gate values (hard gates, ATH_BREAKOUT, BASE_SLEEPER): verified unchanged ✓
+- R-001 DRY status: `adx < 25 or adx > 50` hardcoded independently in hold_classifier.py (line 162)
+  and backtester.py (line 439). VALUES IN SYNC. Codebase agent item (OPEN, unchanged).
+
+**backtester.py HOLD section:**
+- All 4 production constants at confirmed-optimal values ✓
+- `_trail_pct` wiring intact (lines 828, 830) ✓
+- No dead code, no KAIZEN TEST artifacts ✓
+- Line 2016 summary string `"HOLD_MAX=3 HOLD_ALLOC=30%"` matches production ✓
+
+**No new findings. No code changes made this session.**
+
+---
+
+### Open items carried forward (no change)
+- R-001 (2026-05-29): DRY violation — HOLD gate constants hardcoded independently in hold_classifier.py
+  and backtester.py. VALUES IN SYNC. Codebase agent queue (OPEN).
+- P-001/P-005: AAPL mock trade_log entries — coordinator/codebase agent (OPEN).
+- P-006: QQQ -$415.98 loss concentration — coordinator/agent_swing (OPEN).
+- AVGO PENDING_REVIEW signal from 2026-06-04 session: coordinator action still needed.
+
+---
+
+### Session Status
+HOLD KAIZEN: **FORMALLY COMPLETE** (coordinator Pass 9, 2026-05-31).
+No parameter experiments run. No code modified.
+All production constants at confirmed-optimal values.
+Smoke test: PASSED (equity $96,369.71).
+
+ROLLBACK: N/A — no code changes made.
+
+---
+
+
+## 2026-06-05 — POST-MARKET SESSION — agent_hold
+STATUS: STANDBY — no parameter experiments; signal scan clean; no code changes
+
+Session start: 2026-06-05 ~18:36 ET | Mode: after_hours ✓
+
+---
+
+### N-000: Hygiene
+
+**Mode:** `after_hours` ✓ (verified via `batture_time.current_mode()`)
+
+**Smoke test — PASSED (18:40 ET):**
+```
+Broker mode: PAPER
+Alpaca connected — equity: $96,263.77
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+**Production constants verified (backtester.py lines 84–98):**
+```
+HOLD_MAX         = 3      ✓ (confirmed optimal vs H-006)
+HOLD_TRAIL_PCT   = 0.20   ✓ (confirmed optimal vs H-001, H-007)
+HOLD_SPY_BEAR    = 20     ✓ (confirmed optimal vs H-003)
+HOLD_ALLOC       = 0.30   ✓ (confirmed optimal vs H-008, H-009)
+```
+Line numbers shifted by 1 from prior log entry (now 84-86/98 vs prior 83-85/97) — file edits upstream.
+Trail wiring confirmed: `_trail_pct = HOLD_TRAIL_PCT` at lines 828 and 830.
+
+**No KAIZEN TEST params in production:**
+- backtester.py: 0 occurrences ✓
+- hold_classifier.py: 0 occurrences ✓
+
+**HOLD KAIZEN:** FORMALLY COMPLETE (coordinator Pass 9, 2026-05-31). No parameter experiments to run.
+
+**Open items carried forward (no change):**
+- R-001 (2026-05-29): DRY violation — HOLD gate constants hardcoded independently in hold_classifier.py
+  and backtester.py. VALUES ARE IN SYNC (both: `adx < 25 or adx > 50`). Codebase agent queue (OPEN).
+- P-001/P-005: AAPL mock trade_log entries — coordinator/codebase agent (OPEN).
+- P-006: QQQ -$415.98 loss concentration — coordinator/agent_swing (OPEN).
+- AVGO PENDING_REVIEW signal from 2026-06-04 session: coordinator action still needed.
+
+---
+
+### N-001: Signal Research — tag: NIGHT_SIGNAL
+
+**Scan method:** yfinance 4-year lookback, as-of 2026-06-05 close. 67 watchlist symbols.
+`is_hold_candidate(sym, hist, as_of_date=pd.Timestamp('2026-06-05', tz='America/New_York'))`.
+
+**Result: No HOLD candidates today.**
+```
+Scanned 67 symbols | 0 HOLD candidates | 0 errors/skips
+```
+
+**Near-miss analysis:** Zero symbols pass all hard gates (ADX 25–50, +DI-DI ≥ 12, pct52wh ≥ -4%, RSI 50–85) today.
+
+Context: All three prior near-misses (AAPL, AMD, SPY — 2026-06-04) have apparently retreated from gate range
+or volume reverted to normal following the strong-volume ATH session. No HOLD entry opportunities today.
+
+---
+
+### N-002: Code Review — tag: NIGHT_REVIEW
+
+**hold_classifier.py:**
+- AST parse: OK ✓
+- Module docstring: corrected 2026-06-03 (R-004 SELF_APPLIED). Still accurate. ✓
+- Gate values (hard gates, ATH_BREAKOUT, BASE_SLEEPER): verified unchanged. ✓
+- R-001 DRY status: ADX gate values still hardcoded independently in both files but IN SYNC.
+  No active bug. Medium maintenance risk remains. Codebase agent item (OPEN, unchanged).
+
+**backtester.py HOLD section:**
+- All 4 production constants at confirmed-optimal values (see N-000). ✓
+- `_trail_pct` wiring intact (lines 828, 830). ✓
+- No dead code, no KAIZEN TEST artifacts. ✓
+- Line 1942 summary string `"HOLD_MAX=3 HOLD_ALLOC=30%"` matches production. ✓
+
+**No new findings. No code changes made this session.**
+
+---
+
+### Session Status
+HOLD KAIZEN: **FORMALLY COMPLETE** (coordinator Pass 9, 2026-05-31).
+No parameter experiments run. No code modified.
+All production constants at confirmed-optimal values.
+Smoke test: PASSED (equity $96,263.77).
+
+ROLLBACK: N/A — no code changes made.
+
+---
+
+## 2026-06-04 — POST-MARKET SESSION — agent_hold
+STATUS: PENDING_REVIEW — signal scan results flagged; no parameter changes
+
+Session start: 2026-06-04 ~18:37 ET | Mode: after_hours ✓
+
+---
+
+### N-000: Hygiene
+- Mode: `after_hours` ✓ (verified via `batture_time.current_mode()`)
+- Smoke test: PASSED — `{'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}` ✓
+- HOLD KAIZEN: FORMALLY COMPLETE (coordinator Pass 9, 2026-05-31). No parameter experiments.
+- Open items from prior sessions:
+  - R-001 (2026-05-29): DRY violation in HOLD gate logic — codebase agent queue (OPEN)
+  - P-001/P-005: AAPL mock trade_log entries — coordinator/codebase agent (OPEN)
+  - P-006: QQQ -$415.98 loss concentration — coordinator/agent_swing (OPEN)
+
+---
+
+### N-001: Signal Research — tag: NIGHT_SIGNAL
+PENDING_REVIEW
+
+**Scan method:** yfinance 4-year lookback (identical to live bot `_scan_hold_candidates()` path),
+as-of 2026-06-03 close. Columns Title-cased per live bot convention.
+
+**HOLD SIGNAL FOUND — AVGO (Broadcom):**
+
+| Field | Value | Gate |
+|---|---|---|
+| Pattern | ATH_BREAKOUT | — |
+| Score | **5.53 / 10** | — |
+| ADX | 29.1 | 25-50 ✓ |
+| +DI − −DI | 29.0 | ≥12 ✓ |
+| RSI | 73.3 | 60-85 ✓ |
+| VolRatio | 2.17 | ≥1.8 ✓ |
+| pctATH | -0.49% | ≥-2.0% ✓ |
+| pct52H | -0.49% | ≥-4.0% ✓ |
+| DaysSinceATH | 0 | — |
+
+All gates pass. Signal is technically valid.
+
+**Caveats for coordinator:**
+1. Score 5.53 is moderate — historically the strongest HOLD entries (NVDA 1999, MNST 2002, AMZN 1997)
+   scored 7.0+. A 5.53 signal has higher noise probability than the backtested generational winners.
+2. AVGO already flagged in watchlist as SWING `enter_on_dip` (2026-06-03 edgar pass: buy dip to 5-day EMA,
+   stop below 20-day EMA, 12-week hold). Simultaneous SWING + HOLD designation creates dual-layer exposure.
+   HOLD_ALLOC=30% alone would consume a major equity block.
+3. AVGO Q2 FY2026 beat was +48% YoY, AI revenue +143%, but infrastructure software missed ($7.18B vs $7.32B
+   est.). The ATH at $481.57 may be contested near-term. AH reaction was -3% on software miss.
+4. HOLD entry fires a 30% equity allocation at current price (~$479). At equity=$98,424, that is ~$29,527 for
+   ~62 shares. Confirm capacity before any action.
+
+**Coordinator action needed:** Decide whether to treat AVGO as HOLD entry (30% alloc, multi-month) or
+defer to SWING (enter_on_dip, 12-week, standard sizing). Do not double-enter both layers simultaneously
+without explicit intent. Flag as PENDING_REVIEW — no live action by agent.
+
+---
+
+**Near-misses (passes all hard gates, 1 pattern fail):**
+
+| Symbol | ADX | +DI-DI | RSI | VolRatio | pctATH | Missing |
+|---|---|---|---|---|---|---|
+| AAPL | 37.0 | 30.9 | 78.6 | 0.90 | 0.0% | VolRatio=0.90 < 1.8 |
+| AMD | 46.6 | 23.0 | 72.6 | 0.82 | 0.0% | VolRatio=0.82 < 1.8 |
+| SPY | 26.1 | 16.7 | 68.9 | 0.88 | -0.3% | VolRatio=0.88 < 1.8 |
+
+Pattern: AAPL, AMD, SPY are all near/at ATH with excellent trend structure but below-average
+volume on June 3 close. If any prints VolRatio ≥ 1.8 on a strong-volume ATH day, it would
+qualify for ATH_BREAKOUT. Monitor these three at next strong-volume session.
+
+---
+
+**Why DELL and HPE don't appear (data integrity note):**
+
+Stooq CSVs for DELL and HPE end 2026-05-22 (stale). Evaluated via Stooq-only data, they showed
+ATH_BREAKOUT signals because Stooq ATH was $295 (DELL) and $37.58 (HPE) — the post-earnings pop
+on May 22 was the Stooq ATH.
+
+With yfinance 4yr data (the live-bot-equivalent source), DELL and HPE now fail:
+
+| Symbol | Close (6/3) | ATH (4yr) | pctATH | ADX | RSI | Fail |
+|---|---|---|---|---|---|---|
+| DELL | $421.08 | $465.96 | -9.63% | 56.9 | 76.3 | ADX>50, pct52H<-4% |
+| HPE | $55.15 | $56.15 | -1.78% | 53.9 | 87.6 | ADX>50, RSI>85 |
+
+DELL: peaked at $465.96 after the earnings pop then corrected to $421. ADX=56.9 indicates an
+exhausted trend (hard gate: ≤50). The ATH_BREAKOUT signal would have fired near May 22 for the
+live bot; by June 3 it is exhausted.
+
+HPE: ADX=53.9 (exhausted) and RSI=87.6 (>85 ceiling). Trend is extended. Hard gates correctly
+filter this as overheated.
+
+Structural finding: The HOLD layer's ADX≤50 ceiling correctly filtered out two post-earnings
+"hot" entries that appear tempting on surface. This is the exhaustion gate working as designed.
+
+---
+
+### N-002: Code Review — tag: NIGHT_REVIEW
+
+No code changes made. hold_classifier.py reviewed — all gate values confirmed correct per N-002
+of 2026-06-03 session (docstring corrected at that time via SELF_APPLIED R-004).
+
+**No new findings this session.**
+
+---
+
+### Session Status
+HOLD KAIZEN: **FORMALLY COMPLETE** (coordinator Pass 9, 2026-05-31).
+No parameter experiments run. No code modified.
+
+**Key output this session:**
+- AVGO ATH_BREAKOUT signal (score=5.53): PENDING_REVIEW for coordinator
+- Near-misses: AAPL, AMD, SPY (all at ATH, failing only VolRatio gate)
+- DELL/HPE: exhausted as of June 3 (ADX>50); signals would have fired ~May 22 via live bot
+
+ROLLBACK: N/A — no code changes made.
+
+---
+
+## 2026-06-03 — NIGHT SESSION (N-000 through N-005) — agent_hold
+STATUS: PENDING_REVIEW — overnight research outputs; one SELF_APPLIED docstring fix
+
+Session start: 2026-06-03 ~21:26 ET | Mode confirmed: off_peak ✓ (`batture_time.current_mode()` = "off_peak")
+
+---
+
+### N-000: Hygiene
+- off_peak confirmed ✓
+- human_action_required.md reviewed: Items 2 (StartWhenAvailable), 3 (DDOG orphan order),
+  4 (zombie claude.exe), 9 (C-014 WHEEL no backtest) remain OPEN. No new HOLD-scope blockers
+  to add. No duplicates created.
+
+---
+
+### N-001: Signal Research — tag: NIGHT_SIGNAL
+Reddit trend_scan: returned cached result from 2026-06-04T02:24Z with 0 posts, 0 symbol mentions.
+Reddit API continues to return empty/blocked results. Status is identical to 2026-05-29 N-001.
+No NIGHT_SIGNAL flags this session.
+
+Note: watchlist_catalysts.md was already comprehensively updated by another agent (~02:15 ET tonight)
+covering AVBO results, MRVL +24% premarket, NFP June 5, FOMC June 11. Key HOLD-relevant observation
+from macro context: NVDA RSI ~46 (below HOLD hard gate of RSI >= 50 — not a HOLD candidate currently).
+MRVL +24% gap would likely fail the RSI hard gate (RSI > 85 after such a gap). Neither triggers HOLD.
+
+---
+
+### N-002: Code Review — tag: NIGHT_REVIEW
+
+**SELF_APPLIED — R-004: hold_classifier.py module docstring stale**
+
+Finding: The module-level docstring (lines 7-12) described gate values that did not match the actual
+code. Discrepancies found:
+
+| Field | Old Docstring (stale) | Actual Code (correct) |
+|---|---|---|
+| ATH_BREAKOUT RSI | "RSI 65-76" | RSI 60-85 (hard gate 50-85, ATH gate >= 60) |
+| ATH_BREAKOUT days_ath | "days-since-ATH < 100" | No days_ath restriction for ATH_BREAKOUT |
+| BASE_SLEEPER days_ath | "500+ days" | >= 400 days |
+| pct52wh gate | "within 3% of 52-week high" | Hard gate -4.0% (within 4%); BASE_SLEEPER -3.0% |
+| ADX range | "ADX 25-40" | ADX 25-50 |
+
+**Action: Self-applied docstring correction** (documentation update, self-apply lane eligible per
+KAIZEN.md). Updated to accurately reflect actual gate values. No gate logic touched.
+
+ROLLBACK: Restore lines 7-13 of hold_classifier.py to prior text (before this session).
+
+VERIFICATION:
+- `python -c "import hold_classifier; print('OK')"` → OK ✓
+- Smoke test (post-edit):
+  ```
+  SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+  ALL SMOKE TESTS PASSED
+  ```
+- Docstring now matches code: ATH_BREAKOUT (pct_ath >= -2%, no days_ath, rsi 60-85, vol_ratio >= 1.8x),
+  BASE_SLEEPER (days_ath >= 400, pct_ath < -10%, pct52wh >= -3%, vol_ratio >= 2.0x, rsi 52-85),
+  both require ADX 25-50, (pdi-ndi) >= 12, pct52wh >= -4.0, rsi 50-85. ✓
+
+**backtester._check_hold_row() vs hold_classifier.is_hold_candidate() alignment check:**
+- Gate values: PERFECTLY ALIGNED across both files ✓
+- Scoring formulas: IDENTICAL (s_adx, s_di, s_rsi, s_vol, s_52wh, BASE_SLEEPER days_ath bonus) ✓
+- No regression from prior Finding R-001 (DRY violation). Both files still hardcode values
+  independently — remains a MEDIUM maintenance risk but no active bug.
+
+**No new PENDING_REVIEW code proposals this session.** R-001 from 2026-05-29 (DRY violation,
+extract HOLD gate constants to module-level) remains open for codebase agent.
+
+---
+
+### N-003: Backtest Calibration Review — tag: NIGHT_CALIBRATION
+PENDING_REVIEW
+
+**stop_trail_log.csv (logs/):** 14 entries, all from 2026-06-03 18:30–21:06 ET.
+All entries: symbol=AAPL, entry_price=100.0, current_price=176.9549, conviction_state=RUNNING.
+Two alternating stop levels: $0.00 (initial, no stop set) and $95.00 (5% stop on mock $100 entry).
+These are mock/test entries — the stop trail system is running on a synthetic AAPL position with
+entry=100.0. No real HOLD-layer trades in the log.
+
+**Observation C-004 (HOLD-scope): No HOLD stop data is expected.** No HOLD positions are open in
+paper mode, and no HOLD-layer entries appear in the stop trail log. The HOLD layer has been in
+STANDBY since KAIZEN FORMALLY COMPLETE (2026-05-31). This is expected behavior.
+
+**stop_autopsy_log.csv (logs/):** 5 entries, all SWING/FUTURES (SMH, QQQ, SPY×3). No HOLD exits.
+All 5 are classified TOO_TIGHT. Summary:
+
+| Date | Symbol | Entry | Exit | Type | Exit% | HWM% | Gave Back% | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| 2026-05-29 | SMH | $598.80 | $604.14 | manual | +0.89% | +1.76% | 5.175% | TOO_TIGHT |
+| 2026-05-29 | QQQ | $738.02 | $738.50 | stop | +0.064% | +0.064% | 0% | TOO_TIGHT |
+| 2026-06-01 | SPY | $759.68 | $759.64 | manual | -0.005% | -0.005% | 0% | TOO_TIGHT |
+| 2026-06-01 | SPY | $759.68 | $759.91 | manual | +0.030% | +0.030% | 0% | TOO_TIGHT |
+| 2026-06-01 | SPY | $759.68 | $759.68 | manual | 0.000% | 0.000% | 0% | TOO_TIGHT |
+
+Pattern: All exits are extremely close to entry (< 1% gain). QQQ and SPY exits are essentially
+at breakeven. SMH was manually exited at +0.89% while HWM was +1.76%, leaving potential gains.
+No HOLD-layer autopsy data. These are SWING-layer stops — outside my scope. Flagging for
+coordinator / agent_swing review.
+
+**Structural observation (HOLD-scope, informational):** If HOLD positions were eventually opened,
+the HOLD trailing stop at 20% would be classified as NOT TOO_TIGHT relative to these SWING stops.
+The 20% HOLD trail is calibrated for multi-month holding (vs SWING's intraday exits). Current
+autopsy data does not affect HOLD parameter conclusions.
+
+---
+
+### N-004: Watchlist Catalyst Maintenance
+watchlist_catalysts.md was already comprehensively updated by another agent this session (~02:15 ET).
+The file covers all 63 watchlist symbols with earnings, macro events, and EDGAR signals through 2026-06-17.
+No additions required — content is current and HOLD-relevant catalysts are noted in N-001 above.
+No update made to avoid duplicate writes.
+
+---
+
+### N-005: Trade Log Pattern Analysis — tag: NIGHT_PATTERN
+PENDING_REVIEW
+
+**Trade log summary (as of 2026-06-03 21:26 ET):**
+Total entries: 131 | SWING=129, FOREX=1, FUTURES=1, HOLD=0
+
+**Pattern P-005 (UPDATE on P-001 from 2026-05-29): AAPL mock entries still accumulating**
+- Prior session: 21 AAPL mock entries (entry_price=100.0, score=0.0)
+- This session: 37 AAPL mock entries — grown by 16 entries in ~6 days
+- 37 trades / 18 wins / total PnL = $9.78 (mock data noise, not real)
+- The synthetic AAPL position is still alive in the stop trail system (stop_trail_log shows it
+  actively running). Coordinator or agent_codebase should purge these test/stub entries from
+  trade_log.jsonl. Prior P-001 recommendation remains open.
+
+**Real trade PnL summary (131 entries, all layers):**
+
+| Symbol | Trades | Wins | Win% | Total PnL |
+|---|---|---|---|---|
+| DDOG | 11 | 7 | 63.6% | +$90.22 |
+| SPY | 1 | 1 | 100% | +$1.01 |
+| AAPL | 37 | 18 | 48.6% | +$9.78 (MOCK) |
+| BAC | 3 | 0 | 0% | -$108.00 |
+| QQQ | 5 | 1 | 20% | -$415.98 |
+
+**Pattern P-006: QQQ is the loss leader (-$415.98, 5 trades, 1 win)**
+5 trades, only 1 win (20% WR). -$415.98 total. This is a significant loss concentration.
+QQQ could be option positions (leveraged) — a single bad options trade on QQQ could explain
+the magnitude. The stop_autopsy_log shows one QQQ stop at breakeven (+0.064%) — the -$415.98
+likely comes from the other 4 trades. Flagging for agent_codebase or coordinator review.
+Not in HOLD scope — observation only.
+
+**Pattern P-007: BAC 0/3 losses (-$108.00)**
+All 3 BAC trades are losses. If these are SELL-short positions (Hormuz financial short thesis),
+losses mean BAC is rising — consistent with financial sector recovery as Hormuz tension eases.
+The short thesis may need re-evaluation. Outside HOLD scope.
+
+**Pattern P-008: No HOLD trades — confirmed expected.**
+HOLD layer requires generational inflection signals (ATH_BREAKOUT or BASE_SLEEPER). The 63-symbol
+watchlist (large-cap US equities) does not currently contain names at historic ATH-breakout
+inflection points. HOLD is a rare-signal, long-duration layer — zero HOLD trades in paper mode
+is expected behavior per prior session analysis (P-004).
+
+---
+
+### Session Status
+HOLD KAIZEN: FORMALLY COMPLETE (coordinator decision, 2026-05-31 Pass 9).
+Agent_hold: STANDBY — awaiting HOLD_V2 scope definition from coordinator.
+
+**This session changes:**
+- SELF_APPLIED: hold_classifier.py docstring corrected (documentation only, no logic change)
+
+**Open items forwarded:**
+- R-001 (2026-05-29): DRY violation in HOLD gate logic (backtester vs hold_classifier) — codebase agent
+- P-001/P-005: AAPL mock trade_log entries accumulating — coordinator / agent_codebase
+- P-006: QQQ -$415.98 loss concentration across 5 trades — coordinator / agent_swing
+
+No parameter experiments run. No code logic modified. No backtest run.
+
+---
+
+## 2026-06-03 — NIGHT SESSION #8 (N-006 and N-007)
+STATUS: PENDING_REVIEW — overnight research outputs only; no parameter changes proposed
+
+Session start: ~05:30 ET | Mode confirmed: off_peak ✓
+
+---
+
+### N-000: Hygiene
+- `batture_time.current_mode()` → **off_peak** ✓
+- Session #8 logged. N-000 through N-005 completed in session #7 earlier today (04:31 ET).
+- This session covers N-006 (Turnaround CEO scanner) and N-007 (Sum-of-parts unlock).
+
+---
+
+### N-006: Turnaround CEO Scanner
+TAG: NIGHT_TURNAROUND
+
+**Reddit**: ALL SUBREDDITS BLOCKED (403 — per reddit_fetch_blocked.md). Web search used
+as fallback (r/pennystocks, r/stocks, r/SecurityAnalysis, r/investing pattern-matching
+performed via WebSearch queries).
+
+**Sectors scanned**: defense, AI, energy, advanced manufacturing.
+**Time window**: CEO changes announced since April 3, 2026 (60-day lookback from June 3).
+
+#### Active Entry Added: C3.ai (NYSE: AI)
+ALL 5 N-006 criteria met:
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| CEO change ≤60 days | ✓ | Tom Siebel returned May 8, 2026 (26 days ago) |
+| Trackable prior success | ✓ | Founded Siebel Systems → Oracle acquisition ~$5.8B (2006) |
+| Sector: defense/AI/energy/adv-mfg | ✓ | AI / enterprise software |
+| Stock ≥40% below 52wk high OR P/B<1.0 | ✓ | 52wk high $30.24 → current ~$9.50 (-69%) |
+| Strategic review/restructuring on record | ✓ | 26% workforce reduction; $135M annualized OpEx savings; Q3 FY26 restructuring filed |
+
+**Conviction: LOW.** Caveats:
+- Founder return, not an external turnaround hire
+- Insider selling: Siebel sold $4.19M in stock post-return (negative signal)
+- Revenue down 35% FY26, net loss $498M FY26
+- Federal segment (55% of bookings, +134% YoY) is genuine bright spot
+- Commercial segment in structural decline
+- Cash strong: $575M (12+ months runway)
+- Prior merger talks with Automation Anywhere (Jan 2026, under Ehikian) appear dormant
+
+#### Near-Misses Added
+
+**GPOR (Gulfport Energy)** — FAILS criteria 4 only:
+- CEO Dell'Osso announced May 5 ✓ | Prior: led Chesapeake→Expand Energy turnaround ✓
+| Energy ✓ | BUT stock only -21% (not -40%), P/B >1.0, no formal strategic review
+- Highest-quality CEO track record in this scan. Re-evaluate if GPOR reaches ≤$135.
+
+**VGAS (Verde Clean Fuels)** — FAILS criteria 1 only (75 days, not ≤60):
+- CFO→CEO March 20 ✓ | Energy ✓ | -57% ✓ | Strategic alternatives active ✓
+- 15 days outside window. If strategic process produces M&A announcement, evaluate merger arb.
+
+**KRMN (Karman Holdings)** — FAILS criteria 1 (72 days) and small/mid-cap (market cap $7.2B):
+- Defense/space ✓ | Jon Rambeau (Lockheed Martin veteran) ✓ | -54% ✓
+- Too large, outside window. Useful as defense-comps reference.
+
+**Previous near-misses (UUUU, NCPL)**: No status change. Re-check triggers not triggered.
+
+Full detail written to `logs/turnaround_watchlist.md`.
+
+---
+
+### N-007: Sum-of-Parts Unlock Assessment
+TAG: NIGHT_UNLOCK
+
+**C3.ai (NYSE: AI)** — assessed for unlock_thesis:
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Multiple separable segments | Partial | Two segments (Federal/Defense; Commercial) but single platform |
+| "Strategic review/spinoff/exploring alternatives" language | No | Merger talks (Automation Anywhere, Jan 2026) dormant under Siebel; no current language |
+| Sum-of-parts > market cap by 30%+ | No | SoP calc: $575M cash + ~$550M federal (est.) + ~$225M commercial (est.) ≈ $1.35B ≈ market cap |
+| Short squeeze potential | Unknown | Historically high SI; current days-to-cover not retrieved |
+
+**Result: unlock_thesis = none**
+No formal strategic action. SoP ≈ current market cap (no 30%+ discount). Siebel appears
+to be running as a unified company with focus on federal AI expansion.
+
+**No NIGHT_UNLOCK proposals generated.** No coordinator referral needed for unlock tagging.
+
+---
+
+### HOLD Layer Status (no change)
+HOLD KAIZEN: **FORMALLY COMPLETE** (coordinator Pass 9, 2026-05-31).
+No parameter experiments. No proposed changes to HOLD constants.
+All production values at confirmed-optimal levels.
+Agent_hold: STANDBY — awaiting HOLD_V2 scope definition from coordinator.
+
+ROLLBACK: N/A
+
+---
+
+## 2026-06-03 — NIGHT SESSION #7 (N-000 through N-005)
+STATUS: PENDING_REVIEW — overnight research outputs only; no parameter changes proposed
+
+Session start: ~04:31 ET | Mode confirmed: off_peak ✓
+
+---
+
+### N-000: Hygiene
+- `batture_time.current_mode()` → **off_peak** ✓
+- Session #7 logged. HOLD KAIZEN remains FORMALLY COMPLETE (coordinator Pass 9, 2026-05-31).
+- Production constants verified via prior passes — no re-run needed; smoke test last run 2026-06-02 Pass 6.
+
+---
+
+### N-001: Signal Research
+TAG: NIGHT_SIGNAL
+
+reddit_signals.py run against full watchlist. All 6 subreddits returned HTTP 403 (consistent with `reddit_fetch_blocked.md` memory entry — known infrastructure limit).
+
+```
+Result: posts=[], symbol_mention_counts={}, trusted_author_hits=0, turnaround_hits=0
+Subreddits attempted: wallstreetbets, investing, stocks, options, SecurityAnalysis, pennystocks
+```
+
+**No NIGHT_SIGNAL generated.** Reddit scraping remains blocked. No actionable signal tonight from this source.
+
+Fallback: Macro-relevant signals noted from N-004 earnings research (AVGO June 3 AH — see below).
+
+---
+
+### N-002: Code Review Pass — HOLD Scope
+TAG: NIGHT_REVIEW
+
+Files reviewed: `hold_classifier.py`, `backtester.py` (HOLD section grep).
+
+**Finding 1 — Docstring mismatch (LOW severity):**
+- Module docstring at line 9 states: `"RSI 65-76"` for ATH_BREAKOUT pattern.
+- Actual gate in code (line 164 hard gate + line 171 ATH_BREAKOUT block): RSI 60–85.
+- The 65–76 range was an earlier iteration of the gates, superseded by H-005 testing which confirmed RSI 78–85 entries are **stronger signals** (not weaker). Docstring was never updated.
+- No logic bug. Documentation only.
+- PROPOSAL (PENDING_REVIEW): Update line 9 docstring from `"RSI 65-76"` to `"RSI 60-85"` to match actual code gate. One-line change.
+
+**Finding 2 — Performance (LOW severity, not urgent):**
+- `DaysSinceATH` is computed via a Python `iterrows()` loop in `_compute_indicators()` (lines 97–105).
+- This is correct but non-vectorized. For a 500-symbol universe with 10K+ bars each, this loop runs ~5M iterations total in a full scan.
+- Impact: negligible for daily scans; could matter if live scan frequency increases significantly.
+- Not proposing a change now — wait for profiling data if scan latency becomes a real issue.
+
+**Finding 3 — No dead code, no stale TODOs, no hardcoded constants outside config refs:**
+- Grep for `TODO`, `FIXME`, `HACK`, `KAIZEN TEST` in hold_classifier.py: 0 matches ✓
+- All gate thresholds (`25/50/85/60/1.8/2.0/-2.0/-10.0/400/-4.0/-3.0`) are confirmed-tested values from H-001 through H-009.
+
+**Finding 4 — `BASE_SLEEPER` docstring/comment vs code mismatch (LOW):**
+- Module docstring says "RSI 55-70" for Base Sleeper pattern.
+- Actual gate: hard gate `rsi >= 50`, BASE_SLEEPER sub-gate `rsi >= 52`. Upper bound from hard gate is 85.
+- Effective BASE_SLEEPER RSI range: 52–85. Docstring says 55–70. Stale.
+- PROPOSAL (PENDING_REVIEW): Update module docstring for BASE_SLEEPER to reflect actual 52–85 RSI range.
+
+Both docstring proposals are cosmetic / documentation-only. Combined one-line patch acceptable.
+
+---
+
+### N-003: Backtest Calibration Review — Stop Logs
+TAG: NIGHT_CALIBRATION
+
+#### stop_autopsy_log.csv (5 exits)
+All 5 exits: verdict = **TOO_TIGHT**
+
+| Symbol | Entry | Exit | Exit% | HWM% | Gave Back |
+|--------|-------|------|-------|------|-----------|
+| SMH | $598.80 | $604.14 | +0.89% | +1.76% | 5.18pp |
+| QQQ | $738.02 | $738.50 | +0.06% | +0.06% | 0.00pp |
+| SPY | $759.68 | $759.64 | -0.01% | -0.01% | 0.00pp |
+| SPY | $759.68 | $759.91 | +0.03% | +0.03% | 0.00pp |
+| SPY | $759.68 | $759.68 | 0.00% | 0.00% | 0.00pp |
+
+**Key observations (HOLD scope boundary note):**
+
+All 5 exits are SWING-layer positions, not HOLD-layer positions. The HOLD trailing stop (20% from HWM) was confirmed optimal in H-001 (tighten to 15%) and H-007 (widen to 25%) — both rejected. The 20% trail is correct and is NOT represented in these autopsy entries.
+
+**SWING-scope finding (flagging for coordinator → agent_swing):**
+- The 2D-matrix stop update (stop_trail_log.csv) moves SMH's stop from 3.0x ATR ($390.51, 13.4% below entry) to 1.0x ATR ($406.00, 1.1% below price) within 6 minutes as it enters FADE+PROFIT quadrant.
+- This quadrant-switch causes stops to tighten immediately on any +1% gain, preventing the position from running to its structural take-profit target.
+- The SMH exit at +0.89% left a further +0.87% on the table (HWM was $609.10).
+- QQQ's stop was at entry price before first meaningful move — initialized too tight, hit on first minor pullback.
+- This is a SWING stop calibration issue, **outside HOLD agent scope.**
+
+**HOLD scope finding:**
+- No HOLD-layer positions appear in either stop log. The HOLD trail mechanism (backtester.py lines 828/830, `HOLD_TRAIL_PCT=0.20`) is not yet exercised in live trading. This is expected — HOLD entries require ATH_BREAKOUT or BASE_SLEEPER gates that large-cap indices may not currently meet on a daily scan.
+- No calibration action required for HOLD stops.
+
+**Coordinator referral:** Recommend assigning a task to agent_swing to review the FADE+PROFIT 2D-matrix stop-tightening behavior. The 1x ATR stop in the FADE+PROFIT quadrant appears to be cutting winners before they reach structural targets.
+
+---
+
+### N-004: Watchlist Catalyst Maintenance (Next 14 Days: 2026-06-03 to 2026-06-16)
+TAG: NIGHT_CATALYSTS
+
+Snapshot written to `agents/watchlist_catalysts.md` (separate file).
+
+**Top-priority catalysts:**
+
+**AVGO — June 3, 2026 (TOMORROW, AH) — HIGH IMPACT**
+Q2 FY2026 earnings. AVGO is AI chips, custom ASICs, networking. Beat/miss propagates to:
+- SMH (direct: semiconductor ETF)
+- MRVL (AI networking sympathy — both competing for hyperscaler custom silicon)
+- GEV, CEG, EQIX (AI infrastructure names — AVGO beat = AI capex cycle confirmed)
+- NVDA (same theme)
+Note: MRVL already reported Q1 FY2027 (2026-05-27): record revenue $2.418B, +28-32% YoY, beat EPS estimate. Catalyst absorbed. MRVL is in confirmed breakout post-earnings.
+
+**SPCE — June 10, 2026 — watch_only expires**
+8-K dilution redemption completes. Block lifted if no further dilutive action. Re-evaluate entry eligibility after June 10.
+
+**FOMC June 11, 2026 — macro sensitivity**
+Rate decision. Key for: EQT (Henry Hub/rates), SLB (credit/capex cycle), XOM, USO, energy basket.
+Also: DAL, UAL, CCL (consumer rates sensitivity).
+
+**Hormuz basket deadlines — July 10, 2026**
+CCL, UAL, LUV short legs expire if no trigger. Current status: all PENDING_TRIGGER. Relief-rally overhang (ceasefire headline) has kept all names above their short entry triggers. Monitor weekly.
+
+**Merger arb — TMHC**
+Berkshire $72.50 all-cash acquisition. No close date confirmed; regulatory review ongoing. Spread compression thesis intact.
+
+**No earnings in 14-day window for:** AAPL (Jul 30), NVDA (Aug 26), TSLA (Jul 29), MSFT (late Jul), GOOGL (late Jul).
+
+---
+
+### N-005: Pattern Exploration in Trade Log
+TAG: NIGHT_PATTERN
+
+Full trade_log.jsonl reviewed (lines 1–59, 2026-05-27 through 2026-06-02).
+
+**Pattern 1 — Threshold-tie churn (HIGH priority flag for coordinator):**
+- DDOG on 2026-05-29: **10+ entry/exit cycles** in a single afternoon (~14:00–18:46 ET). All exits: `threshold_tie`. Score held at 8.0 throughout. Net PnL across all cycles: ~+$17 total. Each cycle lasted minutes.
+- AAPL on 2026-06-02: **5 entry/exit cycles** same afternoon (~17:07–17:34 ET). All exits: `threshold_tie`. Net PnL: ~+$24 total. Score held at 8.0.
+- Pattern: when a score sits exactly at a tie boundary, the bot re-enters immediately after exit because the signal condition is still met. This creates unnecessary churn with minimal real-world alpha.
+- **This is a SWING-layer logic issue, outside HOLD scope.**
+- Coordinator referral: assign to agent_codebase to review `threshold_tie` exit logic and add a per-symbol re-entry cooldown (minimum N minutes after a `threshold_tie` exit before same symbol can re-enter).
+
+**Pattern 2 — Zero multi-day holds in live log (INFORMATIONAL):**
+- Every completed trade record shows `hold_days=0`. No SWING position has survived to day 2 in live trading.
+- Interpretation: the score-check loop (running every ~8 minutes) is exiting positions on intraday signal decay rather than holding through the overnight period intended by the swing-trading design.
+- No HOLD-layer entries appear in the live log at all (expected: HOLD requires ATH_BREAKOUT or BASE_SLEEPER gate; current bull market may be generating these, but if so they are not appearing in the log, suggesting the live scan may not be calling `is_hold_candidate()` in the live session or HOLD_MAX=3 slots are at capacity).
+
+**Pattern 3 — Entry signal combinations (INFORMATIONAL):**
+All entries share: EMA bullish alignment + MACD bullish crossover + Strong ADX + positive ROC.
+The RSI signal is present only on scores ≥9.0 (6 signals). Score 8.0 = 5 of 6 signals.
+No entries without ADX>25 observed — ADX gate is universally enforced in live.
+
+**Pattern 4 — Sector concentration:**
+- Live: QQQ, SMH, DDOG, AAPL, SPY dominate. Pure mega-cap tech/broad-market.
+- Energy positions (XOM) were coordinator-directed manual entries, not scanner-triggered.
+- No financial, healthcare, or defensive sector entries in the live log.
+- This concentration is inherent to the current momentum regime — not a bug.
+
+**Pattern 5 — Time-of-day:**
+- 100% of entries are 14:00–18:46 ET (open to post-close).
+- No pre-market entries. Scanner appears to activate after market open only.
+- Consistent across all dates: 2026-05-27, 05-28, 05-29, 06-01, 06-02.
+
+**Summary for coordinator:**
+Two items need coordinator action:
+1. Assign to **agent_swing**: Review FADE+PROFIT 2D-matrix stop-tightening (stop autopsy / trail log finding).
+2. Assign to **agent_codebase**: Review `threshold_tie` re-entry churn; add per-symbol re-entry cooldown after a tie-exit.
+
+---
+
+### Hold Layer Status (no change)
+HOLD KAIZEN: **FORMALLY COMPLETE** (coordinator Pass 9, 2026-05-31).
+No parameter experiments. No proposed changes to HOLD constants.
+All production values at confirmed-optimal levels.
+Agent_hold: STANDBY — awaiting HOLD_V2 scope definition from coordinator.
+
+ROLLBACK: N/A
+
+---
+
+
+## 2026-06-02 — HOLD LAYER STANDBY VERIFICATION #6 (agent_hold session)
+STATUS: STANDBY — NO EXPERIMENTS TO RUN
+
+### Purpose
+Sixth verification pass (~01:41 ET). Confirming production state is intact and
+HOLD KAIZEN FORMALLY COMPLETE status (coordinator Pass 9) remains valid.
+
+### Fresh Verification Evidence (run 2026-06-02 01:41 ET)
+
+**Smoke test — PASSED:**
+```
+Broker mode: PAPER
+Alpaca connected — equity: $98,551.82
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+**Production constants verified via Grep (backtester.py):**
+```
+HOLD_MAX         = 3      ✓ (line 84 — confirmed optimal vs H-006)
+HOLD_TRAIL_PCT   = 0.20   ✓ (line 85 — confirmed optimal vs H-001, H-007)
+HOLD_SPY_BEAR    = 20     ✓ (line 86 — confirmed optimal vs H-003)
+HOLD_ALLOC       = 0.30   ✓ (line 98 — confirmed optimal vs H-008, H-009)
+```
+
+**Trail wiring confirmed (backtester.py lines 828/830):**
+Both lines reference `HOLD_TRAIL_PCT` constant ✓
+
+**hold_classifier.py gate values confirmed (lines 160-184):**
+```
+Hard gates:   ADX 25-50, (pdi-ndi) >= 12, pct52wh >= -4.0, RSI 50-85
+ATH_BREAKOUT: pct_ath >= -2.0, rsi >= 60, vol_ratio >= 1.8
+BASE_SLEEPER: pct_ath < -10.0, days_ath >= 400, pct52wh >= -3.0,
+              vol_ratio >= 2.0, rsi >= 52
+```
+
+**No KAIZEN TEST params in production:**
+- Grep for "KAIZEN TEST" in backtester.py: 0 matches ✓
+- Grep for "KAIZEN TEST" in hold_classifier.py: 0 matches ✓
+
+**Queue audit:** H-001 through H-009 all COMPLETED (REJECTED). Coordinator declared
+FORMALLY COMPLETE (Pass 9, 2026-05-31). No new tasks in agent_hold_queue.md.
+
+### Status
+HOLD KAIZEN: FORMALLY COMPLETE (coordinator decision, 2026-05-31 Pass 9).
+Agent_hold: **STANDBY** — awaiting HOLD_V2 scope definition from coordinator.
+
+No parameter experiments to run. No proposed changes. No code modifications made.
+All production constants at confirmed-optimal values. Smoke test clean.
+
+ROLLBACK: N/A
+
+---
+
+## 2026-06-01 — HOLD LAYER STANDBY VERIFICATION #5 (agent_hold session)
+STATUS: STANDBY — NO EXPERIMENTS TO RUN
+
+### Purpose
+Fifth verification pass (session ~20:34 ET). Confirming production state is intact and
+HOLD KAIZEN FORMALLY COMPLETE status (coordinator Pass 9) remains valid.
+
+### Fresh Verification Evidence (run 2026-06-01 20:34 ET)
+
+**Smoke test — PASSED:**
+```
+Broker mode: PAPER
+Alpaca connected — equity: $98,551.82
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+**Production constants verified via Grep (backtester.py lines 84-98):**
+```
+HOLD_MAX         = 3      ✓ (line 84 — confirmed optimal vs H-006)
+HOLD_TRAIL_PCT   = 0.20   ✓ (line 85 — confirmed optimal vs H-001, H-007)
+HOLD_SPY_BEAR    = 20     ✓ (line 86 — confirmed optimal vs H-003)
+HOLD_ALLOC       = 0.30   ✓ (line 98 — confirmed optimal vs H-008, H-009)
+```
+
+**No KAIZEN TEST params in production:**
+- Grep for "KAIZEN TEST" in backtester.py: 0 matches ✓
+- Grep for "KAIZEN TEST" in hold_classifier.py: 0 matches ✓
+
+**Queue audit:** H-001 through H-009 all COMPLETED (REJECTED). Coordinator declared
+FORMALLY COMPLETE (Pass 9). No new tasks in agent_hold_queue.md. No experiments to run.
+
+### Status
+HOLD KAIZEN: FORMALLY COMPLETE (coordinator decision, 2026-05-31 Pass 9).
+Agent_hold: **STANDBY** — awaiting HOLD_V2 scope definition from coordinator.
+
+No parameter experiments to run. No proposed changes. No code modifications made.
+All production constants at confirmed-optimal values. Smoke test clean.
+
+ROLLBACK: N/A
+
+---
+
 ## 2026-06-01 — HOLD LAYER STANDBY VERIFICATION #4 (agent_hold session)
 STATUS: STANDBY — NO EXPERIMENTS TO RUN
 

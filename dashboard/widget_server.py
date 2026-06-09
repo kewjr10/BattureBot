@@ -286,6 +286,70 @@ def read_agent_health():
     }
 
 
+def read_oanda_account():
+    """
+    Try to fetch OANDA practice account summary and open positions.
+
+    Returns a dict suitable for embedding in the /data JSON payload:
+      configured  bool    — True when SDK + credentials are available
+      equity      float|None
+      day_pnl     float|None  (always None — OANDA has no clean intra-day source)
+      day_pnl_pct float|None
+      pos_count   int
+      positions   list[dict]
+      error       str|None
+
+    Never raises.
+    """
+    try:
+        from forex_broker import OANDABroker  # noqa: PLC0415
+    except ImportError:
+        return {"configured": False, "reason": "forex_broker not importable",
+                "equity": None, "day_pnl": None, "day_pnl_pct": None,
+                "pos_count": 0, "positions": [], "error": None}
+
+    try:
+        import config as _cfg
+        api_key    = getattr(_cfg, "OANDA_API_KEY",    "") or ""
+        account_id = getattr(_cfg, "OANDA_ACCOUNT_ID", "") or ""
+    except Exception:
+        api_key, account_id = "", ""
+
+    if not api_key or not account_id:
+        return {"configured": False, "reason": "credentials not set",
+                "equity": None, "day_pnl": None, "day_pnl_pct": None,
+                "pos_count": 0, "positions": [], "error": None}
+
+    result = {
+        "configured": True,
+        "equity": None, "day_pnl": None, "day_pnl_pct": None,
+        "pos_count": 0, "positions": [], "error": None,
+    }
+    try:
+        oanda = OANDABroker(api_key=api_key, account_id=account_id, practice=True)
+        acct  = oanda.get_account()
+        result["equity"] = float(acct.get("equity", 0.0) or 0.0)
+        raw_pos = oanda.get_positions() or []
+        positions = []
+        for p in raw_pos:
+            sym = p.get("symbol", "")
+            positions.append({
+                "symbol":         sym,
+                "qty":            float(p.get("qty", 0) or 0),
+                "side":           p.get("side", "long"),
+                "unrealized_pnl": float(p.get("unrealized_pl", 0) or 0),
+                "unrealized_pct": 0.0,
+                "entry_price":    float(p.get("avg_entry_price", 0) or 0),
+                "current_price":  0.0,
+            })
+        result["positions"] = positions
+        result["pos_count"] = len(positions)
+    except Exception as exc:
+        result["error"] = str(exc)[:200]
+
+    return result
+
+
 def read_watchlist_scores():
     """
     Return watchlist entries. Prefers 'score' field if present;
@@ -333,9 +397,16 @@ def build_payload(period="today"):
     equity_h  = read_equity_history()
     health    = read_agent_health()
     watchlist = read_watchlist_scores()
+    oanda     = read_oanda_account()
 
     # Day P&L from Alpaca account
     day_pnl   = account["equity"] - account["last_equity"] if account["equity"] else 0
+    day_pnl_pct = (day_pnl / account["last_equity"] * 100) if account["last_equity"] else 0
+
+    # Combined totals
+    alpaca_eq = account["equity"] or 0
+    oanda_eq  = (oanda["equity"] or 0) if oanda.get("configured") else 0
+    total_eq  = alpaca_eq + oanda_eq
 
     return {
         "ts":          datetime.datetime.now().isoformat(),
@@ -344,7 +415,13 @@ def build_payload(period="today"):
             "equity":       account["equity"],
             "buying_power": account["buying_power"],
             "day_pnl":      day_pnl,
-            "day_pnl_pct":  (day_pnl / account["last_equity"] * 100) if account["last_equity"] else 0,
+            "day_pnl_pct":  day_pnl_pct,
+        },
+        "oanda":  oanda,
+        "totals": {
+            "equity":    total_eq,
+            "day_pnl":   day_pnl,    # OANDA intra-day P&L not available
+            "day_pnl_pct": day_pnl_pct,
         },
         "pnl": {
             "total":       trades["pnl"],

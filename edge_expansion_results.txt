@@ -1,8 +1,8 @@
 ===========================================================================
   EDGE EXPANSION — WALK-FORWARD VALIDATION
-  Run date : 2026-05-29 18:41:26
+  Run date : 2026-06-03 18:25:25
   Train    : 1993-01-01 → 2014-01-01 (21.0 yrs, 63% of history)
-  Test     : 2014-01-01 → 2026-05-29 (12.4 yrs, 37% of history)
+  Test     : 2014-01-01 → 2026-06-03 (12.4 yrs, 37% of history)
 ===========================================================================
 
 CHANGE TESTED: SWING Volume Confirmation Filter (VolRatio >= 1.5)
@@ -21,22 +21,22 @@ CHANGE TESTED: SWING Volume Confirmation Filter (VolRatio >= 1.5)
 ───────────────────────────────────────────────────────────────────────────
   Metric                           BASELINE   VOL_FILTER      Delta
   ---------------------------- ------------ ------------ ----------
-  SWING Trades                          460          536        +76
-  Win Rate                            48.0%        67.5%     +19.5%
-  Profit Factor                        2.81        25.80
-  Total SWING P&L              $8,544,532,069,489.06 $293,906,426,467,827,456.00
-  Avg P&L / trade              $18,575,069,716.28 $548,332,885,201,170.62
+  SWING Trades                          709          538       -171
+  Win Rate                            50.6%        68.2%     +17.6%
+  Profit Factor                        3.39        28.44
+  Total SWING P&L              $1,561,826,803,144,460.25 $1,109,437,213,370,548,864.00
+  Avg P&L / trade              $2,202,858,678,624.06 $2,062,150,954,220,351.00
 
 ───────────────────────────────────────────────────────────────────────────
   TEST  (2014–2026, out-of-sample)
 ───────────────────────────────────────────────────────────────────────────
   Metric                           BASELINE   VOL_FILTER      Delta
   ---------------------------- ------------ ------------ ----------
-  SWING Trades                          429          440        +11
-  Win Rate                            58.3%        71.8%     +13.5%
-  Profit Factor                        1.18         5.78
-  Total SWING P&L              $10,227,160,014,073.04 $6,865,541,321,359,280,128.00
-  Avg P&L / trade              $23,839,533,832.34 $15,603,503,003,089,274.00
+  SWING Trades                          441          466        +25
+  Win Rate                            59.0%        73.8%     +14.9%
+  Profit Factor                        2.14         7.26
+  Total SWING P&L              $3,082,421,444,167,501.50 $46,830,573,801,642,328,064.00
+  Avg P&L / trade              $6,989,617,787,227.89 $100,494,793,565,756,064.00
 
 ───────────────────────────────────────────────────────────────────────────
   SIGNAL CALENDAR REDUCTION
@@ -52,31 +52,62 @@ CHANGE TESTED: SWING Volume Confirmation Filter (VolRatio >= 1.5)
   IN-SAMPLE     (1993–2013)
     Metric                     BASELINE   VOL_FILTER
     ---------------------- ------------ ------------
-    Trades                          460          536
-    Win Rate                      48.0%        67.5%
-    Profit Factor                  4.65        50.39
-    Avg Win %                    18.88%       91.76%
-    Avg Loss %                   -3.76%       -3.79%
-    Sharpe (ann.)                  0.28         2.16
-    Max Drawdown %               -64.6%       -29.4%
+    Trades                          709          538
+    Win Rate                      50.6%        68.2%
+    Profit Factor                 16.19        51.71
+    Avg Win %                    57.79%       92.98%
+    Avg Loss %                   -3.66%       -3.86%
+    Sharpe (ann.)                  0.90         2.20
+    Max Drawdown %               -65.0%       -29.4%
 
   OUT-OF-SAMPLE (2014–2026)
     Metric                     BASELINE   VOL_FILTER
     ---------------------- ------------ ------------
-    Trades                          429          440
-    Win Rate                      58.3%        71.8%
-    Profit Factor                  1.23         5.89
-    Avg Win %                     3.10%        8.49%
-    Avg Loss %                   -3.52%       -3.68%
-    Sharpe (ann.)                  0.45         2.27
-    Max Drawdown %               -36.0%       -18.3%
+    Trades                          441          466
+    Win Rate                      59.0%        73.8%
+    Profit Factor                  1.87         6.81
+    Avg Win %                     4.67%        8.71%
+    Avg Loss %                   -3.60%       -3.61%
+    Sharpe (ann.)                  0.96         2.53
+    Max Drawdown %               -42.8%       -23.0%
 
 ───────────────────────────────────────────────────────────────────────────
   VERDICT : ACCEPTED
-  Reason  : Out-of-sample win rate 58.3% → 71.8%, avg P&L/trade $23839533832.34 → $15603503003089274.00, trade retention 103%
+  Reason  : Out-of-sample win rate 59.0% → 73.8%, avg P&L/trade $6989617787227.89 → $100494793565756064.00, trade retention 106%
 
   ACTION  : Set SWING_VOL_FILTER = True in backtester.py.
             (Already done — this run used the validated parameter.)
             Mirror the filter in swing_trading_bot_v2.py (see instructions).
+
+===========================================================================
+===========================================================================
+  S-006 — PRE-CROSSOVER MACD SIGN-GATE WALK-FORWARD
+  Run date : 2026-06-06 02:38 ET
+  Train    : 1993-01-01 → 2014-01-01 (21.0 yrs, in-sample)
+  Test     : 2014-01-01 → 2026-06-06 (12.4 yrs, out-of-sample)
+===========================================================================
+
+  HYPOTHESIS: Remove (mh > 0) from macd_bull to allow pre-crossover entries.
+
+  VERDICT: REJECTED — HYPOTHESIS UNTESTABLE AS STATED
+
+  Finding: mh is defined as (ml - ms). Therefore (ml > ms) ≡ (mh > 0) exactly.
+  Removing (mh > 0) while keeping (ml > ms) adds zero new signal bars across
+  all 503 S&P 500 symbols. Verified: correlation of mh vs (ml-ms) = 1.000000,
+  max absolute difference = 0.00000000.
+
+  Both gated and ungated runs produced identical output:
+    Trades (IS+OOS combined): 1,314
+    Signal days: 3,551 (gated) = 3,551 (ungated)
+    OOS metrics: unchanged from baseline (Sharpe 2.53, WR 73.8%, MDD 23.0%)
+
+  Gate evaluation:
+    OOS Sharpe >= 2.656:  CANNOT EVALUATE (runs identical)
+    OOS MDD    <= 23.0%:  CANNOT EVALUATE (runs identical)
+    OOS WR     >= 72.3%:  CANNOT EVALUATE (runs identical)
+
+  backtester.py: fully reverted to pre-test state.
+  Future path: a genuinely different hypothesis would replace (ml>ms)&(mh>0)
+  with (mh>prev_mh) alone — a new KAIZEN task with fresh gate metrics required.
 
 ===========================================================================

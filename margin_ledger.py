@@ -12,6 +12,8 @@ API:
     available_bp(account_bp)               -> float  (account_bp minus total encumbered)
     encumbered_total()                     -> float  (sum of all open reservations)
     get_reservation(order_id)              -> dict|None  (lookup helper)
+    reconcile(open_order_ids)              -> list[dict]  (drop reservations not in broker's open orders)
+    reconcile_safe(open_order_ids, protected_symbols) -> tuple[list[dict], list[dict]]
 """
 
 from __future__ import annotations
@@ -48,8 +50,11 @@ def _save(entries: list[dict]) -> None:
 def encumber(symbol: str, qty: float, price: float, order_id: str) -> float:
     """Reserve qty*price BP for `order_id`. Returns the notional reserved.
 
-    If `order_id` is already in the ledger, the existing reservation is replaced
-    (idempotent for retries with the same id)."""
+    Deduplicates on BOTH order_id and symbol: any existing reservation with the
+    same order_id (idempotent retries) OR the same symbol (a re-placed stop whose
+    prior reservation was never released) is dropped before the new entry is
+    appended. A symbol carries at most one open reservation — this is what stops
+    phantom reservations from accumulating across re-placed stops."""
     notional = float(qty) * float(price)
     entry = {
         "symbol": str(symbol),
@@ -61,7 +66,12 @@ def encumber(symbol: str, qty: float, price: float, order_id: str) -> float:
     }
     with _LOCK:
         entries = _load()
-        entries = [e for e in entries if e.get("order_id") != entry["order_id"]]
+        entries = [
+            e
+            for e in entries
+            if e.get("order_id") != entry["order_id"]
+            and e.get("symbol") != entry["symbol"]
+        ]
         entries.append(entry)
         _save(entries)
     return notional
@@ -79,6 +89,73 @@ def release(order_id: str) -> bool:
         if removed:
             _save(entries)
     return removed
+
+
+def reconcile(open_order_ids) -> list[dict]:
+    """Drop every reservation whose order_id is not in `open_order_ids`.
+
+    Run at startup to purge phantom reservations left behind when a stop order
+    was cancelled or filled but its release() never executed (crash, partial
+    update, etc.). `open_order_ids` is the set of order ids currently open at
+    the broker (e.g. ids from /v2/orders?status=open). Returns the list of
+    removed (stale) entries so the caller can log what was freed."""
+    valid = {str(o) for o in (open_order_ids or [])}
+    with _LOCK:
+        entries = _load()
+        kept = [e for e in entries if str(e.get("order_id")) in valid]
+        removed = [e for e in entries if str(e.get("order_id")) not in valid]
+        if removed:
+            _save(kept)
+    return removed
+
+
+def reconcile_safe(
+    open_order_ids,
+    protected_symbols=None,
+) -> tuple[list[dict], list[dict]]:
+    """Like ``reconcile``, but never clears a reservation for a symbol that has
+    a confirmed open position at the broker.
+
+    The plain ``reconcile`` keyed purely on open *order* ids.  That is correct
+    for true phantom reservations (no position, no order), but produces a false
+    positive when a position's *entry* order has already filled (it disappears
+    from open orders) yet the equity is still on the books.  Clearing that
+    reservation incorrectly frees BP headroom and lets the bot re-enter the
+    same symbol — the XOVR double-position bug (C-BP-PHANTOM-001).
+
+    Args:
+        open_order_ids:   Iterable of broker order IDs currently open.
+        protected_symbols: Iterable of ticker symbols that have confirmed
+            non-zero positions at the broker.  Reservations for these symbols
+            are retained regardless of order status.
+
+    Returns:
+        (removed, skipped_protected)
+        ``removed``           — entries that were cleared (true phantoms).
+        ``skipped_protected`` — entries that would have been cleared but were
+            retained because a live broker position was found for that symbol.
+    """
+    valid = {str(o) for o in (open_order_ids or [])}
+    safe = {str(s).upper() for s in (protected_symbols or [])}
+    with _LOCK:
+        entries = _load()
+        kept: list[dict] = []
+        removed: list[dict] = []
+        skipped_protected: list[dict] = []
+        for e in entries:
+            order_id_match = str(e.get("order_id")) in valid
+            symbol_protected = str(e.get("symbol", "")).upper() in safe
+            if order_id_match or symbol_protected:
+                kept.append(e)
+                if not order_id_match and symbol_protected:
+                    # Would have been removed by plain reconcile, but a live
+                    # broker position exists — keep and report separately.
+                    skipped_protected.append(e)
+            else:
+                removed.append(e)
+        if removed or skipped_protected:
+            _save(kept)
+        return removed, skipped_protected
 
 
 def available_bp(account_bp: float) -> float:

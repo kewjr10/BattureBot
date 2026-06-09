@@ -1,0 +1,47 @@
+[
+  {
+    "ticker": "RKLB",
+    "entity_name": "Rocket Lab Corp",
+    "form_type": "8-K",
+    "file_date": "2026-06-05",
+    "accession_no": "0001819994-26-000056",
+    "items": "5.02",
+    "url": "https://www.sec.gov/Archives/edgar/data/1819994/000181999426000056/0001819994-26-000056-index.htm"
+  },
+  {
+    "ticker": "MSFT",
+    "entity_name": "MICROSOFT CORP",
+    "form_type": "8-K",
+    "file_date": "2026-06-05",
+    "accession_no": "0001193125-26-258667",
+    "items": "5.02",
+    "url": "https://www.sec.gov/Archives/edgar/data/789019/000119312526258667/0001193125-26-258667-index.htm"
+  },
+  {
+    "ticker": "GOOGL",
+    "entity_name": "Alphabet Inc.",
+    "form_type": "8-K",
+    "file_date": "2026-06-05",
+    "accession_no": "0001193125-26-259830",
+    "items": "1.01,3.03,5.03,9.01",
+    "url": "https://www.sec.gov/Archives/edgar/data/1652044/000119312526259830/0001193125-26-259830-index.htm"
+  },
+  {
+    "ticker": "GOOGL",
+    "entity_name": "Alphabet Inc.",
+    "form_type": "8-K",
+    "file_date": "2026-06-05",
+    "accession_no": "0001652044-26-000059",
+    "items": "5.02",
+    "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204426000059/0001652044-26-000059-index.htm"
+  },
+  {
+    "ticker": "UNH",
+    "entity_name": "UNITEDHEALTH GROUP INC",
+    "form_type": "8-K",
+    "file_date": "2026-06-05",
+    "accession_no": "0000731766-26-000138",
+    "items": "5.07",
+    "url": "https://www.sec.gov/Archives/edgar/data/731766/000073176626000138/0000731766-26-000138-index.htm"
+  }
+]

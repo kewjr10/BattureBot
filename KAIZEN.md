@@ -45,6 +45,51 @@ These are not optional. If a skill applies, invoke it.
 
 ---
 
+## Self-Apply Lane — reversible fixes (NO coordinator sign-off)
+
+> Added 2026-06-03 (KAIZEN P2). This resolves the long-standing contradiction
+> between CLAUDE.md ("fix bugs when discovered, do not defer") and the older
+> "proposals only" rule. Agents now have an explicit, bounded self-apply lane.
+
+Agents **may directly apply** — and commit/log — changes in these categories
+**without** waiting for the coordinator, provided the change is reversible and
+stays inside the agent's file scope:
+
+- **Caching fixes** — adding/repairing a TTL cache on a data fetcher.
+- **Log cleanup / deduplication** — fixing append-vs-upsert bugs, removing
+  duplicate or runaway log writes.
+- **Regex / parser fixes** — correcting a pattern that fails to match real input
+  (e.g. the rate-limit reset-time parser in `agent_runner.ps1`, KAIZEN P1).
+- **Test additions** — new tests or test fixtures (follow
+  `superpowers:test-driven-development`).
+- **Documentation updates** — comments, READMEs, queue/log docs, this file's
+  non-policy sections.
+
+**Rules for the self-apply lane (all must hold):**
+
+1. The change is reversible (a clean revert restores prior behavior).
+2. It does **not** touch any coordinator-gated item below.
+3. Run the relevant tests/smoke checks first; invoke
+   `superpowers:verification-before-completion` before declaring it done.
+4. Log it in your `agent_*_log.md` tagged `SELF_APPLIED` with what changed and
+   the exact rollback. (No `PENDING_REVIEW` needed for these categories.)
+
+**Still requires coordinator sign-off (never self-apply):**
+
+- `config.py` — any change, under any circumstance.
+- Live order paths / broker execution code.
+- Strategy parameters — entry/exit thresholds, scoring weights, stop logic,
+  position sizing, anything that changes backtest comparability or live trading
+  behavior.
+- `watchlist.json` — additions/removals (propose to coordinator).
+- `backtester.py` strategy logic (mechanical/code-health fixes there still go
+  through the coordinator per Codebase Agent Special Rules).
+
+When in doubt about whether a change affects live trading behavior, treat it as
+coordinator-gated and file a `PENDING_REVIEW` proposal.
+
+---
+
 ## Mandatory Promotion Protocol
 
 Every agent, every proposed change, no exceptions:
@@ -205,3 +250,160 @@ Agents append new ideas here when they don't have enough data to test yet.
 Coordinator reviews monthly.
 
 <!-- agents append below this line -->
+
+### [agent_hold 2026-06-07] SR-H-001: Graduated trail Tier 1 threshold 50% → 30%
+
+The graduated trailing stop (PF_GRAD_TRAIL=True) uses hardcoded tier boundaries
+(50%, 100% gain) and sub-trail values (15%, 10%) that were validated as a package
+in the 2026-05-24 walk-forward but never individually tuned. The H-series (H-001
+through H-009) only tested flat-stop changes to HOLD_TRAIL_PCT.
+
+**Hypothesis:** Lower Tier 1 boundary from 50% gain → 30% gain to protect moderate
+profits earlier. Positions with <30% gain keep the full 20% trail (preserving entry
+protection); positions with 30%–100% gain use 15% trail (currently only activates
+at 50%). Top tier (>100% gain: 10%) unchanged.
+
+**Why not just H-001 (flat 15%):** H-001 tightened all positions regardless of gain,
+cutting generational winners at entry-stage. The 30% threshold means only profitable
+positions get tighter stops — the exact failure mode of H-001 is avoided.
+
+**Implementation:** Change `elif _gain_pct >= 0.5:` → `elif _gain_pct >= 0.3:` in
+`backtester.py:_simulate_one()` (line 825). One-line change.
+
+**Status:** PENDING_COORDINATOR_AUTHORIZATION. Requires backtester.py modification
+(coordinator-gated strategy parameter). Owner: agent_hold | Date added: 2026-06-07
+
+### [agent_macro 2026-06-06] CPI-day regime gate for trade_decider
+
+May CPI releases June 10. The bot has an NFP-day sizing protocol but no equivalent CPI-day gate. In the current rate-hike-fear environment, CPI is equally or more market-moving than NFP (confirmed by June 5 NFP event: S&P -2.64%, VIX +34%). A similarly hot CPI print on June 10 would trigger the same reaction without any pre-trade gate applied.
+
+**Gap:** No CPI-day protocol in trade_decider system prompt wording.
+**Proposed scope:** Add CPI release day to the same 50%/80% sizing ladder as NFP day.
+**Next step needed:** `superpowers:brainstorming` to scope data source, implementation approach, and test before drafting wording. Holding here until data is available to validate.
+**Owner:** agent_macro | **Date added:** 2026-06-06
+
+---
+
+## Change Log
+
+### 2026-06-05 — Self-apply (housekeeping): sync rmskin_package dashboard snapshot
+
+**Housekeeping (self-apply lane — documentation/asset sync, reversible):**
+
+The packaged Rainmeter skin snapshot at `dashboard/rmskin_package/Skins/BattureBot/`
+was stale — it predated the OANDA-aware fetcher and the latest widget files, and was
+missing `widget_daemon.py` entirely. Copied the current live files over the snapshot:
+
+| File | Source size | Snapshot size | Match |
+|------|-------------|---------------|-------|
+| `fetch_dashboard_data.py` | 33213 | 33213 | yes (diff clean) |
+| `widget_daemon.py` (new)  | 1320  | 1320  | yes (diff clean) |
+| `BattureBot.ini`          | 6375  | 6375  | yes (diff clean) |
+
+All three verified byte-identical via `diff` (empty output). No code/strategy/order-path
+changes — pure asset sync inside the dashboard scope.
+
+**Rollback:** `git checkout -- dashboard/rmskin_package/Skins/BattureBot/` restores the
+prior snapshot (and removes the newly added `widget_daemon.py`).
+
+### 2026-06-05 — Self-apply: single-instance lock on `forex_bot.py` (robustness, no strategy change)
+
+**Fix applied (self-apply lane — robustness / code health, reversible):**
+
+- `forex_bot.py` now takes a **PID lockfile** at `logs/forex_bot.pid` so two copies
+  can't run at once (single-instrument bot — concurrent instances would double-order).
+  On startup `_acquire_single_instance_lock()` reads any existing PID, checks liveness,
+  and exits with `logger.warning("Already running (PID N), exiting.")` + `return 0` if a
+  live instance holds it; a stale/unreadable lockfile is reclaimed. The current PID is
+  written on successful start and removed in the `main()` `finally` block on clean exit
+  (and on poison-pill `sys.exit(1)`, so a restart can re-acquire).
+- Lock acquired **after** `ForexBot()` constructs (broker connects in `__init__`), so a
+  failed init never leaves a blocking lockfile behind.
+- Liveness uses a stdlib-only, cross-platform `_pid_alive()`: on Windows via
+  `OpenProcess`/`WaitForSingleObject` (ctypes) — **not** `os.kill(pid, 0)`, which on
+  Windows maps signal 0 to `CTRL_C_EVENT` and would never detect a live process; on POSIX
+  the standard `os.kill(pid, 0)` idiom. No new dependencies (`os` + `ctypes`, both stdlib).
+- No strategy, order-path, or parameter changes — pure robustness.
+
+**Verification:** `python -m py_compile forex_bot.py` clean; `_pid_alive()` smoke-tested
+on this host (own PID → True, dead PID 999999 → False, PID 0 → False).
+
+**Deploy note:** the running forex bot (PID 28912) executes directly from
+`C:\Users\kewjr\BattureBot\forex_bot.py` as a bare `pythonw.exe` process — there is no
+separate deployed copy and **no `BattureBot-Forex` NSSM service exists** (contrary to the
+2026-06-05 build-log entry below). The edited file IS the file it reloads from, so the
+lock takes effect on its next restart. The missing service registration is flagged for the
+coordinator (out of scope for this robustness fix).
+
+### 2026-06-05 (weekend kaizen) — Self-apply sweep: EDGAR cache, datetime deprecation, queue promotions
+
+**Bug/health fixes applied (self-apply lane — caching + code health):**
+
+- `macro_sentinel.py` — `_run_edgar()` in `get_signal_block` was the last uncached
+  per-cycle fetcher (serial SEC query, `symbols[:5]` × `sleep(0.5)` ≈ 2.5s/cycle).
+  Wrapped in `_load_cache(_EDGAR_CACHE, 3600)` / `_save_cache`, cache keyed by the
+  scanned-symbol set so a watchlist change busts it. Closes the audit's Section 3
+  no-cache list (FIRMS/news/reddit already done via C-P-066/067/070). Logged C-040.
+- `swing_trading_bot_v2.py:3459` — replaced the deprecated `datetime.utcnow()` in the
+  macro-cache timestamp fallback with `datetime.now(timezone.utc).isoformat().replace(...)`
+  (format-preserving, adds `timezone` to the datetime import). Removes the only pytest
+  DeprecationWarning. Non-order, non-strategy path (reports/macro_cache.json timestamp).
+
+**Queue markers promoted to CLOSED (already satisfied in code, markers were stale):**
+
+- C-032 (FIRMS cache, C-P-066), C-036 (reddit `scan_for_events` cache, C-P-070),
+  C-038 (night-queue 120-duplicate cleanup — file now 2,330 lines, single block remaining).
+
+**Verification:** `py_compile` clean on macro_sentinel + swing bot; core import chain OK;
+full suite **286 passed, 0 warnings** (was 286 passed / 1 warning). Dashboard scripts
+(fetch_dashboard_data, widget_server, widget_daemon) all compile; no `.tmp` files in skins.
+`agents/RESTART_ON_RELAUNCH.md` is empty — no interrupted tasks to resume.
+
+### 2026-06-05 — Standalone forex + futures bots; forex_backtester syntax fix
+
+**New services (coordinator-directed build):**
+
+- `forex_bot.py` — standalone OANDA **practice** XAU/USD trend daemon, new NSSM
+  service `BattureBot-Forex`. Ports the `forex_backtester.py` strategy verbatim
+  (EMA9/21/50/200 trend, daily+weekly alignment, EMA200 anchor, second-touch,
+  DXY inverse filter via yfinance DX-Y.NYB, 1.5×ATR stop / 2:1 target, equity
+  lot-bracket sizing → 0.50 lots at $100K). 15-min scan, 30-s heartbeat,
+  FX-week aware (Sun 17:00 → Fri 17:00 ET), Friday 16:45 EOD flatten, poison
+  pill restart, `logs/forex_bot.log`. Practice endpoint hard-enforced by
+  `OANDABroker`. High-vol hedge rule honored: entries skipped if XAU 30-day
+  realised vol > 60% (single-instrument bot cannot place the required hedge).
+- `futures_bot.py` — **scaffold-only** Schwab futures daemon, new NSSM service
+  `BattureBot-Futures`. Instruments GC/CL/ES/6J/6S. All order placement routes
+  through one choke-point gated behind `config.FUTURES_LIVE` (default **False**)
+  → paper-sim only; simulated fills journaled to `data/futures_sim_log.jsonl`.
+  5-min scan, Globex hours with 17:00–18:00 ET maintenance break, poison pill,
+  `logs/futures_bot.log`. Degrades gracefully when Schwab futures auth is absent.
+- `register_forex_service.bat` / `register_futures_service.bat` — NSSM
+  registration mirroring `services/install_services.ps1` (auto-start, 50 MB log
+  rotation, `AppExit Default Restart` since both are 24/5 daemons).
+- `config.py` / `config.template.py` — added `FUTURES_LIVE = False` kill-switch
+  (coordinator-authorized in the build request; gates futures order paths).
+- `dashboard/fetch_dashboard_data.py` — OANDA P&L now computed from the sum of
+  `oanda.get_positions()[].unrealized_pl` (was hardcoded `---`); surfaced as
+  `OandaPnL` and folded into the combined `TodayPnL`.
+- Tests: `tests/test_forex_futures_bots.py` (16 cases — market hours, lot
+  sizing, futures order-gating, dashboard P&L aggregation). Full suite: 321 pass.
+
+**Bug fixed (self-apply lane — parser fix):**
+
+- `forex_backtester.py` had a corrupted duplicated tail after the first
+  `if __name__ == "__main__":` block (orphaned `return` / unterminated string at
+  module scope) — a **SyntaxError** that made the source-of-truth forex
+  backtester un-importable and un-runnable. Removed the duplicate fragment;
+  `python -m py_compile` and import now succeed. This was a blocker for
+  `forex_bot.py`, which imports the strategy helpers from it.
+
+**Observed but NOT changed (needs coordinator review):**
+
+- `config.py` defines `BROKER_MODE` twice (line 21 `"SCHWAB_PAPER"`, line 81
+  `"PAPER"`); the later assignment wins, so the effective equities broker is
+  Alpaca PAPER. Left as-is per the "never modify config.py without sign-off"
+  rule — flagging for the coordinator to confirm intent.
+- `dashboard/rmskin_package/Skins/BattureBot/fetch_dashboard_data.py` is a stale
+  packaging snapshot predating OANDA support; the active fetcher is
+  `dashboard/fetch_dashboard_data.py`. Not synced (out of scope).

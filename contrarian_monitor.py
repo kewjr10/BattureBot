@@ -777,5 +777,9 @@ def summary(as_of: Optional[date] = None) -> str:
     return "\n".join(lines)
 
 
-# Auto-load on import
-load()
+# Auto-load on import (best-effort — a malformed theses DB or a transient
+# yfinance failure inside _auto_populate must never break import for every caller)
+try:
+    load()
+except Exception as _load_exc:  # noqa: BLE001
+    log.warning(f"contrarian_monitor auto-load failed: {_load_exc}")

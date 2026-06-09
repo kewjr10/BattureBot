@@ -150,7 +150,12 @@ class MoonshotLayer:
         )
 
         order = self.broker.place_options_order(contract, qty, side="buy")
-        if order is None:
+        if order is None or order.get("id") in ("FAILED", "SIMULATED"):
+            if order is not None:
+                logger.error(
+                    f"MOONSHOT: order not placed for {contract} — id={order.get('id')}, "
+                    f"status={order.get('status')}. No position recorded."
+                )
             return None
 
         position = {
@@ -206,8 +211,9 @@ class MoonshotLayer:
             except Exception:
                 days_to_exp  = 999
 
-            # Get current mid price
-            current_premium = market_data.get(contract, {}).get("mid", None)
+            # Get current mid price (guard against a non-dict market_data entry)
+            _md_entry = market_data.get(contract)
+            current_premium = _md_entry.get("mid") if isinstance(_md_entry, dict) else None
             if current_premium is None:
                 # Try fetching from chain via symbol
                 try:

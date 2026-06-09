@@ -107,6 +107,110 @@ try:
 except Exception:
     ALPACA_HEADERS = {"APCA-API-KEY-ID": "", "APCA-API-SECRET-KEY": ""}
 
+# ---------------------------------------------------------------------------
+# OANDA practice account (read-only). Uses OANDABroker from forex_broker.py.
+# Fails gracefully if credentials are missing or oandapyV20 is not installed.
+# NEVER touches config.py, never places orders — GET-only, read-only.
+# ---------------------------------------------------------------------------
+
+
+def fetch_oanda_data():
+    """
+    Fetch OANDA practice account equity and open positions.
+
+    Returns a dict:
+      {
+        "configured":  bool   — True if credentials are set and SDK available
+        "reason":      str    — present when configured=False
+        "account":     dict or None
+                       {"equity": float, "buying_power": float}
+        "positions":   list[dict]   — same shape as Alpaca positions
+        "pos_count":   int
+        "error":       str or None  — set when fetching failed after connecting
+      }
+
+    Never raises.
+    """
+    # 1) Check SDK availability
+    try:
+        from forex_broker import OANDABroker  # noqa: PLC0415
+    except ImportError:
+        return {
+            "configured": False,
+            "reason": "forex_broker not importable",
+            "account": None, "positions": [], "pos_count": 0, "error": None,
+        }
+
+    # 2) Check credentials (read-only access to config)
+    try:
+        _cfg = sys.modules.get("config")
+        if _cfg is None:
+            import importlib
+            _cfg = importlib.import_module("config")
+        api_key    = getattr(_cfg, "OANDA_API_KEY",    "") or ""
+        account_id = getattr(_cfg, "OANDA_ACCOUNT_ID", "") or ""
+    except Exception:
+        api_key, account_id = "", ""
+
+    if not api_key or not account_id:
+        return {
+            "configured": False,
+            "reason": "credentials not set",
+            "account": None, "positions": [], "pos_count": 0, "error": None,
+        }
+
+    result = {
+        "configured": True,
+        "account": None,
+        "positions": [],
+        "pos_count": 0,
+        "error": None,
+    }
+    try:
+        oanda = OANDABroker(api_key=api_key, account_id=account_id, practice=True)
+        acct  = oanda.get_account()
+        result["account"] = {
+            "equity":       float(acct.get("equity", 0.0) or 0.0),
+            "buying_power": float(acct.get("buying_power", 0.0) or 0.0),
+            # OANDA practice does not expose a clean intra-day P&L via NAV delta,
+            # so we report None to avoid misleading figures.
+            "day_pnl":     None,
+            "day_pnl_pct": None,
+        }
+
+        raw_positions = oanda.get_positions() or []
+        positions = []
+        upl_total = 0.0
+        for p in raw_positions:
+            sym = p.get("symbol", "")
+            upl = float(p.get("unrealized_pl", 0) or 0)
+            upl_total += upl
+            positions.append({
+                "symbol":        sym,
+                "display":       sym,
+                "underlying":    sym,
+                "qty":           float(p.get("qty", 0) or 0),
+                "side":          p.get("side", "long"),
+                "entry_price":   float(p.get("avg_entry_price", 0) or 0),
+                "current_price": 0.0,
+                "market_value":  0.0,
+                "unrealized_pl": upl,
+                "unrealized_pct": 0.0,
+                "is_option": False,
+                "hedge": "",
+            })
+        result["positions"] = positions
+        result["pos_count"] = len(positions)
+        # Open-position unrealized P&L is the only live P&L OANDA practice
+        # exposes cleanly; surface it as the broker's day P&L for the widget.
+        if result.get("account") is not None:
+            result["account"]["day_pnl"] = round(upl_total, 2)
+        result["unrealized_pl"] = round(upl_total, 2)
+    except Exception as exc:
+        result["error"] = str(exc)[:200]
+
+    return result
+
 # Rainmeter colors (R,G,B,A) — kept for the .inc back-compat block.
 GREEN = "0,255,136,255"
 RED = "255,59,59,255"
@@ -537,6 +641,9 @@ def build_payload():
     pos_error = positions is None
     pos_count = 0 if pos_error else len(positions)
 
+    # --- OANDA practice account (graceful if not configured) ---
+    oanda_data = fetch_oanda_data()
+
     payload = {
         "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
         "today": today,
@@ -551,6 +658,7 @@ def build_payload():
             "pnl_source": pnl_source,
             "as_of": eq_date or today,
         },
+        "oanda": oanda_data,
         "bot": {"status": {True: "RUNNING", False: "STOPPED",
                            None: "UNKNOWN"}[bot_running()]},
         "positions": [] if pos_error else positions,
@@ -564,24 +672,31 @@ def build_payload():
 
 
 # ---------------------------------------------------------------------------
-# Back-compat scalar variables for the Rainmeter .inc
+# Scalar variables for the Rainmeter .inc
 # ---------------------------------------------------------------------------
-def _rainmeter_vars(payload):
-    acct = payload["account"]
-    equity = acct["equity"]
-    equity_str = "${:,.2f}".format(equity) if equity is not None else "N/A"
+def _rainmeter_vars(payload):  # noqa: C901 (long but self-contained)
+    # ── Alpaca ──────────────────────────────────────────────────────────────
+    acct       = payload["account"]
+    alpaca_eq  = acct["equity"]
+    alpaca_eq_str = "${:,.2f}".format(alpaca_eq) if alpaca_eq is not None else "N/A"
 
-    pnl = acct["day_pnl"]
-    pnl_pct = acct["day_pnl_pct"]
-    if pnl is None:
-        pnl_str, pnl_color = "N/A", MUTED
+    alpaca_pnl     = acct["day_pnl"]
+    alpaca_pnl_pct = acct["day_pnl_pct"]
+    if alpaca_pnl is None:
+        alpaca_pnl_str   = "N/A"
+        alpaca_pnl_short = "N/A"
+        alpaca_pnl_color = MUTED
     else:
-        sign = "+" if pnl >= 0 else "-"
-        pct = "  ({}{:.2f}%)".format("+" if (pnl_pct or 0) >= 0 else "-",
-                                     abs(pnl_pct)) if pnl_pct is not None else ""
-        pnl_str = "{}${:,.2f}{}".format(sign, abs(pnl), pct)
-        pnl_color = GREEN if pnl > 0 else RED if pnl < 0 else MUTED
+        sign = "+" if alpaca_pnl >= 0 else "-"
+        pct_part = "  ({}{:.2f}%)".format(
+            "+" if (alpaca_pnl_pct or 0) >= 0 else "-",
+            abs(alpaca_pnl_pct or 0)
+        ) if alpaca_pnl_pct is not None else ""
+        alpaca_pnl_str   = "{}${:,.2f}{}".format(sign, abs(alpaca_pnl), pct_part)
+        alpaca_pnl_short = "{}${:,.0f}".format(sign, abs(alpaca_pnl))
+        alpaca_pnl_color = GREEN if alpaca_pnl > 0 else RED if alpaca_pnl < 0 else MUTED
 
+    # Alpaca position list (same logic as before)
     if payload["pos_error"]:
         pos_lines = "N/A (broker unreachable)"
     elif payload["positions"]:
@@ -596,22 +711,112 @@ def _rainmeter_vars(payload):
     else:
         pos_lines = "No open positions"
 
-    status = payload["bot"]["status"]
+    # ── OANDA ────────────────────────────────────────────────────────────────
+    oanda_data       = payload.get("oanda", {})
+    oanda_configured = oanda_data.get("configured", False)
+    oanda_acct       = oanda_data.get("account") if oanda_configured else None
+    oanda_error      = oanda_data.get("error")
+
+    if oanda_acct and not oanda_error:
+        oanda_eq  = oanda_acct.get("equity")
+        oanda_eq_str = "${:,.2f}".format(oanda_eq) if oanda_eq is not None else "---"
+    elif not oanda_configured:
+        oanda_eq     = None
+        oanda_eq_str = "Not configured"
+    elif oanda_error:
+        oanda_eq     = None
+        oanda_eq_str = "Error"
+    else:
+        oanda_eq     = None
+        oanda_eq_str = "---"
+
+    oanda_pos_count = oanda_data.get("pos_count", 0)
+
+    # OANDA P&L = sum of open-position unrealized_pl (the only live P&L the
+    # practice API exposes cleanly). Aggregated in fetch_oanda_data().
+    oanda_positions = oanda_data.get("positions", [])
+    if oanda_acct and not oanda_error and oanda_positions:
+        oanda_pnl = oanda_data.get("unrealized_pl")
+        if oanda_pnl is None:
+            oanda_pnl = sum(float(p.get("unrealized_pl", 0) or 0) for p in oanda_positions)
+        sign = "+" if oanda_pnl >= 0 else "-"
+        oanda_pnl_str   = "{}${:,.2f}".format(sign, abs(oanda_pnl))
+        oanda_pnl_short = "{}${:,.0f}".format(sign, abs(oanda_pnl))
+        oanda_pnl_color = GREEN if oanda_pnl > 0 else RED if oanda_pnl < 0 else MUTED
+    else:
+        oanda_pnl       = 0.0
+        oanda_pnl_str   = "---" if oanda_configured else "Not configured"
+        oanda_pnl_short = "---"
+        oanda_pnl_color = MUTED
+
+    if oanda_positions:
+        def _fmt_fx(p):
+            upl = p.get("unrealized_pl", 0) or 0
+            return "{}  {} {}  {}${:,.2f}".format(
+                p.get("display", p.get("symbol", "")),
+                p.get("side", ""), p.get("qty", ""),
+                "+" if upl >= 0 else "-", abs(upl))
+        oanda_pos_lines = "#CRLF#".join(_fmt_fx(p) for p in oanda_positions[:8])
+    else:
+        oanda_pos_lines = "No open positions"
+
+    # ── Totals ────────────────────────────────────────────────────────────────
+    total_eq = (alpaca_eq or 0.0) + (oanda_eq or 0.0)
+    total_eq_str = "${:,.2f}".format(total_eq) if total_eq else "N/A"
+
+    # Combined day P&L = Alpaca equity-delta + OANDA open-position unrealized P&L.
+    total_pnl     = (alpaca_pnl or 0.0) + (oanda_pnl or 0.0)
+    total_pnl_pct = (total_pnl / (total_eq - total_pnl) * 100.0
+                     if (total_eq - total_pnl) else 0.0)
+
+    if alpaca_pnl is None and not (oanda_pnl or 0.0):
+        total_pnl_str   = "N/A"
+        total_pnl_color = MUTED
+    else:
+        sign = "+" if total_pnl >= 0 else "-"
+        pct_part = "  ({}{:.2f}%)".format(
+            "+" if total_pnl_pct >= 0 else "-", abs(total_pnl_pct))
+        total_pnl_str   = "{}${:,.2f}{}".format(sign, abs(total_pnl), pct_part)
+        total_pnl_color = (GREEN if total_pnl > 0 else
+                           RED   if total_pnl < 0 else MUTED)
+
+    # AllView compact per-broker row text (label shown separately in the skin)
+    alpaca_row_text = "  {}   {}   {} pos".format(
+        alpaca_eq_str, alpaca_pnl_short, payload["pos_count"])
+    oanda_row_text  = "  {}   {}   {} pos".format(
+        oanda_eq_str, oanda_pnl_short, oanda_pos_count)
+
+    # ── Bot ───────────────────────────────────────────────────────────────────
+    status    = payload["bot"]["status"]
     bot_color = {"RUNNING": GREEN, "STOPPED": RED, "UNKNOWN": GOLD}[status]
 
     return {
-        "Equity": equity_str,
-        "EquityDate": acct["as_of"],
+        # --- Backward-compat keys (semantics: now TOTAL equity / P&L) ---
+        "Equity":       total_eq_str,
+        "EquityDate":   acct["as_of"],
         "EquitySource": acct["source"],
-        "TodayPnL": pnl_str,
-        "PnLColor": pnl_color,
-        "PnLSource": acct["pnl_source"],
-        "PosCount": str(payload["pos_count"]),
-        "PosList": pos_lines,
-        "BotStatus": status,
-        "BotColor": bot_color,
-        "AlertCount": str(len(payload["alerts"])),
-        "LastUpdate": payload["ts"],
+        "TodayPnL":     total_pnl_str,
+        "PnLColor":     total_pnl_color,
+        "PnLSource":    acct["pnl_source"],
+        "PosCount":     str(payload["pos_count"]),
+        "PosList":      pos_lines,
+        "BotStatus":    status,
+        "BotColor":     bot_color,
+        "AlertCount":   str(len(payload["alerts"])),
+        "LastUpdate":   payload["ts"],
+        # --- Per-broker: Alpaca ---
+        "AlpacaEquity":    alpaca_eq_str,
+        "AlpacaPnL":       alpaca_pnl_str,
+        "AlpacaPnLColor":  alpaca_pnl_color,
+        "AlpacaPositions": str(payload["pos_count"]),
+        "AlpacaRowText":   alpaca_row_text,
+        # --- Per-broker: OANDA ---
+        "OandaEquity":    oanda_eq_str,
+        "OandaPnL":       oanda_pnl_str,
+        "OandaPnLColor":  oanda_pnl_color,
+        "OandaPositions": str(oanda_pos_count),
+        "OandaPosList":   oanda_pos_lines,
+        "OandaRowText":   oanda_row_text,
     }
 
 
@@ -637,10 +842,9 @@ def write_outputs(payload):
 
 
 def _atomic_write(path, content):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
+    # Direct write — OneDrive locks prevent os.replace() on the Skins folder.
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write(content)
-    os.replace(tmp, path)
 
 
 def main():
@@ -654,6 +858,8 @@ def main():
             "account": {"equity": None, "day_pnl": None, "day_pnl_pct": None,
                         "source": "error: {}".format(exc)[:120],
                         "pnl_source": "error", "as_of": ""},
+            "oanda": {"configured": False, "reason": "payload error",
+                      "account": None, "positions": [], "pos_count": 0, "error": None},
             "bot": {"status": "UNKNOWN"},
             "positions": [], "pos_count": 0, "pos_error": True,
             "signals": [], "activity": [],

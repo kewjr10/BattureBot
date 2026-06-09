@@ -60,6 +60,11 @@ ALPACA_SECRET_KEY = ""
 # BACKTEST = SimBroker (no network), PAPER = AlpacaBroker, LIVE = SchwabBroker
 BROKER_MODE = "PAPER"
 
+# ── Futures bot kill-switch ───────────────────────────────────────────────────
+# futures_bot.py paper-simulates only while this is False. Keep False until the
+# Schwab futures account is live AND coordinator sign-off is recorded.
+FUTURES_LIVE = False
+
 # ── Live-trading safety checks ────────────────────────────────────────────────
 EXPECTED_ACCOUNT_SUFFIX = ""   # last 4 digits of live Schwab account number; "" skips check
 TRADING_MODE            = "PAPER"  # must be set to "LIVE" to activate SchwabBroker

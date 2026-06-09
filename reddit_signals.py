@@ -202,17 +202,6 @@ def _fetch_new(subreddit: str, limit: int = 100) -> List[dict]:
 # ----------------------------------------------------------------------
 # Text analysis
 # ----------------------------------------------------------------------
-def _extract_tickers(text: str) -> set:
-    """Return set of tickers mentioned in text. $TSLA and bare TSLA both count.
-    For bare matches, we filter against the caller-supplied universe to avoid
-    matching English words like 'A', 'I', 'IT', 'AS'.
-    """
-    if not text:
-        return set()
-    found = set(_TICKER_DOLLAR_RE.findall(text))
-    return found  # caller intersects with watchlist for bare-token safety
-
-
 def _mentions_symbol(text: str, symbol: str) -> bool:
     """True if the symbol is mentioned with $ prefix OR as a bare uppercase
     word boundary. Case-sensitive on the bare form by design (Reddit DD posts

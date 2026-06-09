@@ -97,7 +97,7 @@ class ForexLayer:
 
         try:
             # DXY trend: macro_sentinel may carry dxy_trend key
-            dxy_trend = macro_data.get("dxy_trend", "").lower()
+            dxy_trend = str(macro_data.get("dxy_trend") or "").lower()
             if "bull" in dxy_trend or "strengthen" in dxy_trend:
                 signals.append({
                     "etf": "UUP", "signal_key": "usd_bull",

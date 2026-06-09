@@ -17,7 +17,7 @@ Paper mode only.
 import json
 import logging
 import os
-from datetime import date, datetime
+from datetime import date
 from math import floor
 from typing import Optional
 
@@ -32,6 +32,7 @@ WHEEL_SUPPORT_PCT = 0.03   # stock must be within 3% of 20-day support
 WHEEL_IV_MIN      = 30.0   # minimum IV rank to justify selling premium
 WHEEL_PROFIT_CLOSE = 0.50  # buy-to-close when premium at 50% of credit
 WHEEL_ROLL_DTE    = 21     # roll when DTE reaches this
+WHEEL_TARGET_DELTA = 0.25  # target option delta for CSP/CC contract selection
 
 # ── Guard parameters (added 2026-06-01) ──────────────────────────────────────
 WHEEL_MIN_CASH_PCT   = 0.60   # activation gate: idle cash must exceed 60% of equity
@@ -196,7 +197,7 @@ class WheelLayer:
         (3) SPY not in a confirmed bear regime."""
         n_equity = self._open_equity_positions()
         if n_equity != 0:
-            logger.debug(f"WHEEL gate: skip — equity book not flat (open equity positions={n_equity}).")
+            logger.info(f"WHEEL gate: skip — equity book not flat (open equity positions={n_equity}).")
             return False
 
         try:
@@ -205,13 +206,13 @@ class WheelLayer:
             equity = 0.0
         cash = self._idle_cash()
         if equity <= 0 or cash is None or cash <= equity * WHEEL_MIN_CASH_PCT:
-            logger.debug(
+            logger.info(
                 f"WHEEL gate: skip — idle cash {cash} not > {WHEEL_MIN_CASH_PCT:.0%} of equity {equity}."
             )
             return False
 
         if self._spy_confirmed_bear():
-            logger.debug("WHEEL gate: skip — SPY in confirmed bear regime.")
+            logger.info("WHEEL gate: skip — SPY in confirmed bear regime.")
             return False
         return True
 
@@ -347,7 +348,7 @@ class WheelLayer:
             contract = self.broker.select_contract(
                 sym,
                 direction="put",
-                target_delta=0.25,
+                target_delta=WHEEL_TARGET_DELTA,
                 min_dte=30,
                 max_dte=45,
                 iv_rank=iv_rank,
@@ -501,7 +502,7 @@ class WheelLayer:
                 try:
                     new_contract = self.broker.select_contract(
                         sym, direction="call",
-                        target_delta=0.25, min_dte=30, max_dte=45
+                        target_delta=WHEEL_TARGET_DELTA, min_dte=30, max_dte=45
                     )
                     if new_contract:
                         chain = self.broker.get_options_chain(sym)
@@ -547,7 +548,7 @@ class WheelLayer:
                     new_contract = self.broker.select_contract(
                         sym,
                         direction="put" if leg == "CSP" else "call",
-                        target_delta=0.25, min_dte=30, max_dte=45
+                        target_delta=WHEEL_TARGET_DELTA, min_dte=30, max_dte=45
                     )
                     if new_contract:
                         chain = self.broker.get_options_chain(sym)

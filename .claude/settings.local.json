@@ -38,7 +38,10 @@
       "PowerShell(Start-ScheduledTask -TaskName \"batture-trading-bot\"; Start-Sleep -Seconds 3; Get-ScheduledTask -TaskName \"batture-trading-bot\" | Get-ScheduledTaskInfo | Select-Object TaskName, LastRunTime, LastTaskResult, State; Write-Output \"---PYTHON PROCESSES---\"; Get-CimInstance Win32_Process -Filter \"Name = 'python.exe' OR Name = 'pythonw.exe'\" | Select-Object ProcessId, @{N='CmdShort';E={$_.CommandLine.Substring\\(0, [Math]::Min\\(160, $_.CommandLine.Length\\)\\)}} | Format-List)",
       "PowerShell($n = \\(Get-Command nssm.exe -ErrorAction SilentlyContinue\\).Source; \"nssm: $n\"; Get-Service BattureBot-Main -ErrorAction SilentlyContinue | Format-List Name,Status,StartType)",
       "mcp__Claude_in_Chrome__list_connected_browsers",
-      "mcp__Claude_in_Chrome__tabs_context_mcp"
+      "mcp__Claude_in_Chrome__tabs_context_mcp",
+      "PowerShell(Get-Process python -ErrorAction SilentlyContinue | Select-Object Id, StartTime, @{N='CPU\\(s\\)';E={[math]::Round\\($_.CPU,1\\)}})",
+      "PowerShell(Get-ScheduledTask | Where-Object { $_.TaskName -match 'batture|pending|exit|trading|bot' } | Select-Object TaskName, State | Format-Table -AutoSize)",
+      "PowerShell(Get-Process pythonw -ErrorAction SilentlyContinue)"
     ]
   }
 }

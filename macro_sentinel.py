@@ -594,6 +594,70 @@ class AircraftMonitor:
 
 
 # ─────────────────────────────────────────────
+# SPR Sour Runway Monitor
+# ─────────────────────────────────────────────
+def detect_spr_sour_runway() -> List[MacroEvent]:
+    """
+    Fetch DOE SPR sour crude runway from data_sources/spr_sour_signal.py and
+    emit MacroEvents when the runway falls below alert/warning thresholds.
+    Returns an empty list on any failure (non-blocking).
+    """
+    try:
+        import importlib.util, os as _os
+        _repo = _os.path.dirname(_os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location(
+            "spr_sour_signal",
+            _os.path.join(_repo, "data_sources", "spr_sour_signal.py"),
+        )
+        if spec is None or spec.loader is None:
+            raise ImportError("Cannot locate data_sources/spr_sour_signal.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+        signal = mod.get_spr_signal()
+    except Exception as exc:
+        logger.warning(f"detect_spr_sour_runway failed: {exc}")
+        return []
+
+    events: List[MacroEvent] = []
+    direction = signal.get("direction", "NEUTRAL")
+    runway = signal.get("runway_days")
+    exhaustion = signal.get("exhaustion_date", "unknown")
+    # runway_days may be absent/non-numeric on a partial signal — format defensively
+    runway_str = f"{runway:.0f}" if isinstance(runway, (int, float)) else "?"
+
+    if direction == "BEARISH_ENERGY":
+        events.append(MacroEvent(
+            source="DOE/EIA SPR sour runway tracker",
+            description=(
+                f"SPR sour crude runway CRITICAL: {runway_str} days to exhaustion "
+                f"(est. {exhaustion}). Gulf Coast sour refinery disruption risk."
+            ),
+            score=8.0,  # high severity (confidence 0.80 × 10)
+            region="US Gulf Coast",
+            sectors=["ENERGY", "REFINERS"],
+            opportunity="Sour-crude refiner exposure: VLO, MPC, VG, FANG, LNG",
+            raw_data={**signal, "confidence": 0.80,
+                      "affected_symbols": ["VLO", "MPC", "VG", "FANG", "LNG"]},
+        ))
+    elif direction == "WARNING_ENERGY":
+        events.append(MacroEvent(
+            source="DOE/EIA SPR sour runway tracker",
+            description=(
+                f"SPR sour crude runway WARNING: {runway_str} days (est. exhaustion {exhaustion}). "
+                f"Monitor Gulf Coast refinery margins and crude grade spreads."
+            ),
+            score=7.0,  # medium severity (confidence 0.70 × 10)
+            region="US Gulf Coast",
+            sectors=["ENERGY", "REFINERS"],
+            opportunity="Monitor sour-crude refiners: VLO, MPC, VG, FANG, LNG",
+            raw_data={**signal, "confidence": 0.70,
+                      "affected_symbols": ["VLO", "MPC", "VG", "FANG", "LNG"]},
+        ))
+
+    return events
+
+
+# ─────────────────────────────────────────────
 # Macro Sentinel — Aggregator
 # ─────────────────────────────────────────────
 class MacroSentinel:
@@ -642,6 +706,10 @@ class MacroSentinel:
                 if event:
                     all_events.append(event)
                 time.sleep(0.5)
+
+        # SPR sour crude runway — DOE physical shortage tracker
+        logger.info("Scanning SPR sour runway...")
+        all_events.extend(detect_spr_sour_runway())
 
         # Aggregate risk score (weighted average, capped at 100)
         if all_events:
@@ -919,12 +987,24 @@ _CHOKEPOINTS = {
 }
 
 
+def _ais_unavailable(reason: str) -> list:
+    """C-003: degrade maritime intel to a DATA_UNAVAILABLE sentinel (not an empty
+    list) when the AIS feed cannot be reached. An empty list means "connected, zero
+    vessels at chokepoints"; this sentinel means "could not collect data at all".
+    A dark feed during a Strait-of-Hormuz crisis must never read as 'all clear'."""
+    return [{"status": "DATA_UNAVAILABLE", "source": "ais", "reason": reason}]
+
+
 def fetch_ais_anomalies() -> list:
     """
     Pull vessel positions from AISstream.io WebSocket API at strategic chokepoints.
     AISstream.io is WebSocket-only: wss://stream.aisstream.io/v0/stream
     Requires AIS_API_KEY in config.py.
     Cache: data/ais_cache.json, 10-minute TTL.
+
+    On any source-unavailable condition (no key, missing client lib, DNS/connection
+    failure) returns a DATA_UNAVAILABLE sentinel rather than [] so the scorer can
+    distinguish "feed dark" from "no vessels flagged" (C-003).
     """
     CACHE_PATH = "data/ais_cache.json"
     cached = _load_cache(CACHE_PATH, 600)
@@ -932,14 +1012,14 @@ def fetch_ais_anomalies() -> list:
         return cached
 
     if not AIS_API_KEY:
-        logger.warning("AIS_API_KEY not configured - skipping AIS fetch")
-        return []
+        logger.warning("AIS_API_KEY not configured - maritime intel DATA_UNAVAILABLE")
+        return _ais_unavailable("no_api_key")
 
     try:
         import websocket as _ws_lib
     except ImportError:
         logger.warning("websocket-client not installed - pip install websocket-client")
-        return []
+        return _ais_unavailable("websocket_client_missing")
 
     # Build bounding boxes from all chokepoints in one subscription
     bounding_boxes = [
@@ -1010,8 +1090,16 @@ def fetch_ais_anomalies() -> list:
         ws.close()
 
     except Exception as e:
-        logger.warning(f"AIS WebSocket error: {e}")
-        return []
+        # C-003: classify DNS/name-resolution failures distinctly from other
+        # connection errors. Do NOT cache the failure — retry fresh next scan so a
+        # transient outage on this crisis-zone source self-heals on the next cycle.
+        msg = str(e).lower()
+        if any(s in msg for s in ("resolve", "getaddrinfo", "name or service", "nodename")):
+            reason = "dns_resolution_failed"
+        else:
+            reason = "connection_failed"
+        logger.warning(f"AIS WebSocket error ({reason}): {e}")
+        return _ais_unavailable(reason)
 
     _save_cache(CACHE_PATH, flagged)
     logger.info(f"AIS: {len(flagged)} vessels flagged at chokepoints")
@@ -1200,6 +1288,12 @@ def fetch_news_sentiment() -> dict:
     Extends BBC/Reuters baseline with Al Jazeera, NHK, GDACS, Defense One, Breaking Defense.
     Detects HIGH_VELOCITY topics: same keyword in 3+ sources within 30 minutes.
     """
+    # C-P-067: 900s TTL cache — 5 RSS feeds × ~2s each = ~10s per uncached call
+    _NEWS_CACHE = "data/news_sentiment_cache.json"
+    _cached = _load_cache(_NEWS_CACHE, 900)
+    if _cached is not None:
+        return _cached
+
     from email.utils import parsedate_to_datetime
 
     headlines: list = []
@@ -1274,11 +1368,14 @@ def fetch_news_sentiment() -> dict:
         f"News sentiment: {len(headlines)} headlines, "
         f"{len(high_velocity_topics)} high-velocity topics"
     )
-    return {
+    result = {
         "headlines":             headlines[:50],
         "high_velocity_topics":  high_velocity_topics,
         "sentiment_by_region":   sentiment_by_region,
     }
+    if headlines:  # C-P-067: don't cache empty result from transient full-fetch failure
+        _save_cache(_NEWS_CACHE, result)
+    return result
 
 
 # ─────────────────────────────────────────────
@@ -1590,6 +1687,9 @@ _CONFLICT_ALERT_KW = [
     "missile", "airstrike", "air strike", "offensive", "ceasefire", "cease fire",
     "escalat", "bombing", "troops", "artillery", "attack", "invasion", "strike",
     "shelling", "drone strike",
+    # MAC-DAYTIME-003, deployed 2026-06-03: Gulf/Hormuz regional terms
+    "strait of hormuz", "hormuz blockade", "hormuz closure", "bahrain", "kuwait",
+    "gulf attack", "gulf escalat",
 ]
 
 
@@ -1612,6 +1712,12 @@ def fetch_reddit_trading_sentiment() -> dict:
         "top_tickers": {},
         "wsb_extreme_bullish": False,
         "sentiment_summary": {"bullish": 0, "bearish": 0, "neutral": 0},
+        # C-004: True only when Tradestie (the sole bullish/bearish source) returns
+        # directional data. ApeWisdom contributes mention volume but no direction, so
+        # when this is False a bullish=0/bearish=0 reading means "directional data
+        # missing", NOT "balanced market". Lets the scorer avoid reading a dark
+        # source as confirmed neutrality.
+        "directional_sentiment_available": False,
     }
 
     ticker_mentions: dict = {}
@@ -1621,7 +1727,7 @@ def fetch_reddit_trading_sentiment() -> dict:
         resp = requests.get(
             "https://api.tradestie.com/v1/apps/reddit",
             headers=_REDDIT_HEADERS,
-            timeout=10,
+            timeout=15,  # C-004: 10s was too tight; endpoint is slow and was timing out
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -1651,6 +1757,9 @@ def fetch_reddit_trading_sentiment() -> dict:
                     "sentiment": sentiment,
                 })
             result["subreddits"]["tradestie"] = tradestie_posts
+            if total_count > 0:
+                # C-004: directional (bull/bear) sentiment genuinely available
+                result["directional_sentiment_available"] = True
             if total_count > 0 and bullish_count / total_count >= 0.7:
                 result["wsb_extreme_bullish"] = True
     except Exception as e:
@@ -1694,6 +1803,7 @@ def fetch_reddit_trading_sentiment() -> dict:
     logger.info(
         f"Reddit trading: {len(result['top_tickers'])} tickers, "
         f"wsb_extreme_bullish={result['wsb_extreme_bullish']}, "
+        f"directional_available={result['directional_sentiment_available']}, "
         f"sentiment={result['sentiment_summary']}"
     )
     return result
@@ -1920,7 +2030,13 @@ def fetch_unusual_options_flow(symbols: list) -> dict:
     result["unusual_activity"].sort(key=lambda x: x.get("vol_oi_ratio", 0), reverse=True)
     result["unusual_activity"] = result["unusual_activity"][:50]
 
-    _save_cache(CACHE_PATH, result)
+    # Only cache a result that actually carries data — a fully-empty result means
+    # every yfinance call failed (e.g. rate-limited), so caching it would serve an
+    # empty signal for the full TTL instead of retrying next cycle.
+    if result["put_call_ratios"] or result["unusual_activity"]:
+        _save_cache(CACHE_PATH, result)
+    else:
+        logger.warning("Options flow: no data this cycle (upstream empty/throttled) — not caching empty result")
     logger.info(
         f"Options flow: {len(result['unusual_activity'])} unusual contracts, "
         f"{len(result['high_skew_tickers'])} high-skew tickers"
@@ -2029,6 +2145,35 @@ _TRENDS_WATCHLIST = {
         "sectors":  ["TECH", "FINANCIALS", "BROAD MARKET"],
         "label":    "US watchlist company retail-attention spikes + financial sector stress",
     },
+    "US_WATCHLIST": {  # Watchlist additions 2026-05/06 (E-001b + E-001c + E-001d 2026-06-02)
+        "keywords": [
+            "GE Vernova stock",
+            "Constellation Energy stock",
+            "Equinix stock",
+            "CoStar stock",
+            "Super Micro Computer stock",
+            "Ecolab stock",
+            "Dell stock",
+            "Rocket Lab stock",
+            "SPCE stock",
+            "XOVR stock",
+            # E-001c 2026-06-02: post-spinoff and deleverage additions
+            "FedEx stock",
+            "Hewlett Packard Enterprise stock",
+            "IFF stock",
+            # E-001d 2026-06-02: AI interconnect + consumer turnaround
+            "Marvell Technology stock",
+            "Victoria Secret stock",
+            # E-001e 2026-06-03: AVGO Q3 $29.4B guidance + VSXY proxy battle + CEG nuclear thesis
+            "Broadcom stock",
+            "Broadcom earnings",
+            "AI chip shortage",
+            "nuclear power AI",
+            "EV charger",
+        ],
+        "sectors":  ["TECH", "AI_INFRA", "ENERGY", "REAL_ESTATE", "INDUSTRIALS", "CHEMICALS", "CONSUMER"],
+        "label":    "US watchlist additions 2026-05/06 retail-attention spikes (E-001b/c/d/e)",
+    },
 }
 
 # Spike threshold: recent 7-day avg / prior-period avg
@@ -2080,13 +2225,15 @@ def fetch_google_trends() -> list:
         logger.warning(f"Google Trends init failed: {e}")
         return []
 
-    total_batches = 0       # C-P-017: track 429 rate-limit saturation
-    failed_429_batches = 0  # C-P-017
+    attempted_batches  = 0  # C-005: every batch attempted (success + failure)
+    failed_batches     = 0  # C-005: batches that raised an error
+    failed_429_batches = 0  # C-005: subset of failures that were 429 rate-limits
     for geo, cfg in _TRENDS_WATCHLIST.items():
         keywords = cfg["keywords"]
         # pytrends accepts max 5 keywords per payload
         for batch_start in range(0, len(keywords), 5):
             batch = keywords[batch_start:batch_start + 5]
+            attempted_batches += 1
             try:
                 pt.build_payload(
                     batch,
@@ -2134,16 +2281,16 @@ def fetch_google_trends() -> list:
             except Exception as e:
                 logger.warning(f"Google Trends fetch ({geo}, {batch}): {e}")
                 time.sleep(5)  # Back off on error
-                total_batches += 1  # C-P-017
+                failed_batches += 1  # C-P-017
                 if "429" in str(e) or "too many" in str(e).lower():
                     failed_429_batches += 1  # C-P-017
 
     # C-P-017: Return DATA_UNAVAILABLE sentinel when ALL batches are 429-throttled
-    if total_batches > 0 and failed_429_batches == total_batches:
+    if attempted_batches > 0 and failed_429_batches == attempted_batches:
         sentinel = [{"status": "DATA_UNAVAILABLE", "reason": "429_rate_limited",
-                     "total_batches": total_batches}]
+                     "total_batches": attempted_batches}]
         logger.warning(
-            f"Google Trends: all {total_batches} batches rate-limited — returning DATA_UNAVAILABLE sentinel"
+            f"Google Trends: all {attempted_batches} batches rate-limited — returning DATA_UNAVAILABLE sentinel"
         )
         _save_cache(CACHE_PATH, sentinel)
         return sentinel
@@ -2575,7 +2722,11 @@ def fetch_analyst_ratings(symbols: list) -> dict:
             logger.warning(f"Analyst ratings fetch error ({sym}): {e}")
 
     result = {"symbols": per_symbol, "flagged": flagged}
-    _save_cache(CACHE_PATH, result)
+    # Don't cache an empty result (total upstream failure) — retry next cycle instead.
+    if per_symbol:
+        _save_cache(CACHE_PATH, result)
+    else:
+        logger.warning("Analyst ratings: no symbols scored (upstream empty/throttled) — not caching empty result")
     logger.info(
         f"Analyst ratings: {len(per_symbol)} symbols scored, "
         f"{len(flagged)} with revision signal"
@@ -2803,7 +2954,11 @@ def fetch_iv_rank(symbols: list) -> dict:
         logger.warning(f"IV history write failed: {e}")
 
     result = {"as_of": today_iso, "symbols": per_symbol, "flagged": flagged}
-    _save_cache(CACHE_PATH, result)
+    # Don't cache an empty result (total upstream failure) — retry next cycle instead.
+    if per_symbol:
+        _save_cache(CACHE_PATH, result)
+    else:
+        logger.warning("IV rank: no symbols scored (upstream empty/throttled) — not caching empty result")
     n_ranked = sum(1 for v in per_symbol.values() if v["iv_rank"] is not None)
     logger.info(
         f"IV rank: {len(per_symbol)} symbols ({n_ranked} ranked, "
@@ -3014,27 +3169,77 @@ def get_signal_block(symbols: list) -> dict:
             return []
 
     def _run_firms():
+        # C-P-066: 3600s TTL — MODIS CSV is multi-MB; fire clusters don't change sub-hourly
+        _FIRMS_CACHE = "data/firms_events_cache.json"
+        _c = _load_cache(_FIRMS_CACHE, 3600)
+        if _c is not None:
+            try:
+                return [MacroEvent(**e) for e in _c]
+            except Exception:
+                pass
         try:
-            return FIRMSMonitor.detect_anomalies()
+            events = FIRMSMonitor.detect_anomalies()
+            _save_cache(_FIRMS_CACHE, [
+                {"source": e.source, "description": e.description, "score": e.score,
+                 "region": e.region, "sectors": e.sectors, "opportunity": e.opportunity,
+                 "raw_data": e.raw_data}
+                for e in events
+            ])
+            return events
         except Exception as e:
             logger.warning(f"Signal block - FIRMS: {e}")
             return []
 
     def _run_reddit():
+        # C-P-070: 300s TTL — 14 subreddit round-trips take ~14s each cycle
+        _REDDIT_CACHE = "data/reddit_events_cache.json"
+        _c = _load_cache(_REDDIT_CACHE, 300)
+        if _c is not None:
+            try:
+                return [MacroEvent(**e) for e in _c]
+            except Exception:
+                pass
         try:
-            return _reddit.scan_for_events()
+            events = _reddit.scan_for_events()
+            _save_cache(_REDDIT_CACHE, [
+                {"source": e.source, "description": e.description, "score": e.score,
+                 "region": e.region, "sectors": e.sectors, "opportunity": e.opportunity,
+                 "raw_data": {}}
+                for e in events
+            ])
+            return events
         except Exception as e:
             logger.warning(f"Signal block - Reddit: {e}")
             return []
 
     def _run_edgar():
+        # Kaizen 2026-06-05: 3600s TTL — Form 4 cluster filings don't change
+        # intraday; the uncached serial loop forced ~2.5s latency every cycle.
+        # Cache key includes the scanned symbol set so a watchlist change busts it.
+        _EDGAR_CACHE = "data/edgar_events_cache.json"
+        _scanned = symbols[:5]
+        _c = _load_cache(_EDGAR_CACHE, 3600)
+        if _c is not None and _c.get("symbols") == _scanned:
+            try:
+                return [MacroEvent(**e) for e in _c.get("events", [])]
+            except Exception:
+                pass
         events = []
         try:
-            for sym in symbols[:5]:
+            for sym in _scanned:
                 ev = EDGARMonitor.detect_cluster_selling(sym)
                 if ev:
                     events.append(ev)
                 time.sleep(0.5)
+            _save_cache(_EDGAR_CACHE, {
+                "symbols": _scanned,
+                "events": [
+                    {"source": e.source, "description": e.description, "score": e.score,
+                     "region": e.region, "sectors": e.sectors, "opportunity": e.opportunity,
+                     "raw_data": e.raw_data}
+                    for e in events
+                ],
+            })
         except Exception as e:
             logger.warning(f"Signal block - EDGAR: {e}")
         return events
@@ -3142,6 +3347,40 @@ def get_signal_block(symbols: list) -> dict:
             logger.warning(f"Signal block - Fed comms: {e}")
             return {"net_tone": "NEUTRAL", "signals": [], "recent_items": []}
 
+    def _run_polymarket():
+        try:
+            from data_sources.polymarket_fetcher import get_macro_signals
+            return get_macro_signals()
+        except Exception as e:
+            logger.warning(f"Signal block - Polymarket: {e}")
+            return {}
+
+    # Kpler blog — editorial commodity-flow signals (interim until Kpler API).
+    # Scrapes https://www.kpler.com/resources/blog for hormuz/crude/tanker/lng
+    # posts; 6-hour cache, never raises. Returns [] until listing page accessible.
+    def _run_kpler_blog():
+        try:
+            from data_sources.kpler_blog_signal import fetch_kpler_blog_signals
+            return fetch_kpler_blog_signals()
+        except Exception as e:
+            logger.warning(f"Signal block - Kpler blog: {e}")
+            return []
+
+    # CrowdIntel Terminal — smart-money positioning ON TOP of Polymarket's raw
+    # probabilities. STANDBY: returns empty defaults until CROWDINTEL_API_KEY is
+    # set (the fetcher self-gates), so this is a no-op no-cost call until then.
+    def _run_crowdintel():
+        try:
+            from data_sources import crowdintel_fetcher as ci
+            return {
+                "insider_signals":  ci.get_insider_signals(),
+                "market_movers":    ci.get_market_movers(),
+                "top_edge_wallets": ci.screen_top_edge_wallets(),
+            }
+        except Exception as e:
+            logger.warning(f"Signal block - CrowdIntel: {e}")
+            return {"insider_signals": [], "market_movers": {}, "top_edge_wallets": []}
+
     fetchers = {
         "gdelt":                  _run_gdelt,
         "firms":                  _run_firms,
@@ -3169,6 +3408,9 @@ def get_signal_block(symbols: list) -> dict:
         "credit_regime":          _run_credit_regime,
         "iv_rank":                _run_iv_rank,
         "fed_communications":     _run_fed_comms,
+        "prediction_markets":     _run_polymarket,
+        "crowdintel":             _run_crowdintel,
+        "kpler_blog":             _run_kpler_blog,
     }
     _empty_defaults = {
         "satellite": {}, "infrastructure": {}, "news": {},
@@ -3184,6 +3426,9 @@ def get_signal_block(symbols: list) -> dict:
         "credit_regime":     {"regime": "NEUTRAL", "signals": []},
         "iv_rank":           {"symbols": {}, "flagged": []},
         "fed_communications": {"net_tone": "NEUTRAL", "signals": [], "recent_items": []},
+        "prediction_markets": {},
+        "crowdintel": {"insider_signals": [], "market_movers": {}, "top_edge_wallets": []},
+        "kpler_blog": [],
     }
 
     results: dict = {}
@@ -3224,6 +3469,9 @@ def get_signal_block(symbols: list) -> dict:
     cr  = results.get("credit_regime", {})
     ivr = results.get("iv_rank", {})
     fed = results.get("fed_communications", {})
+    pm  = results.get("prediction_markets", {})
+    ci  = results.get("crowdintel", {}) or {}
+    kb  = results.get("kpler_blog", []) or []
     logger.info(
         f"Signal block assembled: {len(all_events)} macro events, "
         f"{len(results.get('adsb', []))} ADS-B, "
@@ -3241,7 +3489,11 @@ def get_signal_block(symbols: list) -> dict:
         f"{len(ar.get('flagged', []))} analyst-revision flags, "
         f"credit_regime={cr.get('regime', 'NEUTRAL')}, "
         f"{len(ivr.get('flagged', []))} IV-rank flags, "
-        f"fed_tone={fed.get('net_tone', 'NEUTRAL')}"
+        f"fed_tone={fed.get('net_tone', 'NEUTRAL')}, "
+        f"{len(pm)} prediction-market signals, "
+        f"{len(kb)} Kpler blog signals, "
+        f"{len(ci.get('insider_signals', []))} CrowdIntel insider signals "
+        f"({'active' if ci.get('insider_signals') or ci.get('market_movers') or ci.get('top_edge_wallets') else 'standby'})"
     )
     signal_block = {
         "timestamp":                datetime.utcnow().isoformat() + "Z",
@@ -3269,6 +3521,11 @@ def get_signal_block(symbols: list) -> dict:
         "credit_regime":            cr,
         "iv_rank":                  ivr,
         "fed_communications":       fed,
+        "prediction_markets":       pm,
+        "crowdintel_insider_signals":   ci.get("insider_signals", []),
+        "crowdintel_market_movers":     ci.get("market_movers", {}),
+        "crowdintel_top_edge_wallets":  ci.get("top_edge_wallets", []),
+        "kpler_blog_signals":           kb,
     }
 
     # Shared signal cache -- macro_sentinel is the single fetcher; all other

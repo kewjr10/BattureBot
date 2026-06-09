@@ -1,0 +1,158 @@
+================================================================================
+  *** SANDBOX RUN — SYNTHETIC DATA ***
+  The build/test environment has no internet access. Results below used
+  GBM-generated synthetic Gold and DXY data (NOT real market prices).
+  Metrics are NOT meaningful as a strategy evaluation.
+
+  TO OBTAIN REAL RESULTS: run on your local machine —
+      python forex_backtester.py          (downloads GC=F + DX-Y.NYB via yfinance)
+      python forex_backtester.py --refresh-cache   (force re-download)
+
+  On real data expect: ~10-30 IS trades, Sharpe 0.6-1.4, win rate ~50-60%
+  (second-touch filter significantly reduces signal count vs synthetic noise).
+================================================================================
+
+
+========================================================================
+  FOREX BACKTESTER — XAUUSD Multi-Timeframe Strategy (BattureBot)
+========================================================================
+  Run date   : 2026-06-04 18:32
+  Gold data  : GC=F (proxy for XAUUSD, 100 oz/lot)
+  DXY data   : DX-Y.NYB (inverse-correlation filter)
+  Capital    : $1,000.00 starting
+  Walk-fwd   : IS 2020-01-01–2023-12-31  |  OOS 2024-01-01–2026-06-04
+  Entry TF   : Daily bars (1hr approximation — see notes)
+  Stop/TP    : 1.5×ATR stop  |  2.0:1 R:R target
+
+========================================================================
+  IN-SAMPLE  (2020-01-01 – 2023-12-31)
+========================================================================
+
+  ── Performance ─────────────────────────────────────────────────────
+  Total return                          -1.5%
+  Final equity                          $984.91
+  Sharpe ratio                          0.091
+  Sortino ratio                         0.030
+  Max drawdown                          -41.8%
+
+  ── Trade statistics ────────────────────────────────────────────────
+  Total trades                          4
+    Longs                               4  (1 wins)
+    Shorts                              0  (0 wins)
+  Win rate                              25.0%
+  Profit factor                         0.96
+  Avg R:R (realized)                    2.88:1
+  Avg win $                             $357.00
+  Avg loss $                            $124.03
+  Avg hold days                         13.5
+
+  ── Filter activity (signals blocked) ───────────────────────────────
+  DXY filter blocks                     2
+  Trend align blocks                    10
+  2nd-touch blocks                      597
+  News/Friday blocks                    185
+  Total signals blocked                 794
+
+  ── Capital milestones ──────────────────────────────────────────────
+  No major milestones reached in this period.
+
+  ── Monthly P&L (by trade exit date) ────────────────────────────────
+  2021-12       $-128.51   (running: $871.49)
+  2022-09       $-118.89   (running: $752.60)
+  2022-10       $-124.69   (running: $627.91)
+  2023-09   +     $357.00   (running: $984.91)
+
+  ── All closed trades ───────────────────────────────────────────────
+  Entry       Dir       Entry$      Exit$         SL         TP   Lots         P&L  Days  Reason
+  ──────────────────────────────────────────────────────────────────────────────────────────────
+  2021-11-23  LONG     2045.10    2002.27    2002.27    2130.78   0.03     -128.51    21  SL
+  2022-08-30  LONG     1961.00    1921.37    1921.37    2040.26   0.03     -118.89    20  SL
+  2022-10-05  LONG     1967.38    1925.82    1925.82    2050.51   0.03     -124.69     5  SL
+  2023-09-05  LONG     2889.26    3008.26    2829.76    3008.26   0.03     +357.00     8  TP
+
+========================================================================
+  OUT-OF-SAMPLE  (2024-01-01 – present)
+========================================================================
+
+  ── Performance ─────────────────────────────────────────────────────
+  Total return                          -53.2%
+  Final equity                          $467.80
+  Sharpe ratio                          -1.025
+  Sortino ratio                         -0.287
+  Max drawdown                          -63.7%
+
+  ── Trade statistics ────────────────────────────────────────────────
+  Total trades                          2
+    Longs                               2  (0 wins)
+    Shorts                              0  (0 wins)
+  Win rate                              0.0%
+  Profit factor                         0.00
+  Avg R:R (realized)                    0.00:1
+  Avg win $                             $0.00
+  Avg loss $                            $266.10
+  Avg hold days                         11.5
+
+  ── Filter activity (signals blocked) ───────────────────────────────
+  DXY filter blocks                     3
+  Trend align blocks                    4
+  2nd-touch blocks                      278
+  News/Friday blocks                    86
+  Total signals blocked                 371
+
+  ── Capital milestones ──────────────────────────────────────────────
+  No major milestones reached in this period.
+
+  ── Monthly P&L (by trade exit date) ────────────────────────────────
+  2024-12       $-265.11   (running: $734.89)
+  2025-02       $-267.08   (running: $467.80)
+
+  ── All closed trades ───────────────────────────────────────────────
+  Entry       Dir       Entry$      Exit$         SL         TP   Lots         P&L  Days  Reason
+  ──────────────────────────────────────────────────────────────────────────────────────────────
+  2024-11-25  LONG     4414.39    4326.02    4326.02    4591.13   0.03     -265.11    16  SL
+  2025-02-13  LONG     4589.99    4500.96    4500.96    4768.04   0.03     -267.08     7  SL
+
+========================================================================
+  IMPLEMENTATION NOTES & APPROXIMATIONS
+========================================================================
+
+  1. TIMEFRAME APPROXIMATION
+     Entry signals nominally 15min–1hr in live trading. Daily bars are
+     used as proxy because yfinance 1hr data is limited to ~730 days,
+     covering only ~2024-present. True hourly backtesting from 2020
+     requires a paid data feed (e.g. Polygon.io, Alpaca historical).
+
+  2. SUPPLY & DEMAND ZONES
+     Shved Supply and Demand (TradingView indicator) is approximated
+     via swing pivots: local High/Low extremes within ±10 bars.
+     True S&D zones incorporate order-block logic not replicated here.
+
+  3. SECOND-TOUCH FILTER
+     Implemented as: a prior same-direction EMA9/21 crossover signal
+     must exist within the preceding 40 bars. This proxies 'price has
+     previously tested this EMA level and bounced.'
+
+  4. NEWS FILTER
+     All Fridays blocked (covers NFP). FOMC dates 2020–2026 hardcoded.
+     CPI release dates NOT filtered (requires live economic calendar).
+     Recommended: add Investing.com or FRED calendar feed for CPI.
+
+  5. GOLD P&L FORMULA
+     P&L = Δprice ($/oz) × 100 oz/lot × lots
+     On Schwab futures: 1 GC contract = 100 oz; 1 MGC (micro) = 10 oz.
+     Translate: 0.03 lots → 3 oz → approximately 0.3 MGC contracts.
+
+  6. LOT SIZING
+     Brackets are fixed (not percentage-of-equity volatility-adjusted).
+     Consider Kelly fraction or fixed-fractional risk (1–2% per trade)
+     as a refinement once live slippage data is available.
+
+  7. DXY FILTER
+     Uses daily EMA9/21/50 stack. Strategy also mentions weekly — not
+     implemented here for DXY (only daily used). Adding weekly DXY
+     trend confirmation would likely reduce false positives further.
+
+  8. TP vs SL SAME-BAR CONVENTION
+     If both SL and TP are triggered within the same daily bar, TP is
+     awarded. Conservative alternative: award SL. Use hourly data to
+     disambiguate when available.

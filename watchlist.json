@@ -55,17 +55,48 @@
     "DELL",
     "RKLB",
     "SPCE",
-    "XOVR"
+    "XOVR",
+    "FDX",
+    "HPE",
+    "IFF",
+    "MRVL",
+    "VSXY",
+    "CRDO",
+    "TMHC",
+    "EUAD",
+    "SHLD",
+    "MPC",
+    "VLO",
+    "PSX",
+    "CIEN",
+    "KTOS",
+    "AVAV",
+    "RCAT",
+    "LHX",
+    "RTX",
+    "NOC",
+    "LDOS",
+    "JEDI",
+    "XAR",
+    "CVE",
+    "CNQ",
+    "BTE",
+    "OBE"
   ],
   "_additions": [
     {
       "symbol": "SNOW",
       "added": "2026-05-28",
+      "status": "watch_only",
+      "watch_only_reason": "Director Garrett sold $25M DISCRETIONARY (no 10b5-1, aff10b5One=0) on 2026-06-01 (acc 0001246215-26-000001). Insider sells at this scale without a trading plan flag elevate caution \u00e2\u20ac\u201d do NOT enter new SNOW positions. Existing positions: let technical stop govern exit.",
       "reason": "AI data warehousing demand; +37% AH earnings beat (Q1 FY27 +33% YoY, AWS $6B deal). High avg volume. Added by coordinator per agent_macro MAC-001/MAC-002 recommendation."
     },
     {
       "symbol": "DDOG",
       "added": "2026-05-28",
+      "status": "watch_only",
+      "caution": true,
+      "watch_only_reason": "Director Jacobson sold $9.99M DISCRETIONARY (no 10b5-1 plan) 2026-05-29 to 2026-06-01 (agent_edgar Pass 15, 2026-06-02). Discretionary insider sell at this scale without a trading plan flag elevates caution. Do NOT enter new LONG positions. Existing positions: tighten stops to protect gains. Re-evaluate when insider selling pressure resolves.",
       "reason": "Cloud monitoring; 1st-order beneficiary of AI data infrastructure demand. HIGH avg volume, NYSE. Added per agent_macro MAC-001 SNOW-sympathy recommendation."
     },
     {
@@ -134,12 +165,12 @@
       "entry_thesis": "loyalty_revenue_resilience -- SkyMiles/AmEx co-brand decouples from pure-airline fuel/demand beta; Berkshire institutional backing confirms generational compounder quality",
       "current_score": 8.0,
       "status": "active_monitoring",
-      "trigger_conditions": "RSI pullback < 68; target entry zone ~$78-79",
+      "trigger_conditions": "RSI pullback < 65; target entry zone ~$78-79 (tightened from RSI<68 per agent_edgar Pass 14: Bellemare $2.04M + Ausband $800K discretionary sells 2026-06-01)",
       "planned_entry_zone": [
         78.0,
         79.0
       ],
-      "berkshire_thesis_upgrade": "2026-05-30 — Berkshire Hathaway Q1 2026 13F disclosed $2.6B stake in DAL. This OVERRIDES the prior EVP/CPO insider sell caution ($800K discretionary at $79-81). Buffett/Berkshire institutional backing at this scale supersedes individual EVP sale. Defer flag removed. Enter on next RSI<68 pullback to $78-79 (no further waiting required).",
+      "berkshire_thesis_upgrade": "2026-05-30 \u00e2\u20ac\u201d Berkshire Hathaway Q1 2026 13F disclosed $2.6B stake in DAL. This OVERRIDES the prior EVP/CPO insider sell caution ($800K discretionary at $79-81). Buffett/Berkshire institutional backing at this scale supersedes individual EVP sale. Defer flag removed. Enter on next RSI<68 pullback to $78-79 (no further waiting required).",
       "reason": "Long standalone -- SkyMiles/AmEx co-brand revenue stream provides resilience vs. pure-airline fuel and demand beta. THESIS UPGRADED 2026-05-30: Berkshire Hathaway $2.6B Q1 2026 13F position confirms institutional quality validation. Prior EVP/CPO sell ($800K, Ausband) is de-weighted vs. Berkshire scale. Entry active on next RSI<68 pullback to $78-79. Coordinator-approved from Hormuz trade scan + Berkshire thesis upgrade (agent_edgar 4th pass 2026-05-30)."
     },
     {
@@ -173,7 +204,7 @@
       "signal_score": 8.5,
       "status": "entry_activated",
       "entry_target": 248.77,
-      "entry_activation_note": "2026-05-30 ACTIVATED — Q1 2026 earnings confirmed crack spread thesis (+120% earnings beat, record refining margins). Current price $248.77 is BELOW original planned entry $254.65. Entry activated at market. 2 shares at ~$248.77 (sleeve notional $5,000). Score upgraded 7.0→8.5 on earnings beat confirmation.",
+      "entry_activation_note": "2026-05-30 ACTIVATED \u00e2\u20ac\u201d Q1 2026 earnings confirmed crack spread thesis (+120% earnings beat, record refining margins). Current price $248.77 is BELOW original planned entry $254.65. Entry activated at market. 2 shares at ~$248.77 (sleeve notional $5,000). Score upgraded 7.0\u00e2\u2020\u20198.5 on earnings beat confirmation.",
       "stop": 231.5,
       "target_t1": 282.43,
       "target_t2": 310.21,
@@ -216,7 +247,7 @@
     {
       "symbol": "USO",
       "added": "2026-05-28",
-      "reason": "Hormuz thesis direct proxy — USO tracks front-month crude futures; rises directly with Hormuz supply disruption risk; cleaner than equities for macro entry-gate testing",
+      "reason": "Hormuz thesis direct proxy \u00e2\u20ac\u201d USO tracks front-month crude futures; rises directly with Hormuz supply disruption risk; cleaner than equities for macro entry-gate testing",
       "entry_thesis": "hormuz_structural",
       "sector": "energy",
       "notes": "ETF proxy for WTI crude; use as macro signal confirmer and direct thesis vehicle alongside XOM/CVX/SLB"
@@ -226,29 +257,29 @@
     {
       "symbol": "GEV",
       "added": "2026-05-29",
-      "reason": "GE Vernova — AI data center power infrastructure. Coatue Q1 2026 13F: $1.58B position (multiple lots). Thesis: hyperscaler AI capex drives exponential power demand; GEV is primary beneficiary via gas turbines, grid equipment, electrification. NYSE listed. Large-cap. HIGH avg daily volume. Added by coordinator from agent_edgar/agent_macro Coatue 13F analysis (2026-05-28)."
+      "reason": "GE Vernova \u00e2\u20ac\u201d AI data center power infrastructure. Coatue Q1 2026 13F: $1.58B position (multiple lots). Thesis: hyperscaler AI capex drives exponential power demand; GEV is primary beneficiary via gas turbines, grid equipment, electrification. NYSE listed. Large-cap. HIGH avg daily volume. Added by coordinator from agent_edgar/agent_macro Coatue 13F analysis (2026-05-28)."
     },
     {
       "symbol": "CEG",
       "added": "2026-05-29",
-      "reason": "Constellation Energy — nuclear power for AI data center demand. Coatue Q1 2026 13F: $733M position. Thesis: tech hyperscalers (MSFT nuclear deal already signed) are contracting long-term nuclear power for carbon-free, always-on data center baseload; CEG is the largest US nuclear generator. NASDAQ listed. Large-cap. HIGH avg daily volume. Added by coordinator from agent_edgar/agent_macro Coatue 13F analysis (2026-05-28)."
+      "reason": "Constellation Energy \u00e2\u20ac\u201d nuclear power for AI data center demand. Coatue Q1 2026 13F: $733M position. Thesis: tech hyperscalers (MSFT nuclear deal already signed) are contracting long-term nuclear power for carbon-free, always-on data center baseload; CEG is the largest US nuclear generator. NASDAQ listed. Large-cap. HIGH avg daily volume. Added by coordinator from agent_edgar/agent_macro Coatue 13F analysis (2026-05-28)."
     },
     {
       "symbol": "EQIX",
       "added": "2026-05-29",
-      "reason": "Equinix — data center REIT, AI capacity infrastructure. Coatue Q1 2026 13F: $430M position. Thesis: AI compute demand drives hyperscaler co-location and interconnection demand at data center REITs; EQIX is the global leader with the largest interconnection footprint. NASDAQ listed. Large-cap. HIGH avg daily volume. Not a leveraged/inverse ETF (REIT). Added by coordinator from agent_edgar/agent_macro Coatue 13F analysis (2026-05-28)."
+      "reason": "Equinix \u00e2\u20ac\u201d data center REIT, AI capacity infrastructure. Coatue Q1 2026 13F: $430M position. Thesis: AI compute demand drives hyperscaler co-location and interconnection demand at data center REITs; EQIX is the global leader with the largest interconnection footprint. NASDAQ listed. Large-cap. HIGH avg daily volume. Not a leveraged/inverse ETF (REIT). Added by coordinator from agent_edgar/agent_macro Coatue 13F analysis (2026-05-28)."
     }
   ],
   "_additions_2026_05_30": [
     {
       "symbol": "CSGP",
       "added": "2026-05-30",
-      "reason": "CoStar Group — real estate data/SaaS. Announced $800M acquisition of Zonda (new-home construction data/analytics) on 2026-05-29; expands Homes.com vs Zillow/Redfin in residential new-construction segment. Cash deal, no shareholder vote, no financing condition = financial strength. NASDAQ listed. $13.15B market cap (actual). Avg daily volume well above 500K. Price ~$32.20 (actual as of 2026-05-30; NOTE: entry metadata at addition time was incorrect at $70-85/$25B — corrected by coordinator 7th pass). Deleted from Nasdaq-100 effective 2026-05-18. MEDIUM confidence from agent_edgar (2026-05-29). Added by coordinator per KAIZEN.md watchlist expansion authority."
+      "reason": "CoStar Group \u00e2\u20ac\u201d real estate data/SaaS. Announced $800M acquisition of Zonda (new-home construction data/analytics) on 2026-05-29; expands Homes.com vs Zillow/Redfin in residential new-construction segment. Cash deal, no shareholder vote, no financing condition = financial strength. NASDAQ listed. $13.15B market cap (actual). Avg daily volume well above 500K. Price ~$32.20 (actual as of 2026-05-30; NOTE: entry metadata at addition time was incorrect at $70-85/$25B \u00e2\u20ac\u201d corrected by coordinator 7th pass). Deleted from Nasdaq-100 effective 2026-05-18. MEDIUM confidence from agent_edgar (2026-05-29). Added by coordinator per KAIZEN.md watchlist expansion authority."
     },
     {
       "symbol": "SMCI",
       "added": "2026-05-30",
-      "reason": "Super Micro Computer — AI server infrastructure. WATCHLIST_CANDIDATE from agent_edgar (HIGH priority, 2026-05-30 4th pass). Taiwan authorities seized SMCI Taiwan subsidiary for anti-smuggling investigation; NVIDIA publicly endorsed SMCI compliance posture. 18% short interest creates squeeze setup on any positive resolution. AI server demand thesis intact (data center rack density, liquid cooling leadership). NASDAQ listed. Large-cap. Avg daily volume >> 500K. Price >> $5. Coordinator-verified criteria: exchange ✓, volume ✓, price ✓. Added by coordinator per KAIZEN.md watchlist expansion authority."
+      "reason": "Super Micro Computer \u00e2\u20ac\u201d AI server infrastructure. WATCHLIST_CANDIDATE from agent_edgar (HIGH priority, 2026-05-30 4th pass). Taiwan authorities seized SMCI Taiwan subsidiary for anti-smuggling investigation; NVIDIA publicly endorsed SMCI compliance posture. 18% short interest creates squeeze setup on any positive resolution. AI server demand thesis intact (data center rack density, liquid cooling leadership). NASDAQ listed. Large-cap. Avg daily volume >> 500K. Price >> $5. Coordinator-verified criteria: exchange \u00e2\u0153\u201c, volume \u00e2\u0153\u201c, price \u00e2\u0153\u201c. Added by coordinator per KAIZEN.md watchlist expansion authority."
     }
   ],
   "_additions_2026_05_29_session2": [
@@ -264,7 +295,7 @@
       "added": "2026-06-01",
       "status": "watch_only",
       "entry_trigger": "close > $260 AND ADX > 20",
-      "reason": "Ecolab — industrial cleaning/water treatment. CoolIT Systems AI liquid-cooling acquisition confirmed; $5B debt raise for acquisition financing with Sept 16 2026 hard close deadline. AI data center cooling infrastructure thesis: hyperscaler liquid-cooling demand secular tailwind. NYSE listed. Price ~$256 (above $5 min). ADV 1.6M (above 500K min). Not leveraged/inverse ETF. MEDIUM confidence (agent_edgar Pass 9, 2026-05-31). WATCH_ONLY until close > $260 with ADX > 20 trending confirmation. Added by coordinator per KAIZEN.md watchlist expansion authority (Pass 12, 2026-06-01)."
+      "reason": "Ecolab \u00e2\u20ac\u201d industrial cleaning/water treatment. CoolIT Systems AI liquid-cooling acquisition confirmed; $5B debt raise for acquisition financing with Sept 16 2026 hard close deadline. AI data center cooling infrastructure thesis: hyperscaler liquid-cooling demand secular tailwind. NYSE listed. Price ~$256 (above $5 min). ADV 1.6M (above 500K min). Not leveraged/inverse ETF. MEDIUM confidence (agent_edgar Pass 9, 2026-05-31). WATCH_ONLY until close > $260 with ADX > 20 trending confirmation. Added by coordinator per KAIZEN.md watchlist expansion authority (Pass 12, 2026-06-01)."
     }
   ],
   "_additions_2026_06_01_session2": [
@@ -278,12 +309,18 @@
       "symbol": "RKLB",
       "added": "2026-06-01",
       "layer": "SWING",
+      "status": "active_monitoring",
+      "status_updated": "2026-06-03",
+      "status_note": "Upgraded from watch_only: 4 of 5 C-suite sellers confirmed under Rule 10b5-1 plans (RSU tax withholding, plan adopted Sep 19 2025). CFO Spice, COO Klein (x2), GC Kampani (x2), President Clevenger all confirmed 10b5-1. CAUTION REMAINS for Director Slusky (~$8.96M via Abalone Cove LLLP, May 28 only \u00e2\u20ac\u201d single Form 4, acc 0002001011-26-000082, 60K shares; prior $20.76M figure was overstated from secondary source, CORRECTED 2026-06-03 Pass 19) \u00e2\u20ac\u201d no 10b5-1 plan confirmed in any source. Family LP/LLLP structure without plan documentation is a separate caution factor. Do not size into full position until Slusky plan status verified. (agent_edgar Pass 19, 2026-06-03)",
       "reason": "Rocket Lab -- pre-earnings surface signal (IV spike). Surfaced by surface-queue scan. Added by coordinator per KAIZEN.md watchlist expansion authority."
     },
     {
       "symbol": "SPCE",
       "added": "2026-06-01",
       "layer": "SWING",
+      "status": "watch_only",
+      "watch_only_reason": "8-K Item 8.01 filed 2026-06-02: equity dilution via debt-for-stock swap, ~$30.5M redeemed in stock with June 10 redemption date. Block new LONG entries through 2026-06-10. Re-evaluate after redemption complete. (agent_edgar Pass 15)",
+      "watch_only_expires": "2026-06-10",
       "reason": "Virgin Galactic -- pre-earnings surface signal. Surfaced by surface-queue scan. Added by coordinator per KAIZEN.md watchlist expansion authority."
     },
     {
@@ -293,11 +330,288 @@
       "reason": "IV spike signal surfaced overnight. Added by coordinator per KAIZEN.md watchlist expansion authority."
     }
   ],
+  "_additions_2026_06_02": [
+    {
+      "symbol": "FDX",
+      "added": "2026-06-02",
+      "layer": "SWING",
+      "reason": "FedEx spin-off of FedEx Freight (FDXF) completed June 1, 2026. Post-spin FDX is now a pure-play express/ground parcel network. Post-spin dip long setup ACTIVE per agent_edgar Pass 14 (HIGH confidence). NYSE listed. Large-cap. ADV >> 500K. Price >> $5. Note: FDXF (new ticker) DEFERRED \u00e2\u20ac\u201d 2-4 week wait for trading history before entry. Added by coordinator per KAIZEN.md watchlist expansion authority."
+    },
+    {
+      "symbol": "HPE",
+      "added": "2026-06-02",
+      "layer": "SWING",
+      "reason": "Hewlett Packard Enterprise \u00e2\u20ac\u201d AI server/networking infrastructure. Q2 FY2026 beat: +40% YoY revenue, EPS 44% beat. Elliott Management amended board agreement (cap 14 directors, Christopher Hsu appointed June 1). H3C 5.2% stake sold to UNIS for $370.4M (closed May 28) \u00e2\u20ac\u201d deleverage confirmed. DELL sympathy + AVGO pre-earnings AI hardware sector bid. NYSE listed. Large-cap. ADV >> 500K. Price >> $5. HIGH confidence from agent_edgar Pass 14. Added by coordinator per KAIZEN.md watchlist expansion authority."
+    },
+    {
+      "symbol": "IFF",
+      "added": "2026-06-02",
+      "status": "watch_only",
+      "entry_trigger": "ADX > 20 AND RSI < 65 (pullback entry after deleverage re-rating)",
+      "reason": "International Flavors & Fragrances \u00e2\u20ac\u201d Food Ingredients division sold to CVC Capital for ~$4.3B ($3.8B net cash proceeds + ~$200M minority stake). Structural deleverage catalyst: proceeds expected to reduce IFF's $10B+ debt load materially. MEDIUM confidence from agent_edgar Pass 14. NYSE listed. ADV typically 1-2M shares (>500K min). Price > $5. WATCH_ONLY pending technical setup (ADX > 20 AND RSI < 65). Added by coordinator per KAIZEN.md watchlist expansion authority."
+    },
+    {
+      "symbol": "MRVL",
+      "added": "2026-06-02",
+      "layer": "SWING",
+      "reason": "Marvell Technology \u00e2\u20ac\u201d AI custom silicon and networking interconnect. COMPUTEX 2026: Jensen Huang endorsed MRVL as 'trillion-dollar company' candidate; Teralynx T100 AI interconnect chip announced (hyperscaler custom silicon for AI data centers). Structural AI networking thesis: MRVL is primary beneficiary of hyperscaler move to custom networking ASICs alongside NVDA GPU clusters. HIGH confidence from agent_edgar Pass 15 (2026-06-02). NASDAQ listed. Large-cap. ADV ~5-8M shares/day (>> 500K min). Price ~$80-100 (>> $5 min). Not leveraged/inverse ETF. Added by coordinator per KAIZEN.md watchlist expansion authority (Pass 15, 2026-06-02)."
+    }
+  ],
+  "_additions_2026_06_02_session2": [
+    {
+      "symbol": "VSXY",
+      "added": "2026-06-02",
+      "layer": "SWING",
+      "status": "watch_and_wait",
+      "status_updated": "2026-06-03",
+      "status_note": "Pass 18 (2026-06-03): Day 2 post-gap choppy ($72-$79 intraday range, closed ~$78.96, -1.4%). Active proxy battle (Board composition) adds volatility beyond earnings catalyst. NO clean higher-low yet. Entry criteria NOT met. Preferred entry zone: $74-76 (gap support). Alternatively: 5-day EMA touch + ADX > 20 if price stabilizes above $78. DO NOT chase. (agent_edgar Pass 18, 2026-06-03)",
+      "entry_trigger": "post-gap consolidation entry (RSI < 65, ADX > 20, gap fill or first higher-low formation; preferred zone $74-76)",
+      "ticker_change_note": "Ticker changed from VSCO to VSXY effective 2026-06-02. Any system references to VSCO must be updated.",
+      "reason": "Victoria's Secret \u00e2\u20ac\u201d Q1 FY2026 massive beat: Sales $1.560B (+15% YoY), Adj EPS $0.60 vs $0.20-0.30 consensus guide (3x beat), full-year guidance raised. EDGAR VERIFIED (acc 0001856437-26-000011, primary 8-K confirmed agent_edgar Pass 16). Insider picture CLEAN: last insider activity was April 2 director buys \u00e2\u20ac\u201d no sells. Consumer turnaround thesis: brand repositioning + international expansion driving top-line reacceleration. NYSE listed. Price ~$78 (above $5 min). ADV >> 500K. Not leveraged/inverse ETF. HIGH confidence from agent_edgar Pass 16 (2026-06-02). WATCH_AND_WAIT for post-earnings gap consolidation before entry \u00e2\u20ac\u201d avoid chasing the gap. Added by coordinator per KAIZEN.md watchlist expansion authority (Pass 16, 2026-06-02)."
+    },
+    {
+      "symbol": "CRDO",
+      "added": "2026-06-02",
+      "layer": "SWING",
+      "reason": "Credo Technology Group \u00e2\u20ac\u201d AI connectivity semiconductors. Q4 revenue +157% YoY driven by AI data center interconnect demand. HIGH confidence from agent_edgar Pass 12. NASDAQ listed. ADV >> 500K. Price >> $5. Not leveraged/inverse ETF. Added by coordinator per KAIZEN.md watchlist expansion authority."
+    },
+    {
+      "symbol": "TMHC",
+      "added": "2026-06-02",
+      "layer": "SWING",
+      "status": "merger_arb",
+      "status_updated": "2026-06-03",
+      "status_note": "Pass 18 (2026-06-03): HSR filing not yet publicly disclosed (deal announced May 31 \u00e2\u20ac\u201d only 3 days old; normal timeline). Close target H2 2026 pending shareholder vote + antitrust clearance. Berkshire Hathaway acquirer = low financing/MAC risk (cash deal, $350B+ cash). Spread to $72.50 represents arb profit. Risk: DOJ/FTC opposition (unlikely given Berkshire precedent). Long TMHC at market = collect spread. (agent_edgar Pass 18, 2026-06-03)",
+      "entry_thesis": "Berkshire Hathaway all-cash acquisition at $72.50/share (24% premium). Merger arbitrage setup \u00e2\u20ac\u201d long TMHC vs spread to $72.50 deal price. Catalyst: deal close expected pending HSR clearance and shareholder vote (H2 2026).",
+      "deal_price": 72.5,
+      "deal_premium_pct": 24.0,
+      "acquirer": "Berkshire Hathaway",
+      "reason": "Taylor Morrison Home Corporation \u00e2\u20ac\u201d merger arb. Berkshire Hathaway announced all-cash acquisition at $72.50/share (24% premium to unaffected price). NYSE listed. HIGH confidence from agent_edgar Pass 13. ADV to be verified. Standard merger arb: long TMHC, target spread compression to $72.50 deal price. Risk: deal break (antitrust, financing, MAC clause). Added by coordinator per KAIZEN.md watchlist expansion authority (Pass 13, 2026-06-02)."
+    }
+  ],
+  "_additions_2026_06_03_edgar_intel": [
+    {
+      "symbol": "AVGO",
+      "added": "pre-existing",
+      "status": "enter_on_dip",
+      "status_updated": "2026-06-03",
+      "status_note": "Q2 FY2026 BEAT: Revenue $22,187M (+48% YoY), AI semi $10.8B (+143% YoY), FCF $10,262M (46% margin), Non-GAAP EPS $2.44. Q3 GUIDE $29.4B (+84% YoY) \u00e2\u20ac\u201d largest forward guidance in Broadcom history. AI guide $16.0B/Q3 = +48% QoQ. AH -3% on infrastructure software miss vs $7.32B est. ($7.18B actual). Insider picture CLEAN (no Form 4 since 2026-04-22, routine RSU). ENTRY: BUY DIP \u00e2\u20ac\u201d pullback to 5-day EMA on June 4+ open. If gap-down: wait for VWAP recapture. DO NOT chase flat/up open. Target: 12-week hold into Q3 FY2026 earnings (September 2026). Stop: close below 20-day EMA. Size: standard SWING allocation. (agent_edgar Pass 18, 2026-06-03)"
+    }
+  ],
+  "_additions_defense_etf_2026_06_03": [
+    {
+      "symbol": "EUAD",
+      "added": "2026-06-03",
+      "layer": "SWING",
+      "reason": "Select STOXX Europe Aerospace & Defense ETF \u00e2\u20ac\u201d US-listed vehicle for the European defense spending tailwind. Resolves the alpaca_no_otc constraint: the OTC/pink ADRs (RNMBY, THLLY, FINMY, SAABY, KBGGY) cannot be opened on Alpaca; EUAD is the US-listed expression of that thesis. Coordinator-approved."
+    },
+    {
+      "symbol": "SHLD",
+      "added": "2026-06-03",
+      "layer": "SWING",
+      "reason": "Global X Defense Tech ETF \u00e2\u20ac\u201d US-listed defense/defense-tech vehicle. Companion to EUAD for expressing the defense thesis under the Alpaca no-OTC constraint (see alpaca_no_otc). Coordinator-approved."
+    }
+  ],
+  "_additions_2026_06_04_hormuz_refiners": [
+    {
+      "symbol": "VLO",
+      "added": "2026-06-04",
+      "layer": "SWING",
+      "direction": "long",
+      "entry_thesis": "hormuz_refiner_crackspread",
+      "signal_score": 8.0,
+      "status": "pending_entry",
+      "entry_trigger": "ADX > 25 AND VolRatio >= 1.5 (live gate met) OR macro_boost variant approved",
+      "stop_basis": "2x ATR below entry",
+      "notes": "Valero Energy \u00e2\u20ac\u201d Gulf Coast refiner, widening crack spreads on Hormuz sour crude supply squeeze. Score 8.00 on June 3 close but ADX 12.0 / VolRatio 0.88 \u00e2\u20ac\u201d does not meet live SWING gates today. Enter when gates clear or macro-boost variant is backtested and approved. Added by coordinator per Hormuz cascade rescore 2026-06-04.",
+      "hormuz_cascade_brief_score": 8.0,
+      "hormuz_gate_status": "ADX_fail_12.0_need_25 | VolRatio_fail_0.88_need_1.5"
+    },
+    {
+      "symbol": "PSX",
+      "added": "2026-06-04",
+      "layer": "SWING",
+      "direction": "long",
+      "entry_thesis": "hormuz_refiner_crackspread",
+      "signal_score": 8.0,
+      "status": "pending_entry",
+      "entry_trigger": "ADX > 25 AND VolRatio >= 1.5 (live gate met) OR macro_boost variant approved",
+      "stop_basis": "2x ATR below entry",
+      "notes": "Phillips 66 \u00e2\u20ac\u201d integrated downstream refiner, crack spread tailwind from Hormuz. Score 8.00 on June 3 close but ADX 18.9 / VolRatio 0.78 \u00e2\u20ac\u201d does not meet live SWING gates today. Enter when gates clear or macro-boost variant is backtested and approved. ADX closest to clearing (18.9 vs 25 threshold). Added by coordinator per Hormuz cascade rescore 2026-06-04.",
+      "hormuz_cascade_brief_score": 8.0,
+      "hormuz_gate_status": "ADX_fail_18.9_need_25 | VolRatio_fail_0.78_need_1.5"
+    }
+  ],
+  "_additions_canada_sour_2026_06_07": {
+    "_theme": "Canadian sour crude (WCS) producers — thematic extension of Hormuz energy thesis",
+    "_coordinator_directive": "Coordinator-directed addition 2026-06-07. WCS (Western Canada Select) is a sour crude grade that directly substitutes for Middle Eastern sour crude cut off by the Hormuz disruption. SPR sour-crude runway depletion thesis. Extends existing energy holdings (VLO, MPC, PSX, USO, SLB, EQT). No PENDING_REVIEW required.",
+    "_alpaca_note": "CVE/CNQ on NYSE, BTE on NYSE, OBE on NYSE American — all verified as US-exchange-listed. TVE (TSX:TVE) and HWT (TSX:HWX) have no US listing and are routed to data/monitor_only.json.",
+    "CVE": {
+      "added": "2026-06-07",
+      "layer": "SWING",
+      "exchange": "NYSE",
+      "asset_class": "us_equity",
+      "market_cap_usd": "~$50B (large-cap)",
+      "dual_listed": "NYSE + TSX:CVE",
+      "est_30d_realized_vol_ann": "~30-35%",
+      "hedge_required": false,
+      "alpaca_tradable": true,
+      "thesis": "Canadian sour crude (WCS) producer — direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
+      "reason": "Cenovus Energy — integrated Canadian heavy oil producer, largest WCS producer by volume. Refinery integration provides crack-spread leverage alongside upstream WCS. NYSE listed, large-cap (~$50B USD), high avg daily volume. Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension."
+    },
+    "CNQ": {
+      "added": "2026-06-07",
+      "layer": "SWING",
+      "exchange": "NYSE",
+      "asset_class": "us_equity",
+      "market_cap_usd": "~$95B (large-cap)",
+      "dual_listed": "NYSE + TSX:CNQ",
+      "est_30d_realized_vol_ann": "~25-30%",
+      "hedge_required": false,
+      "alpaca_tradable": true,
+      "thesis": "Canadian sour crude (WCS) producer — direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
+      "reason": "Canadian Natural Resources — largest Canadian E&P by production (~1.4 MMboe/day), dominant Athabasca oil sands operator. NYSE listed, mega-cap (~$95B USD), high avg daily volume. Lowest vol and most liquid of the Canadian names. Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension."
+    },
+    "BTE": {
+      "added": "2026-06-07",
+      "layer": "SWING",
+      "exchange": "NYSE",
+      "asset_class": "us_equity",
+      "market_cap_usd": "~$3.1B USD (small-mid cap)",
+      "dual_listed": "NYSE + TSX:BTE",
+      "est_30d_realized_vol_ann": "~50% (borderline; weekly vol ~7%)",
+      "hedge_required": false,
+      "vol_watch": true,
+      "vol_watch_note": "Weekly realized vol ~7% annualizes to ~50% — under the 60% hedge threshold. However, WCS-thesis scenario could spike vol above 60% threshold during Hormuz escalation. Reassess at entry; apply hedge if realized vol exceeds 60% at time of order.",
+      "alpaca_tradable": true,
+      "liquidity_note": "Small-mid cap; avg daily vol adequate for paper trading but size conservatively",
+      "thesis": "Canadian sour crude (WCS) producer — direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
+      "reason": "Baytex Energy — pure-play Canadian heavy oil E&P (Peace River, Lloydminster, Peavine), significant WCS-price exposure. NYSE listed, ~$3.1B USD. Borderline vol (~50% annualized) — reassess at entry. Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension."
+    },
+    "OBE": {
+      "added": "2026-06-07",
+      "layer": "SWING",
+      "exchange": "NYSE American",
+      "asset_class": "us_equity",
+      "market_cap_usd": "~$700M USD (small cap)",
+      "dual_listed": "NYSE American + TSX:OBE",
+      "est_30d_realized_vol_ann": ">60% (estimated from price range: ~$683M-$829M-$610M over 2 months)",
+      "hedge_required": true,
+      "hedge_reason": "Small-cap (~$700M USD) WCS pure-play with estimated 30-day realized vol >60% annualized (price range implies high vol). Any entry must place a simultaneous hedge: protective put (>=1mo DTE, <=10% OTM), defined-risk spread, or cap size at 50% of normal lot.",
+      "alpaca_tradable": true,
+      "liquidity_note": "Small cap on NYSE American; thin float — size at 25-50% of normal lot; verify Alpaca paper fill quality before sizing up",
+      "thesis": "Canadian sour crude (WCS) producer — direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
+      "reason": "Obsidian Energy — small-cap Alberta WCS/heavy oil producer (Peace River, Willesden Green, Viking). NYSE American listed since 2022-01-31. High beta to WCS price. HEDGE REQUIRED on entry (small cap, est. vol >60%). Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension.",
+      "_routed_to_monitor_only": {
+        "TVE": "TSX:TVE only — Tamarack Valley Energy, no US listing. Routed to data/monitor_only.json. Express via CVE, BTE, OBE.",
+        "HWT": "TSX:HWX only — Headwater Exploration, no US listing. Coordinator used ticker HWT; TSX symbol is HWX (ticker discrepancy noted). Routed to data/monitor_only.json. Express via CVE, BTE, OBE."
+      }
+    }
+  },
   "_unlock_thesis_vocabulary": {
     "spinoff_candidate": "formal spin announced or under board review",
     "sum_of_parts_discount": "SoP > market cap by 30%+, no formal action yet",
     "divestiture_pending": "one or more segments under strategic review",
     "none": "no identifiable unlock catalyst"
   },
-  "_turnaround_ceo_threshold_note": "Set to true on entries that meet agent_night_queue.md N-006 turnaround-CEO eligibility (new CEO < 60 days, trackable prior success, defense/AI/energy/advanced-manufacturing sector, stock -40% from 52wk high or P/B < 1.0, pivot announcement on record). Reviewed nightly by overnight research agent."
+  "_turnaround_ceo_threshold_note": "Set to true on entries that meet agent_night_queue.md N-006 turnaround-CEO eligibility (new CEO < 60 days, trackable prior success, defense/AI/energy/advanced-manufacturing sector, stock -40% from 52wk high or P/B < 1.0, pivot announcement on record). Reviewed nightly by overnight research agent.",
+  "_additions_2026_06_05_edgar_pass20": {
+    "CIEN": {
+      "added": "2026-06-05",
+      "source": "agent_edgar Pass 20 \u2014 HIGH confidence",
+      "layer": "SWING",
+      "direction": "long",
+      "thesis": "AI data center optical networking \u2014 Q2 FY2026: revenue +40% YoY to $1.57B, adj EPS $1.64 (+290% YoY), FY2026 guidance raised to $6.3B (was $5.9B). Dominant supplier for hyperscaler AI DC interconnects (east-west traffic explosion). -19.6% gap-down on June 4 earnings (buy-the-rumor sell-the-news). Structural AI capex cycle intact.",
+      "entry_framework": "Post-earnings consolidation: RSI < 55, ADX > 20, volume normalizing. Entry zone $510-530. Stop: close below $480. T1: $580. T2: $620 (ATH).",
+      "insider_status": "CEO Smith sold 2,952sh June 2 via confirmed 10b5-1 plan (NEUTRAL \u2014 pre-planned RSU)",
+      "criteria_check": {
+        "exchange": "NYSE",
+        "price": "~$510-535 >> $5 min",
+        "adv": ">> 1M shares/day >> 500K min",
+        "not_etf": true
+      },
+      "status": "active_monitoring",
+      "added_by": "coordinator Pass 23 2026-06-05"
+    }
+  },
+    "_additions_killloop_isr_2026_06_05": {
+    "_theme": "Autonomous weapons / kill-loop / ISR pipeline",
+    "_coordinator_directive": "Coordinator directed 'Monitor all relevant symbols' for the autonomous weapons / kill loop / ISR pipeline theme on 2026-06-05 (explicit sign-off to add to watchlist.json).",
+    "_alpaca_verification": "All symbols verified live against Alpaca paper /v2/assets on 2026-06-05 (read-only GET, no orders). US equities and ETFs added below are tradable=True, status=active. OTC ADR (SAABF) routed to data/monitor_only.json instead.",
+    "KTOS": {
+        "added": "2026-06-05",
+        "layer": "SWING",
+        "exchange": "NASDAQ",
+        "asset_class": "us_equity",
+        "reason": "Kratos Defense & Security — XQ-58 Valkyrie autonomous Collaborative Combat Aircraft (CCA). Core kill-loop / autonomous weapons name. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+    },
+    "AVAV": {
+        "added": "2026-06-05",
+        "layer": "SWING",
+        "exchange": "NASDAQ",
+        "asset_class": "us_equity",
+        "hedge_required": true,
+        "hedge_reason": "IV rank ~76 (> 75 threshold per CLAUDE.md high-volatility hedge rule). Any entry must place a simultaneous hedge: protective put (>=1mo DTE, <=10% OTM), defined-risk spread, or cap size at 50% of normal lot.",
+        "reason": "AeroVironment — Switchblade loitering munitions; loitering-munition autonomy is central to the kill-loop thesis. Alpaca verified tradable=True 2026-06-05. HEDGE REQUIRED on entry (IV rank ~76). Added by coordinator per autonomous-weapons theme directive."
+    },
+    "RCAT": {
+        "added": "2026-06-05",
+        "layer": "SWING",
+        "exchange": "NASDAQ",
+        "asset_class": "us_equity",
+        "hedge_required": true,
+        "hedge_reason": "IV ~104 (well above the >75 IV-rank / >60% realized-vol hedge threshold per CLAUDE.md). Any entry must place a simultaneous hedge: protective put (>=1mo DTE, <=10% OTM), defined-risk spread, or cap size at 50% of normal lot.",
+        "reason": "Red Cat Holdings — SRR (Short Range Reconnaissance) military drones; ISR-pipeline name. Alpaca verified tradable=True 2026-06-05. HEDGE REQUIRED on entry (IV ~104, high-volatility). Added by coordinator per autonomous-weapons theme directive."
+    },
+    "LHX": {
+        "added": "2026-06-05",
+        "layer": "SWING",
+        "exchange": "NYSE",
+        "asset_class": "us_equity",
+        "reason": "L3Harris Technologies — Red Wolf autonomous weapon system + Shield AI partnership. Autonomous-weapons / kill-chain prime. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+    },
+    "RTX": {
+        "added": "2026-06-05",
+        "layer": "SWING",
+        "exchange": "NYSE",
+        "asset_class": "us_equity",
+        "reason": "RTX / Raytheon — Coyote Block 3 autonomous counter-drone system. Counter-UAS autonomy in the kill-loop theme. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+    },
+    "NOC": {
+        "added": "2026-06-05",
+        "layer": "SWING",
+        "exchange": "NYSE",
+        "asset_class": "us_equity",
+        "reason": "Northrop Grumman — autonomous systems portfolio + likely Vantor acquirer (ISR-pipeline M&A angle). Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+    },
+    "LDOS": {
+        "added": "2026-06-05",
+        "layer": "SWING",
+        "exchange": "NYSE",
+        "asset_class": "us_equity",
+        "reason": "Leidos Holdings — likely Vantor acquirer; ISR / mission-software pipeline exposure. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+    },
+    "JEDI": {
+        "added": "2026-06-05",
+        "layer": "SWING",
+        "exchange": "ARCA",
+        "asset_class": "etf",
+        "reason": "Defiance Drone & Modern Warfare ETF — thematic ETF for the autonomous-weapons / drone-warfare thesis. Listed ETF on NYSE Arca, not leveraged/inverse. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive.",
+        "note": "shortable=False on Alpaca (long-only vehicle)."
+    },
+    "XAR": {
+        "added": "2026-06-05",
+        "layer": "SWING",
+        "exchange": "ARCA",
+        "asset_class": "etf",
+        "reason": "SPDR S&P Aerospace & Defense ETF — broad A&D vehicle for the kill-loop / defense thesis (equal-weight, includes KTOS/AVAV/LHX/NOC/RTX constituents). Listed ETF on NYSE Arca, not leveraged/inverse. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+    },
+    "_skipped_already_present": {
+        "PLTR": "Already in symbols array (added 2026-05-28, AI-infrastructure thesis). Palantir Maven Smart System / AI kill-chain software is the same name — no duplicate added; thesis now also covers kill-loop software.",
+        "SHLD": "Already in symbols array (added 2026-06-03, defense-tech ETF). Global X Defense Tech ETF — no duplicate added."
+    },
+    "_routed_to_monitor_only": {
+        "SAABF": "OTC — Saab foreign-ordinary (Vantor ISR partnership). Alpaca verified tradable=False, status=inactive 2026-06-05 — cannot be traded. Listed in data/monitor_only.json. (Note: sponsored ADR SAABY was moved to data/monitor_only.json per coordinator cleanup 2026-06-05; both Saab symbols are now monitor-only.)"
+    }
+}
 }

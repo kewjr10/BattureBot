@@ -1,0 +1,40 @@
+# BattureBot — Python dependencies
+# Generated 2026-06-05 by KAIZEN-016.
+# Versions pinned to what is known-good as of this date.
+# Sandbox-verified versions (numpy, pandas, requests, python-dateutil, keyring)
+# are pinned exactly; others pinned to current PyPI release.
+#
+# Install:  pip install -r requirements.txt --break-system-packages
+
+# ── Core data / math ──────────────────────────────────────────────────────────
+numpy==2.2.6
+pandas==2.3.3
+python-dateutil==2.9.0.post0
+
+# ── HTTP / networking ─────────────────────────────────────────────────────────
+requests==2.33.1
+
+# ── AI / LLM ─────────────────────────────────────────────────────────────────
+anthropic==0.105.2
+
+# ── Broker integrations ───────────────────────────────────────────────────────
+# Alpaca (options broker — AlpacaOptionsBroker in options_broker.py)
+alpaca-py==0.43.4
+# OANDA (forex broker — OANDABroker in forex_broker.py; required by test_forex_broker.py)
+oandapyV20==0.7.2
+
+# ── Market data ───────────────────────────────────────────────────────────────
+# Fallback price/IV data; Schwab is primary when authenticated
+yfinance==1.4.1
+
+# ── Scheduler ────────────────────────────────────────────────────────────────
+schedule==1.2.2
+
+# ── Credentials ──────────────────────────────────────────────────────────────
+keyring==23.5.0
+
+# ── Process utilities ─────────────────────────────────────────────────────────
+psutil==7.2.2
+
+# ── Testing ───────────────────────────────────────────────────────────────────
+pytest==9.0.3

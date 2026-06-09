@@ -9,6 +9,7 @@ Live mode: NOT enabled — options execution is paper-only until explicitly upgr
 """
 
 import logging
+import math
 import time
 from datetime import datetime, timedelta
 from typing import Optional
@@ -19,16 +20,12 @@ from config import ALPACA_API_KEY, ALPACA_SECRET_KEY, BROKER_MODE
 
 logger = logging.getLogger(__name__)
 
-_PAPER_BASE_URL = "https://paper-api.alpaca.markets"
-_LIVE_BASE_URL  = "https://api.alpaca.markets"
-
 # ---------------------------------------------------------------------------
 # Broker client (lazy init — avoids import errors if alpaca-py not installed)
 # ---------------------------------------------------------------------------
 def _get_trading_client():
     try:
         from alpaca.trading.client import TradingClient
-        base_url = _PAPER_BASE_URL if BROKER_MODE != "LIVE" else _LIVE_BASE_URL
         return TradingClient(
             api_key=ALPACA_API_KEY,
             secret_key=ALPACA_SECRET_KEY,
@@ -125,7 +122,10 @@ class AlpacaOptionsBroker:
             now = datetime.now()
 
             for exp_str in expirations:
-                exp_date = datetime.strptime(exp_str, "%Y-%m-%d")
+                try:
+                    exp_date = datetime.strptime(exp_str, "%Y-%m-%d")
+                except (ValueError, TypeError):
+                    continue  # Skip a malformed expiry rather than aborting the whole chain
                 dte = (exp_date - now).days
                 if dte < 20 or dte > 65:
                     continue  # Only 20-65 DTE range
@@ -307,7 +307,7 @@ class AlpacaOptionsBroker:
 
         Never raises; on any failure returns a dict with hedge_placed=False.
         """
-        contracts = max(1, int(equity_shares) // 100)
+        contracts = max(1, math.ceil(equity_shares / 100))
         strike    = round(float(equity_price) * float(strike_pct), 2)
         target_date = datetime.now() + timedelta(days=int(dte_days))
         expiry_str: Optional[str] = target_date.strftime("%Y-%m-%d")
@@ -447,7 +447,7 @@ class AlpacaOptionsBroker:
             return [
                 {
                     "symbol":   p.symbol,
-                    "qty":      int(p.qty),
+                    "qty":      int(float(p.qty)),  # Alpaca qty is a string; may be fractional ("1.0")
                     "side":     p.side,
                     "avg_cost": float(p.avg_entry_price),
                     "market_value": float(p.market_value or 0),
@@ -488,7 +488,7 @@ def place_protective_put(
         logger.error(f"place_protective_put shim failed for {symbol}: {e}")
         return {
             "symbol": symbol,
-            "contracts": max(1, int(equity_shares) // 100),
+            "contracts": max(1, math.ceil(equity_shares / 100)),
             "strike": round(float(equity_price) * float(strike_pct), 2),
             "expiry": None,
             "order_id": None,

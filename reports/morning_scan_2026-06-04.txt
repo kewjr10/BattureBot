@@ -1,0 +1,24 @@
+================================================================================
+  BATTURE BOT — MORNING SCAN   2026-06-04   (Pre-Market 9:15 ET)
+================================================================================
+
+MACRO ENVIRONMENT
+────────────────────────────────────────────────────────────────────────────────
+  Risk Level : LOW  (0/100)
+  FRED  |  T10Y2Y: 0.41  |  UNRATE: 4.3%  |  FedFunds: 3.63%
+  EIA Signals  : BULLISH_OIL, BULLISH_GAS
+  ADS-B / AIS  : 303 military aircraft | 0 vessels at chokepoints
+  Cloudflare   : 4 network anomaly/anomalies detected
+
+TOP CANDIDATES
+────────────────────────────────────────────────────────────────────────────────
+  SYM      LAYER  DIR    SCORE    ENTRY     STOP    TARGET      R  FLAGS
+  -------- ------ ----- ------ -------- -------- --------- ------  -------------------------
+  F        SWING  BUY     9.00    14.93    13.99     16.72   1.90  
+  ROST     SWING  BUY     9.00   234.81   225.33    262.99   2.97  
+  HPE      HOLD   BUY     7.19    37.58    30.06     56.37   2.50  [ATH_BREAKOUT]  AVOID — earnings 2026-06-01
+  NTAP     HOLD   BUY     7.08   139.36   111.49    209.04   2.50  [ATH_BREAKOUT]
+
+────────────────────────────────────────────────────────────────────────────────
+  Scan run  : 2026-06-04  |  Symbols evaluated : see log
+================================================================================

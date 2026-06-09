@@ -801,3 +801,659 @@ Pre-market prep started.
 ---
 ### overnight_agent | 2026-06-01T09:25:49.012544-04:00
 Night queue: 169 PENDING_REVIEW items awaiting review.
+
+---
+### overnight_agent | 2026-06-01T22:10:44.496457-04:00
+Cycle complete in 623.1s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-01T22:27:28.319040-04:00
+Cycle complete in 103.8s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-01T22:52:13.174241-04:00
+Cycle complete in 584.8s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-01T23:08:30.649408-04:00
+Cycle complete in 77.5s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-01T23:33:03.912736-04:00
+Cycle complete in 573.2s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-01T23:49:14.323200-04:00
+Cycle complete in 70.4s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T00:13:36.576001-04:00
+Cycle complete in 562.2s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T00:29:48.311596-04:00
+Cycle complete in 71.7s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T00:54:12.007932-04:00
+Cycle complete in 563.7s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T01:10:25.825946-04:00
+Cycle complete in 73.8s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T01:34:48.546918-04:00
+Cycle complete in 562.7s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T01:51:04.888337-04:00
+Cycle complete in 76.3s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T02:15:26.619214-04:00
+Cycle complete in 561.7s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T02:31:39.650756-04:00
+Cycle complete in 73.0s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T02:56:02.162137-04:00
+Cycle complete in 562.5s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T03:12:14.427281-04:00
+Cycle complete in 72.2s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T03:36:54.302401-04:00
+Cycle complete in 579.8s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T03:53:07.907843-04:00
+Cycle complete in 73.6s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T04:17:28.540824-04:00
+Cycle complete in 560.6s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T04:33:41.240434-04:00
+Cycle complete in 72.7s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T04:58:01.624481-04:00
+Cycle complete in 560.4s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T05:14:13.310465-04:00
+Cycle complete in 71.7s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T05:39:08.382174-04:00
+Cycle complete in 595.0s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T05:55:21.308866-04:00
+Cycle complete in 72.9s | symbols=48 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=6 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T09:25:21.606590-04:00
+Pre-market prep started.
+
+---
+### overnight_agent | 2026-06-02T09:25:21.609041-04:00
+Night queue: 217 PENDING_REVIEW items awaiting review.
+
+---
+### overnight_agent | 2026-06-02T22:11:33.802614-04:00
+Cycle complete in 670.8s | symbols=55 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=1692
+
+---
+### overnight_agent | 2026-06-02T22:28:40.624491-04:00
+Cycle complete in 126.8s | symbols=55 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T22:55:50.884077-04:00
+Cycle complete in 730.2s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T23:13:06.094262-04:00
+Cycle complete in 135.2s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T23:20:55.027369-04:00
+overnight_agent daemon started.
+
+---
+### overnight_agent | 2026-06-02T23:33:31.696765-04:00
+Cycle complete in 756.7s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-02T23:50:38.444291-04:00
+Cycle complete in 126.7s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T00:17:48.797775-04:00
+Cycle complete in 730.3s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T00:34:59.877818-04:00
+Cycle complete in 131.1s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T01:02:14.064571-04:00
+Cycle complete in 734.2s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T01:19:28.094164-04:00
+Cycle complete in 134.0s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T01:46:36.461436-04:00
+Cycle complete in 728.4s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T02:03:46.549810-04:00
+Cycle complete in 130.1s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T02:31:04.855536-04:00
+Cycle complete in 738.3s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T02:48:11.645122-04:00
+Cycle complete in 126.8s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T03:15:20.152857-04:00
+Cycle complete in 728.5s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T03:32:27.703519-04:00
+Cycle complete in 127.5s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T03:59:40.300073-04:00
+Cycle complete in 732.6s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T04:16:46.081082-04:00
+Cycle complete in 125.8s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T04:43:55.968429-04:00
+Cycle complete in 729.9s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T05:01:05.777324-04:00
+Cycle complete in 129.8s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T05:28:30.933279-04:00
+Cycle complete in 745.2s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T05:45:52.820327-04:00
+Cycle complete in 141.9s | symbols=61 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T09:25:53.970452-04:00
+Pre-market prep started.
+
+---
+### overnight_agent | 2026-06-03T09:25:53.971374-04:00
+Night queue: 270 PENDING_REVIEW items awaiting review.
+
+---
+### overnight_agent | 2026-06-03T12:01:18.710667-04:00
+overnight_agent daemon started.
+
+---
+### overnight_agent | 2026-06-03T13:47:37.618292-04:00
+overnight_agent daemon started.
+
+---
+### overnight_agent | 2026-06-03T22:14:16.957139-04:00
+Cycle complete in 758.5s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=1
+
+---
+### overnight_agent | 2026-06-03T22:31:39.697988-04:00
+Cycle complete in 142.7s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T22:59:13.830265-04:00
+Cycle complete in 754.1s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T23:16:33.582256-04:00
+Cycle complete in 139.7s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-03T23:43:59.572612-04:00
+Cycle complete in 746.0s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T00:01:18.151676-04:00
+Cycle complete in 138.6s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T00:28:52.436908-04:00
+Cycle complete in 754.3s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T00:46:23.770101-04:00
+Cycle complete in 151.1s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T01:13:57.182060-04:00
+Cycle complete in 753.3s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T01:31:15.983729-04:00
+Cycle complete in 138.7s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T01:58:46.170239-04:00
+Cycle complete in 750.1s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T02:16:06.351002-04:00
+Cycle complete in 140.1s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T02:43:28.548439-04:00
+Cycle complete in 742.2s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T03:00:57.892732-04:00
+Cycle complete in 149.3s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T03:28:30.818699-04:00
+Cycle complete in 752.9s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T03:45:52.254750-04:00
+Cycle complete in 141.4s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T04:13:34.346357-04:00
+Cycle complete in 762.1s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T04:31:02.507142-04:00
+Cycle complete in 148.1s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T04:58:35.897977-04:00
+Cycle complete in 753.4s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T05:16:15.161880-04:00
+Cycle complete in 159.2s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T05:43:41.188556-04:00
+Cycle complete in 746.0s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T06:01:05.134802-04:00
+Cycle complete in 143.9s | symbols=63 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T09:26:05.297934-04:00
+Pre-market prep started.
+
+---
+### overnight_agent | 2026-06-04T09:26:05.303774-04:00
+Night queue: 322 PENDING_REVIEW items awaiting review.
+
+---
+### overnight_agent | 2026-06-04T22:15:41.842375-04:00
+Cycle complete in 934.0s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=11 credibility_new=1
+
+---
+### overnight_agent | 2026-06-04T22:46:23.697670-04:00
+Cycle complete in 941.8s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=11 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T23:16:55.336760-04:00
+Cycle complete in 931.6s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=11 credibility_new=0
+
+---
+### overnight_agent | 2026-06-04T23:47:29.468114-04:00
+Cycle complete in 934.1s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=11 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T00:18:24.195195-04:00
+Cycle complete in 954.7s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T00:50:18.379101-04:00
+Cycle complete in 1014.2s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T01:16:45.078164-04:00
+Cycle complete in 686.7s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T01:36:50.980423-04:00
+Cycle complete in 305.9s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T02:03:27.628115-04:00
+Cycle complete in 696.6s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T02:23:24.091873-04:00
+Cycle complete in 296.4s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T02:49:46.430797-04:00
+Cycle complete in 682.3s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T03:09:41.063641-04:00
+Cycle complete in 294.6s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T03:35:46.475397-04:00
+Cycle complete in 665.4s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T03:55:38.662304-04:00
+Cycle complete in 292.2s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T04:21:30.360451-04:00
+Cycle complete in 651.6s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T04:41:22.745350-04:00
+Cycle complete in 292.3s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T05:07:35.886385-04:00
+Cycle complete in 673.1s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T05:27:43.300502-04:00
+Cycle complete in 307.4s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=9 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T05:53:50.903603-04:00
+Cycle complete in 667.6s | symbols=66 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=8 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T09:28:51.192291-04:00
+Pre-market prep started.
+
+---
+### overnight_agent | 2026-06-05T09:28:51.196668-04:00
+Night queue: 389 PENDING_REVIEW items awaiting review.
+
+---
+### overnight_agent | 2026-06-05T15:22:15.287756-04:00
+overnight_agent daemon started.
+
+---
+### overnight_agent | 2026-06-05T22:26:44.693886-04:00
+Cycle complete in 1589.3s | symbols=67 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=11 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T22:42:36.223549-04:00
+overnight_agent daemon started.
+
+---
+### overnight_agent | 2026-06-05T22:56:17.308119-04:00
+Cycle complete in 821.1s | symbols=67 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=11 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T23:16:19.243256-04:00
+Cycle complete in 301.9s | symbols=76 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-05T23:42:48.131753-04:00
+Cycle complete in 688.9s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T00:02:34.838486-04:00
+Cycle complete in 286.7s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T00:29:01.624192-04:00
+Cycle complete in 686.8s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T00:48:45.450450-04:00
+Cycle complete in 283.8s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T01:16:57.950454-04:00
+Cycle complete in 792.5s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T01:36:51.913972-04:00
+Cycle complete in 294.0s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T02:04:02.875178-04:00
+Cycle complete in 731.0s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T02:24:51.997313-04:00
+Cycle complete in 349.1s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T02:50:42.688160-04:00
+Cycle complete in 650.7s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T03:11:17.180596-04:00
+Cycle complete in 334.5s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T03:37:07.983178-04:00
+Cycle complete in 650.8s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T03:57:42.407174-04:00
+Cycle complete in 334.4s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T04:23:22.537721-04:00
+Cycle complete in 640.1s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T04:44:00.372184-04:00
+Cycle complete in 337.8s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T05:09:47.924787-04:00
+Cycle complete in 647.5s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T05:30:16.376867-04:00
+Cycle complete in 328.4s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T05:56:07.248047-04:00
+Cycle complete in 650.9s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T22:15:39.122429-04:00
+Cycle complete in 869.9s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T22:33:48.300458-04:00
+Cycle complete in 189.2s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T23:02:42.811834-04:00
+Cycle complete in 834.5s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T23:20:51.129579-04:00
+Cycle complete in 188.3s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-06T23:49:46.119972-04:00
+Cycle complete in 835.0s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T00:07:32.899364-04:00
+Cycle complete in 166.8s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T00:36:29.402282-04:00
+Cycle complete in 836.5s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T00:54:24.672782-04:00
+Cycle complete in 175.3s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T01:24:03.002296-04:00
+Cycle complete in 878.3s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T01:42:53.585911-04:00
+Cycle complete in 230.4s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T02:11:02.719590-04:00
+Cycle complete in 789.0s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T02:29:56.062537-04:00
+Cycle complete in 233.3s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T02:58:28.284206-04:00
+Cycle complete in 812.2s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T03:17:01.542221-04:00
+Cycle complete in 213.2s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T03:46:01.361563-04:00
+Cycle complete in 839.8s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T04:04:24.371133-04:00
+Cycle complete in 203.0s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T04:32:22.558538-04:00
+Cycle complete in 778.2s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T04:50:42.733759-04:00
+Cycle complete in 200.2s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T05:18:40.316136-04:00
+Cycle complete in 777.6s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T05:37:06.167836-04:00
+Cycle complete in 205.8s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T06:04:54.840926-04:00
+Cycle complete in 768.7s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T22:19:06.036556-04:00
+Cycle complete in 849.6s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T22:36:32.095917-04:00
+Cycle complete in 146.0s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=12 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T23:05:47.313215-04:00
+Cycle complete in 855.2s | symbols=70 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=11 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T23:24:31.655188-04:00
+Cycle complete in 224.3s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-07T23:53:09.567604-04:00
+Cycle complete in 817.9s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T00:12:36.069293-04:00
+Cycle complete in 266.5s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T00:40:49.578103-04:00
+Cycle complete in 793.5s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=13 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T00:59:58.918929-04:00
+Cycle complete in 249.3s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T01:28:28.036931-04:00
+Cycle complete in 809.1s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T01:47:40.032387-04:00
+Cycle complete in 252.0s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T02:15:24.765317-04:00
+Cycle complete in 764.7s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T02:34:39.962497-04:00
+Cycle complete in 255.2s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T03:02:47.338298-04:00
+Cycle complete in 787.4s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T03:21:56.023001-04:00
+Cycle complete in 248.7s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T03:50:04.763016-04:00
+Cycle complete in 788.7s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T04:09:28.210591-04:00
+Cycle complete in 263.4s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T04:37:20.894402-04:00
+Cycle complete in 772.7s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T04:56:37.997424-04:00
+Cycle complete in 257.1s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T05:24:45.886754-04:00
+Cycle complete in 787.8s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T05:43:58.844167-04:00
+Cycle complete in 252.9s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T06:11:59.451567-04:00
+Cycle complete in 780.6s | symbols=74 rescore_hits=0 reddit_spikes=0 bluesky_hits=0 pre_earnings_flagged=10 credibility_new=0
+
+---
+### overnight_agent | 2026-06-08T09:26:59.726157-04:00
+Pre-market prep started.
+
+---
+### overnight_agent | 2026-06-08T09:26:59.728405-04:00
+Night queue: 78 PENDING_REVIEW items awaiting review.

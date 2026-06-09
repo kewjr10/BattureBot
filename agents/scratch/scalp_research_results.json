@@ -1,0 +1,55 @@
+{
+  "run_date": "2026-06-05",
+  "universe_size": 20,
+  "friction_rt_bps": 7,
+  "results": {
+    "ORB": {
+      "trade_count": 486,
+      "win_rate_pct": 51.4,
+      "avg_hold_min": 189.3,
+      "sharpe": 2.758,
+      "max_dd": -38.6634,
+      "profit_factor": 1.222
+    },
+    "VWAP_RECLAIM": {
+      "trade_count": 595,
+      "win_rate_pct": 50.1,
+      "avg_hold_min": 166.8,
+      "sharpe": -2.188,
+      "max_dd": -114.2435,
+      "profit_factor": 0.848
+    },
+    "EMA_MOMENTUM": {
+      "trade_count": 1036,
+      "win_rate_pct": 29.6,
+      "avg_hold_min": 65.3,
+      "sharpe": 0.029,
+      "max_dd": -103.856,
+      "profit_factor": 1.002
+    },
+    "GAP_FILL": {
+      "trade_count": 3549,
+      "win_rate_pct": 22.0,
+      "avg_hold_min": 163.8,
+      "sharpe": -16.172,
+      "max_dd": -26936.6508,
+      "profit_factor": 0.085
+    },
+    "MOMENTUM_CONT": {
+      "trade_count": 2705,
+      "win_rate_pct": 26.0,
+      "avg_hold_min": 48.1,
+      "sharpe": -32.19,
+      "max_dd": -695.9804,
+      "profit_factor": 0.497
+    }
+  },
+  "ranking": [
+    "ORB",
+    "EMA_MOMENTUM",
+    "VWAP_RECLAIM",
+    "GAP_FILL",
+    "MOMENTUM_CONT"
+  ],
+  "recommended_strategy": "ORB"
+}

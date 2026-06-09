@@ -236,16 +236,32 @@ function Write-Log([string]$msg, [string]$color = "White") {
     Write-Host $line -ForegroundColor $color
 }
 
-function Get-MostRecentSession {
-    $f = Get-ChildItem -Path $PROJECTS_DIR -Recurse -Filter "*.jsonl" -ErrorAction SilentlyContinue |
-         Sort-Object LastWriteTime -Descending |
-         Select-Object -First 1
-    if ($f) { return [System.IO.Path]::GetFileNameWithoutExtension($f.Name) }
+# KAIZEN C-013 / C-P-029 — Get-MostRecentSession (global newest-JSONL lookup) REMOVED.
+# This function was the cross-agent UUID contamination mechanism: it returned the globally
+# newest *.jsonl in $PROJECTS_DIR, a directory shared by ALL agents. A waiting agent could
+# therefore capture another agent's session UUID (confirmed: hold + macro both picked up
+# c4697322-... on 5/29). Session UUID is now captured timestamp-scoped to THIS agent's own
+# run via the $ownSession block after the claude invocation (LastWriteTime -gt $agentRunStart),
+# which structurally cannot return another agent's file. The old function is deleted entirely
+# so the contamination-prone global lookup cannot be reintroduced by accident.
+
+# KAIZEN P1 — primary parser for the canonical Claude CLI usage-limit message.
+# The CLI emits "Claude AI usage limit reached|<unix_seconds>" (pipe-delimited
+# epoch). Neither the old JSON ("resetsAt") nor the AM/PM parser matched this, so
+# EVERY rate limit fell through to the 5h fallback. Match the epoch directly.
+function Parse-ResetTimePipe([string]$line) {
+    # \d{10,} => unix seconds (10 digits covers 2001-2286), avoids matching short ints
+    if ($line -match "usage limit reached\D{0,4}(\d{10,})") {
+        $epoch  = [long]$Matches[1]
+        $origin = [datetime]"1970-01-01T00:00:00Z"
+        return $origin.AddSeconds($epoch).ToLocalTime()
+    }
     return $null
 }
 
 function Parse-ResetTime([string]$line) {
-    if ($line -match "resets\s+(\d{1,2}):(\d{2})(am|pm)\s*\(([^)]+)\)") {
+    # Tolerant of "resets 5:00pm (UTC)", "reset at 5:00 pm", and the no-timezone form.
+    if ($line -match "reset[s]?\s+(?:at\s+)?(\d{1,2}):(\d{2})\s*(am|pm)(?:\s*\(([^)]+)\))?") {
         $hour = [int]$Matches[1]
         $min  = [int]$Matches[2]
         $ampm = $Matches[3]
@@ -259,28 +275,25 @@ function Parse-ResetTime([string]$line) {
     return $null
 }
 
-function Extract-TextFromJson([string]$line) {
-    if ($line -notmatch '^\s*\{') { return $line }
-    if ($line -match '"subtype"\s*:\s*"hook_response"') { return "" }
-    if ($line -match '"result"\s*:\s*"([^"]+)"') { return $Matches[1] }
-    if ($line -match '"message"\s*:\s*"([^"]+)"') { return $Matches[1] }
-    if ($line -match '"text"\s*:\s*"([^"]{20,})"') { return $Matches[1] }
-    return $line
-}
-
 function Is-RateLimit([string]$line) {
-    if ($line -match '"type"\s*:\s*"rate_limit_event"' -and
-        $line -notmatch '"status"\s*:\s*"allowed"') {
-        return $true
-    }
-    $text = Extract-TextFromJson $line
-    if ($text -eq "") { return $false }
-    return ($text -match "session limit"     -or
-            $text -match "rate limit"        -or
-            $text -match "Rate limit"        -or
-            $text -match "Usage limit"       -or
-            $text -match "too many requests" -or
-            ($text -match "429" -and $text -match "error"))
+    # KAIZEN P0 (revised 2026-06-03) — match ONLY the structured stream-json event.
+    #
+    # A genuine rate limit arrives as a structured event:
+    #   {"type":"rate_limit_event", ... ,"status":"<not 'allowed'>", "resetsAt":<unix>}
+    #
+    # The previous version ALSO matched plain prose ("rate limit", "Usage limit",
+    # "429 error", ...) extracted from Claude's conversational output. That caused
+    # FALSE POSITIVES: every agent prompt tells Claude to read KAIZEN.md and the
+    # queue/log files, which DISCUSS rate limits as a known issue — so Claude's own
+    # response text contained those phrases and tripped a bogus "rate limit" within
+    # 15-90s of session start, forcing an unnecessary multi-hour sleep. Evidence:
+    # detections fired seconds after start and NEVER produced a parsed reset time
+    # (a real event carries resetsAt, which Parse-ResetTimeUnix would have parsed).
+    #
+    # The account has ample headroom (Claude Max), so prose matching is pure noise.
+    # Match the structured event only; ignore conversational text entirely.
+    return ($line -match '"type"\s*:\s*"rate_limit_event"' -and
+            $line -notmatch '"status"\s*:\s*"allowed"')
 }
 
 function Parse-ResetTimeUnix([string]$line) {
@@ -306,6 +319,43 @@ $totalWaitMins  = 0
 $agentRunStart  = [DateTime]::MinValue
 # KAIZEN C-P-039 — safe default: empty array so -notin works correctly when no claude.exe running
 $preRunPids     = @()
+# KAIZEN C-039 / C-P-074 — bounded retry on transient claude.exe exit code -1
+$minus1Retries     = 0
+$MINUS1_MAX_RETRIES = 2   # initial attempt + 2 retries = up to 3 attempts on a -1 exit
+
+# KAIZEN C-P-059 — startup jitter to prevent simultaneous-start UUID collision
+# When multiple agents start at the same second (e.g. after a shared rate-limit reset),
+# C-P-032's timestamp-scoped UUID capture fails and both agents capture the same JSONL.
+# A random 0-59s delay reduces the probability of same-second starts to ~zero.
+$startJitterSecs = Get-Random -Minimum 0 -Maximum 60
+if ($startJitterSecs -gt 0) {
+    Write-Log "Startup jitter: waiting ${startJitterSecs}s to prevent concurrent UUID collision" DarkGray
+    Start-Sleep -Seconds $startJitterSecs
+}
+
+# KAIZEN C-018 / C-P-039b — session-start zombie sweep (runs ONCE before the retry loop).
+# The per-run cleanup inside the loop only kills zombies THIS agent spawned. Pre-existing
+# headless claude.exe processes from prior runs/days accumulate (57+ observed) and are never
+# cleared. Sweep them before starting a new agent run.
+# SAFETY (why this can't kill a concurrent sibling agent's claude.exe):
+#   - MainWindowTitle -ne "Claude" preserves the interactive desktop app (it has a window title).
+#   - Only processes older than 8h are killed. A sibling agent's claude.exe is always <8h old:
+#     a single execution never runs 8h, and during a rate-limit wait claude.exe is not alive
+#     (the runner is in Start-Sleep, the child has already exited). So an 8h cutoff targets
+#     only true backlog orphans, never an active sibling. This is the scoping the original
+#     C-P-039b deferral was waiting for.
+$staleCutoff  = (Get-Date).AddHours(-8)
+$staleZombies = @(Get-Process -Name "claude" -ErrorAction SilentlyContinue |
+    Where-Object {
+        ($null -ne $_.StartTime) -and $_.StartTime -lt $staleCutoff -and
+        $_.MainWindowTitle -ne "Claude"
+    })
+if ($staleZombies) {
+    Write-Log "C-018: Session-start sweep — killing $($staleZombies.Count) stale (>8h) zombie claude.exe process(es): $($staleZombies.Id -join ',')" Yellow
+    $staleZombies | Stop-Process -Force -ErrorAction SilentlyContinue
+} else {
+    Write-Log "C-018: Session-start sweep — no stale (>8h) zombie claude.exe processes found." DarkGray
+}
 
 while ($attempt -lt $MAX_RETRIES) {
     $attempt++
@@ -313,7 +363,6 @@ while ($attempt -lt $MAX_RETRIES) {
 
     $rateLimitHit = $false
     $resetTime    = $null
-    $prevSession  = Get-MostRecentSession
 
     if ($attempt -eq 1 -or -not $sessionUuid) {
         $runArgs = @("-p", $InitialPrompt,
@@ -342,8 +391,10 @@ while ($attempt -lt $MAX_RETRIES) {
         Write-Host $_
         if (-not $rateLimitHit -and (Is-RateLimit $_)) {
             $rateLimitHit = $true
-            Write-Log "Rate limit detected." Yellow
-            $parsed = Parse-ResetTimeUnix $_
+            Write-Log "Rate limit detected (structured rate_limit_event)." Yellow
+            # KAIZEN P1 — try the canonical pipe-epoch format first, then JSON, then AM/PM
+            $parsed = Parse-ResetTimePipe $_
+            if (-not $parsed) { $parsed = Parse-ResetTimeUnix $_ }
             if (-not $parsed) { $parsed = Parse-ResetTime $_ }
             if ($parsed) {
                 $resetTime = $parsed
@@ -381,6 +432,20 @@ while ($attempt -lt $MAX_RETRIES) {
     }
 
     if (-not $rateLimitHit) {
+        # KAIZEN C-039 / C-P-074 — exit code -1 is a TRANSIENT claude.exe startup/runtime failure
+        # (runtime init, model overload, fatal tool-call error) — NOT a rate limit and NOT a logic
+        # error. Before this guard, the runner treated -1 as a clean exit and stopped, so a single
+        # transient -1 silenced the agent for its entire scheduled session (kaizen-moonshot, 6/4).
+        # Retry up to $MINUS1_MAX_RETRIES times with linear backoff (60s, then 120s) before giving
+        # up. On retry the loop resumes the captured session ($sessionUuid) to continue the agent's
+        # work. All other exit codes are unaffected.
+        if ($exitCode -eq -1 -and $minus1Retries -lt $MINUS1_MAX_RETRIES) {
+            $minus1Retries++
+            $backoffSecs = 60 * $minus1Retries
+            Write-Log "Agent $AgentName exited -1 (transient). Retry $minus1Retries of $MINUS1_MAX_RETRIES after ${backoffSecs}s backoff..." Yellow
+            Start-Sleep -Seconds $backoffSecs
+            continue
+        }
         Write-Log "Agent $AgentName exited cleanly (exit code $exitCode). Done." Green
         exit $exitCode
     }
@@ -393,10 +458,13 @@ while ($attempt -lt $MAX_RETRIES) {
         Set-Content -Path "C:\Users\kewjr\BattureBot\logs\reset_time.txt" -Value $resetIso
         Write-Log "Reset time written: $resetIso" Yellow
     } else {
-        $waitSecs    = 18060
+        # KAIZEN P1 — fallback is now 60m (was 5h01m=18060s). With the parser fixed,
+        # a parse miss should be rare; when it happens, re-check in an hour rather than
+        # blind-sleeping a full window and over-waiting past the true reset.
+        $waitSecs    = 3600
         $fallbackIso = (Get-Date).AddSeconds($waitSecs).ToString("o")
         Set-Content -Path "C:\Users\kewjr\BattureBot\logs\reset_time.txt" -Value $fallbackIso
-        Write-Log "No reset time parsed -- defaulting to 5h01m wait." Yellow
+        Write-Log "No reset time parsed -- defaulting to 60m wait." Yellow
     }
 
     $jitterSecs = Get-Random -Minimum 60 -Maximum 300

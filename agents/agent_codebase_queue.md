@@ -226,20 +226,23 @@ EXPECTED OUTCOME: (1) Stale-UUID timeout: detect elapsed > 3h → start new sess
   Proposals only — present for coordinator approval before any edit to agent_runner.ps1.
 CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
 
-## Task C-014: backtester.py — Add WHEEL layer simulation  [ASSIGNED BY COORDINATOR 2026-05-31]
-PRIORITY: HIGH
+## Task C-014: backtester.py — Add WHEEL layer simulation  [ASSIGNED BY COORDINATOR 2026-05-31 | ESCALATED CRITICAL 2026-06-06]
+STATUS: CLOSED 2026-06-08 — C-P-077 design deployed; backtester.py has 45 WHEEL references including `_build_wheel_calendar()`, `WHEEL_SIM_DELTA` and all exit reasons. agent_wheel unblocked for W-001 testing.
+PRIORITY: CRITICAL (CLOSED)
 DESCRIPTION: backtester.py has no WHEEL layer simulation. The WHEEL layer is a live CSP/CC
   options premium strategy. Without a backtester model, agent_wheel cannot produce KAIZEN gate
-  checks (Sharpe/CAGR/drawdown). W-001 has been BLOCKED since Run 1 (2026-05-28), now 14
-  consecutive blocked runs, with 5 consecutive de-schedule recommendations.
+  checks (Sharpe/CAGR/drawdown). W-001 has been BLOCKED since Run 1 (2026-05-28), now 32
+  consecutive blocked runs (7 days since assignment, 0 proposals).
 CONTEXT: grep "WHEEL|WheelLayer|wheel_layer|target_delta" backtester.py → 0 matches (confirmed
-  multiple times by agent_wheel runs 1-14). backtester.py simulates SWING, HOLD, MOONSHOT, FOREX.
+  multiple times by agent_wheel runs 1-32). backtester.py simulates SWING, HOLD, MOONSHOT, FOREX.
   A WHEEL model needs: sell CSP/CC premium logic, theta decay proxy, delta-parameterized contract
   selection, assignment/rolling mechanics. Simpler proxy acceptable (e.g., fixed premium yield per
   slot x signal days x win rate) if full options simulation is out of scope.
 EXPECTED OUTCOME: Propose a minimal viable WHEEL simulation that allows target_delta (0.25 to 0.20
   or 0.30) to produce measurable Sharpe/CAGR/drawdown delta in backtest. Proposal only — design
-  first, no code until coordinator approves approach.
+  first, no code until coordinator approves approach. **This task MUST produce a design proposal
+  this session. If coordinator Pass 25 arrives with no C-P-XXX proposal for this task, coordinator
+  will design the model directly and bypass agent_codebase for this item.**
 CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
 
 ## Task C-015: wheel_layer.py — Extract target_delta to WHEEL_CSP_DELTA module constant  [ASSIGNED BY COORDINATOR 2026-05-31]
@@ -419,3 +422,211 @@ EXPECTED OUTCOME: Propose ONE of:
      and document the change in the commit message.
   No behavioral change in either case. Proposal only.
 CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+
+## Task C-025: position_monitor.py / bp_encumbrance — Hedge rounding-to-100 permanently blocks QQQ/SMH  [ASSIGNED BY COORDINATOR 2026-06-02]
+STATUS: INVESTIGATED 2026-06-02 — C-P-052 PENDING_REVIEW filed in agent_codebase_log.md
+PRIORITY: HIGH
+DESCRIPTION: The BP_ENCUMBRANCE guard requires a protective hedge for any position
+  whose notional value exceeds 20% of account equity. The hedge sizing math rounds
+  to the nearest 100 shares (or 1 options contract = 100 shares). At current equity
+  (~$98,551) and QQQ price (~$738), a 20% equity position = ~$19,710 notional =
+  ~26 shares, well below 100. The hedge math rounds to 100 shares = 0 contracts,
+  which is an impossible hedge requirement. Every QQQ and SMH entry attempt fails
+  with this BP_ENCUMBRANCE rejection for the entire trading day. Also seen:
+  available_bp goes deeply negative ($-55,756) because the encumbrance calculation
+  for the rounded hedge exceeds the position value.
+  Observed continuously on 2026-06-01: QQQ (~77 shares, ~$55-57K notional) rejected
+  all day; SMH (~38 shares) rejected all day. SPY bracket orders also rejected due
+  to deeply negative available_bp flowing from the encumbrance miscalculation.
+CONTEXT: position_monitor.py (or bp_encumbrance module) — hedge contract sizing logic.
+  Related agent_position_monitor_log.md entries: 2026-06-01 (all rejections).
+  Also related: active_hedges.json DDOG260918P00070000 orphan entry still present
+  (order ID: 464278ba-652b-43d2-9785-7e509430bf72 — user must cancel via Alpaca).
+EXPECTED OUTCOME: Propose ONE of:
+  A. Fractional hedge: allow partial contracts (0.25, 0.5) or skip hedge requirement
+     when position_shares < 50 (below round-lot threshold where 1 contract meaningful).
+  B. Raise encumbrance threshold: require hedge only when position covers 1+ full
+     options contracts (i.e., position_shares >= 100), not at 20% equity.
+  C. Stale-hedge cleanup: add a routine to purge active_hedges.json entries where
+     the underlying position no longer exists (also resolves DDOG orphan pattern).
+  Proposal(s) only — no direct code edits. Proposals to agent_codebase_log.md.
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-026: trade_decider.py — ClaudeDecider JSON truncation causing parse failures  [ASSIGNED BY COORDINATOR 2026-06-02]
+STATUS: DEPLOYED 2026-06-03 — C-P-053 applied by coordinator (max_tokens 2048→4096 + truncation logging). C-026 CLOSED.
+PRIORITY: CRITICAL
+
+## Task C-027: swing_trading_bot_v2.py — AAPL THRESHOLD TIE causes entry/exit loop on same scan cycle  [ASSIGNED BY COORDINATOR 2026-06-03]
+STATUS: CLOSED 2026-06-05 — Verified in code: lines 3928-3933 of swing_trading_bot_v2.py document "The old score-tie and sub-threshold conviction-band exits were removed." Live score no longer drives any exit. No fix needed.
+PRIORITY: HIGH (CLOSED)
+DESCRIPTION: Bot log shows AAPL opening entry at score 8.0 and immediately closing "THRESHOLD TIE" within the same scan cycle, twice on June 2 (14:24:27 and 14:33:13 ET). Any symbol scoring exactly at the entry threshold boundary enters and immediately exits on every scan interval, generating real round-trip commissions every scan cycle.
+CONTEXT: swing_trading_bot_v2.py — exit threshold evaluator. Exit logic likely uses score <= threshold rather than score < threshold, causing it to fire on score == threshold. Bot log ~14:24:27 and ~14:33:13 June 2, 2026. Flagged by agent_macro session 3 2026-06-02.
+EXPECTED OUTCOME: Investigate the exit threshold comparison in swing_trading_bot_v2.py. If exit uses `score <= threshold` where it should use `score < threshold`, propose the single-character fix. Confirm the fix prevents same-cycle entry/exit for boundary scores. Proposal only — no direct edits.
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-028: swing_trading_bot_v2.py — Add structured stop-trail and stop-exit logging  [ASSIGNED BY COORDINATOR 2026-06-03]
+STATUS: CLOSED 2026-06-05 — Verified: _STOP_TRAIL_LOG_PATH/HEADER at lines 262-266, _STOP_AUTOPSY_LOG_PATH/HEADER at lines 263/316. logs/stop_trail_log.csv (98 rows, correct 14-col schema). logs/stop_autopsy_log.csv present. Both implemented and logging.
+PRIORITY: MEDIUM (CLOSED)
+DESCRIPTION: data/stop_autopsy_log.csv and data/stop_trail_log.csv do not exist. The overnight agent's N-003 calibration task has been silently empty for the entire project lifetime. Without these files, stop aggressiveness cannot be calibrated — we cannot determine whether stops are triggering too early, too late, or missing entirely. This is a structural gap in the KAIZEN feedback loop.
+CONTEXT: swing_trading_bot_v2.py — stop-trail update path (_update_trailing_stops, monitor_positions BE-lock trigger) and stop-exit recording path (wherever stop_loss exits are logged to trade_log.jsonl). agent_macro overnight N-003 (2026-06-03). The agent_mac night session specified the exact schema needed.
+EXPECTED OUTCOME: Propose code additions (NOT modifications to existing logic) that write:
+  1. data/stop_trail_log.csv — on every stop tightening event: {symbol, date, trigger_price, prior_stop, new_stop, MFE_at_update, hold_days}
+  2. data/stop_autopsy_log.csv — on every stop-loss exit: {symbol, entry_date, exit_date, entry_price, stop_exit_price, MFE_before_stop, eventual_5d_close}
+  Eventual_5d_close can be written as NULL initially and back-filled by a separate utility if needed.
+  Proposal only — no direct edits without coordinator sign-off.
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-029: Codebase-wide VSCO → VSXY ticker reference check  [ASSIGNED BY COORDINATOR 2026-06-03]
+STATUS: CLOSED 2026-06-03 — Coordinator grep of all .py files confirmed zero "VSCO" matches. No stale references exist in Python source. watchlist.json already uses VSXY. No code changes required.
+PRIORITY: MEDIUM (CLOSED)
+
+## Task C-030: swing_trading_bot_v2.py — Concentration guard 100-share round-lot blocking high-priced stocks  [ASSIGNED BY COORDINATOR 2026-06-03]
+STATUS: CLOSED 2026-06-05 — Verified: lines 2171-2187 replaced min-lot guard with `int(equity * CONCENTRATION_CAP_PCT / price)`. Comment at 2172-2174 documents the old 100-share check was removed for high-priced names. Fractional lot sizing is live.
+PRIORITY: HIGH (CLOSED)
+DESCRIPTION: The bot's concentration guard requires a 100-share minimum lot for hedged positions. For stocks priced above ~$300/share, 100 shares exceeds account equity (~$98K), making any entry impossible. EQIX ($1,104/share) scored 10.5 on 2026-06-03 — the highest-conviction signal of the session — but was permanently blocked. GS ($1,037) scored 8.5 and was also blocked. The bot is systematically excluded from its best setups on high-priced names. On June 2-3, AAPL (at ~$314) was the only equity the bot could trade.
+CONTEXT: swing_trading_bot_v2.py — concentration guard position sizing logic. Look for the 100-share round-lot requirement in the position sizing / hedge sizing path. Error message from agent_macro daytime 2026-06-03: "CONCENTRATION GUARD BLOCKS THIS ENTRY. At $1,104/share, a 100-share lot = $110,400 (>100% of $98K equity)." Also check: does Alpaca paper API support odd-lot equity orders (< 100 shares)? If yes, the fix is to compute max_shares = int(equity * 0.15 / price) and use that, with a minimum of 1 share. If Alpaca paper requires 100-share lots, document as permanent constraint.
+EXPECTED OUTCOME: Propose ONE of:
+  A. For stocks priced > $300/share: use max lot = int(equity * 0.15 / price), with floor of 1 share. Remove the 100-share minimum for the position itself (hedge may still require options contracts, but position should not be blocked by lot size).
+  B. Confirm Alpaca paper requires 100-share round lots for all equity orders — if so, document as permanent constraint and propose removing high-priced stocks from the watchlist scope until equity grows.
+  C. Verify if Alpaca paper supports fractional shares (many brokers allow this in paper mode). If yes, propose enabling fractional=True on position orders for stocks > $300/share.
+  Proposals only — no direct edits without coordinator sign-off.
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-031: logs/stop_trail_log.csv — schema reset after BattureBot-Main service stop  [ASSIGNED BY COORDINATOR 2026-06-03]
+PRIORITY: LOW (CLOSED)
+STATUS: CLOSED 2026-06-05 — Verified: logs/stop_trail_log.csv has 98 rows with correct 14-column header (timestamp,symbol,side,entry_price,current_price,unrealized_pct,current_stop,distance_to_stop_pct,distance_to_stop_atr,high_water_mark,pullback_from_hwm_pct,live_score,multiplier_used,conviction_state). File auto-created successfully. — coordinator archived corrupted file (moved to logs/stop_trail_log_archive_pre_20260603.csv and deleted the original). Bot will auto-create a new 14-column file on next stop-trail write event.
+DESCRIPTION: stop_trail_log.csv had an old 11-column schema header (timestamp,symbol,side,entry_price,current_price,unrealized_pct,old_stop,new_stop,atr,multiplier,action_taken) from the BattureBot-Main service instance that was running old code since 2026-05-29. The current swing_trading_bot_v2.py writes 14 columns (_STOP_TRAIL_HEADER). The schema mismatch corrupted downstream N-003 overnight calibration reads. Root cause (C-P-057 double-instance) is now resolved — BattureBot-Main is stopped (confirmed via Get-Service 2026-06-03).
+CONTEXT: logs/stop_trail_log.csv; swing_trading_bot_v2.py lines 214-219 (_STOP_TRAIL_HEADER). C-P-056 (agent_codebase 2026-06-03) proposed this fix.
+EXPECTED OUTCOME: Verify the bot creates a new stop_trail_log.csv with the correct 14-column header on the first trail-update event. No code change required — just confirm the file is absent so the bot auto-creates it.
+CONSTRAINT: No code changes needed. Observation task only.
+
+## Task C-032: macro_sentinel.py — FIRMSMonitor.detect_anomalies() has no cache  [ASSIGNED BY COORDINATOR 2026-06-04]
+STATUS: CLOSED 2026-06-05 (weekend kaizen) — Verified applied: `_run_firms` (macro_sentinel.py:3057) wraps the MODIS fetch in `_load_cache(_FIRMS_CACHE, 3600)` / `_save_cache` (C-P-066). Self-apply caching fix already live; promoted to CLOSED.
+PRIORITY: HIGH (CLOSED)
+DESCRIPTION: `FIRMSMonitor.detect_anomalies()` downloads the entire 7-day MODIS global fire CSV (multi-MB) on EVERY `get_signal_block()` call (~every 5 min during market hours). The underlying data only updates a few times per day. This is the single highest-bandwidth waste in the module. Confirmed by kaizen audit (agent_kaizen_log.md Section 3).
+CONTEXT: `macro_sentinel.py` — `FIRMSMonitor.detect_anomalies()` (~line 298): fetches `MODIS_C6_1_Global_7d.csv` with `pd.read_csv` on every call. Called as `_run_firms` at line 3048 inside `get_signal_block()`. No `_load_cache`/`_save_cache` wrapper present.
+EXPECTED OUTCOME: Wrap in `_load_cache(CACHE_PATH, 3600)` / `_save_cache` with 3600s TTL (1 hour), matching the other slow geospatial sources (satellite, infrastructure, eia_energy). This is a self-apply-lane eligible caching fix — agent_macro or agent_codebase may apply directly without coordinator sign-off per KAIZEN.md.
+CONSTRAINT: Proposals only per Codebase Agent Special Rules. (If agent_macro processes this task, it may self-apply per caching-fix lane rules and log as SELF_APPLIED.)
+
+## Task C-033: macro_sentinel.py — fetch_news_sentiment() has no cache  [ASSIGNED BY COORDINATOR 2026-06-04]
+STATUS: CLOSED 2026-06-05 — Verified: fetch_news_sentiment() at line 1197 has _load_cache(_NEWS_CACHE, 900) at line 1205 and _save_cache(_NEWS_CACHE, result) at line 1289. Already cached with 900s TTL.
+PRIORITY: HIGH (CLOSED)
+DESCRIPTION: `fetch_news_sentiment()` re-fetches 5 RSS feeds (Al Jazeera, NHK, GDACS, Defense One, Breaking Defense) on EVERY `get_signal_block()` call, with zero caching. All sibling fetchers cache; news_sentiment does not. Its HIGH_VELOCITY logic uses a 30-min window, so a 600–900s TTL loses no meaningful signal. Confirmed by kaizen audit (agent_kaizen_log.md Section 3).
+CONTEXT: `macro_sentinel.py` — `fetch_news_sentiment()` (~line 1197). Called as the `"news"` fetcher at line 3209 inside `get_signal_block()`. No `_load_cache`/`_save_cache` present.
+EXPECTED OUTCOME: Add `_load_cache(CACHE_PATH, 900)` / `_save_cache` wrapper with 900s TTL, matching the approach used by redis, AIS, and other short-TTL fetchers. Self-apply-lane eligible caching fix.
+CONSTRAINT: Proposals only per Codebase Agent Special Rules. (If agent_macro processes this task, it may self-apply per caching-fix lane rules and log as SELF_APPLIED.)
+
+## Task C-034: overnight_agent.py — Pre-earnings surfacer appends identical blocks (append-not-upsert)  [ASSIGNED BY COORDINATOR 2026-06-04]
+STATUS: CLOSED 2026-06-05 — Verified: _queue_pre_earnings_signals() at lines 307-315 has C-P-068 content-hash dedup guard. Identical blocks no longer appended.
+PRIORITY: MEDIUM (CLOSED)
+DESCRIPTION: The pre-earnings scanner in `overnight_agent.py` appends the same 9-ticker detection block to `agents/agent_night_queue.md` EVERY cycle (~every 15-20 min overnight) without checking if the content changed. As of 2026-06-03, 120 of 142 H2 headers in the night queue (85%) are byte-for-byte identical "Pre-Earnings Signal Surfacing" blocks. This has grown the file to 4,441 lines and buried actionable research under noise. Confirmed by kaizen audit (agent_kaizen_log.md Section 5).
+CONTEXT: `overnight_agent.py` — the pre-earnings surfacing step in the overnight research cycle. Fix: deduplicate by content hash — skip the append write if the detection set (symbols + metrics) is unchanged from the last block written. Alternatively, upsert/replace a single "latest" block rather than appending.
+EXPECTED OUTCOME: Propose a dedup-by-hash approach or upsert-latest-block approach. This is a log-cleanup/deduplication fix — self-apply eligible per KAIZEN.md.
+CONSTRAINT: Proposals only per Codebase Agent Special Rules. (May be self-applied as log-dedup fix if owned by the agent writing the log.)
+
+## Task C-035: swing_trading_bot_v2.py — Late-session entry guard after 14:30 ET (MAC-040)  [ASSIGNED BY COORDINATOR 2026-06-04]
+STATUS: CLOSED 2026-06-05 — Verified: implemented at lines 2384-2395 (C-P-069 / MAC-040). _late_session gate uses ET clock. New SWING entries blocked >= 14:30. Open-position management unrestricted.
+PRIORITY: HIGH (CLOSED)
+DESCRIPTION: QQQ entries at 14:56, 15:13, 15:25 ET on 2026-05-29 all stopped out within minutes. ATR-based stops (1.5×) are insufficient in the final 60 min of session when algo/HFT order flow thins and spread widens. The backtester models daily OHLC (does not penalize late entries); live bot opens positions in the last hour that the backtester would never evaluate at close. Proposed by agent_macro (MAC-040, agent_macro_log.md ~line 4758).
+CONTEXT: `swing_trading_bot_v2.py` — `_scan_market_body()` entry section. Add a time gate: if current ET time >= 14:30, skip all NEW SWING position entries. Open-position management (exits, stop tightening, TP execution) should continue unrestricted. Only new entries are gated.
+EXPECTED OUTCOME: Propose the time-gate implementation. This is a live-trading constraint (not a backtestable parameter change), so it does NOT require a backtest gate. Coordinator sign-off required before applying (per agent_macro's own note: "must go through coordinator → agent_swing or agent_codebase for implementation").
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-037: swing_trading_bot_v2.py — NameError `config` not defined at line 124  [ASSIGNED BY AGENT_WHEEL 2026-06-04]
+STATUS: CLOSED 2026-06-05 — Verified: `import config` exists at line 61 of swing_trading_bot_v2.py. `getattr(config, "BROKER_MODE", "PAPER")` at line 125 resolves correctly. Full import chain passes. Smoke test passes.
+PRIORITY: CRITICAL (CLOSED)
+DESCRIPTION: `_BROKER_MODE = getattr(config, "BROKER_MODE", "PAPER")` at line 124
+uses `config` as a module object, but `config` is never imported with `import config`
+anywhere in the file. The only config import is `from config import SCHWAB_CLIENT_ID, ...`
+at line 126, which does not create a `config` name. This NameError fires at module load
+time, breaking every import of SwingTradingBot — including the KAIZEN smoke test that
+all agents run before flagging results. Confirmed via git diff: the line was introduced
+in recent uncommitted changes to swing_trading_bot_v2.py.
+CONTEXT: swing_trading_bot_v2.py:124 — `_BROKER_MODE = getattr(config, "BROKER_MODE", "PAPER")`
+EXPECTED OUTCOME: Propose one of: (a) add `import config` before line 124, OR (b)
+replace with `_BROKER_MODE = getattr(__import__("config"), "BROKER_MODE", "PAPER")`,
+OR (c) remove the line entirely if `BROKER_MODE` is already imported at line 126 and
+`_BROKER_MODE` is unused. Verify smoke test passes after fix.
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-038: agent_night_queue.md — 120 duplicate pre-earnings blocks from append-not-upsert bug  [ASSIGNED BY COORDINATOR 2026-06-05]
+STATUS: CLOSED 2026-06-05 (weekend kaizen) — Verified: agent_night_queue.md is now 2,330 lines (was 4,441) with a single `## Pre-Earnings Signal Surfacing` block remaining (line ~2270). The ~120 byte-identical duplicates have already been removed; the C-P-068 hash-dedup in overnight_agent.py prevents recurrence. Log-cleanup self-apply task satisfied; promoted to CLOSED.
+PRIORITY: LOW (CLOSED)
+DESCRIPTION: The C-P-068 fix (overnight_agent.py dedup via MD5 hash) prevents future duplication, but ~120 identical pre-earnings signal blocks from before the fix remain in `agents/agent_night_queue.md`. These are dead weight — no production code path reads or parses this file (it is a human-readable queue/log). The 120 blocks make the file unwieldy and slow for agents reading it.
+CONTEXT: `agents/agent_night_queue.md` — entire file. Referenced in coordinator Pass 22 side note: "existing 120 duplicate blocks in agent_night_queue.md are not cleaned by this."
+EXPECTED OUTCOME: Proposal to truncate `agent_night_queue.md` to its most recent unique pre-earnings block plus any non-duplicate content (active queue items, recent signals). Dedup strategy: keep the last unique entry per symbol; remove all earlier identical blocks. Preserve any active queue tasks that are not pre-earnings duplicates.
+CONSTRAINT: This is documentation/log cleanup — Self-Apply Lane eligible per KAIZEN.md (log cleanup / deduplication). Agent_codebase may self-apply this fix without coordinator sign-off if the change is a pure dedup with no logic changes and rollback is trivially `git checkout agents/agent_night_queue.md`.
+
+## Task C-039: agent_runner.ps1 — no retry on claude.exe exit code -1 (kaizen-moonshot fails permanently)  [ASSIGNED BY COORDINATOR 2026-06-05]
+PRIORITY: HIGH
+DESCRIPTION: `kaizen-moonshot` has exited with code -1 every run since 2026-06-04. The runner currently distinguishes only: 0 (success), non-zero non-rate-limit (sleep MAX_WAIT), and structured rate_limit_event (sleep to reset). Exit code -1 from claude.exe is a transient startup failure (runtime init, model unavailable) — not a rate limit, not a logic error. Without a retry the task fails permanently until its next scheduled run, which means the moonshot agent doesn't run at all on those days.
+CONTEXT: `agent_runner.ps1` — the exit-code dispatch block after the claude.exe call. Confirmed by agent_codebase Session 4 (C-P-074, log entry at line ~6411). Exit code -1 observed on 2026-06-04 18:40 run.
+EXPECTED OUTCOME: Proposal to add a retry loop for exit code -1: up to 2 retries with a 60s delay between attempts before falling back to the existing max-wait sleep. Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-036: macro_sentinel.py — RedditMonitor.scan_for_events() redundant and uncached  [ASSIGNED BY COORDINATOR 2026-06-04]
+STATUS: CLOSED 2026-06-05 (weekend kaizen) — Verified applied: `_run_reddit` (macro_sentinel.py:3079) wraps `scan_for_events()` in `_load_cache(_REDDIT_CACHE, 300)` / `_save_cache` (C-P-070). The 300s TTL removes the ~14s per-cycle subreddit round-trips. Self-apply caching fix already live; promoted to CLOSED. (Retire-vs-cache: cache chosen — retained as a distinct event scanner; the two sentiment fetchers remain separately cached.)
+PRIORITY: MEDIUM (CLOSED)
+DESCRIPTION: `RedditMonitor.scan_for_events()` (called as `_run_reddit` at line 3055) iterates every subreddit in `REDDIT_SUBREDDITS` with 1-second sleeps between each, on every `get_signal_block()` call — with no cache. This is ALSO redundant: `fetch_reddit_trading_sentiment()` (cached 300s) and `fetch_reddit_conflict_signals()` (cached 300s) already cover the same subreddits. Confirmed by kaizen audit (agent_kaizen_log.md Section 3).
+CONTEXT: `macro_sentinel.py` — `RedditMonitor.scan_for_events()` (~line 377), called at line 3055. The two cached reddit fetchers (lines 3165 and 3175 approx) likely supersede it.
+EXPECTED OUTCOME: Confirm whether `scan_for_events` output is used by ClaudeDecider (check if its return value flows into the signal block passed to `_call_claude`). If redundant: propose retiring it (remove the call from `get_signal_block` to eliminate ~N×1s forced latency per cycle). If not redundant: propose adding a 300s cache. Proposals only.
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-040: macro_sentinel.py — _run_edgar() has no cache (last uncached per-cycle fetcher)  [SELF-APPLIED 2026-06-05 weekend kaizen]
+STATUS: CLOSED 2026-06-05 (weekend kaizen) — SELF_APPLIED (caching lane).
+PRIORITY: MEDIUM (CLOSED)
+DESCRIPTION: `_run_edgar` (macro_sentinel.py:3101) was the only fetcher in `get_signal_block`
+  still re-querying SEC EDGAR serially (`symbols[:5]` × `time.sleep(0.5)` ≈ 2.5s forced latency)
+  on every cycle with no cache — the last remaining no-cache fetcher from the agent_kaizen_log
+  Section 3 audit (FIRMS/news/reddit were already addressed by C-P-066/067/070).
+CHANGE APPLIED: Wrapped `_run_edgar` in `_load_cache(_EDGAR_CACHE, 3600)` / `_save_cache` matching
+  the `_run_firms`/`_run_reddit` MacroEvent (de)serialization pattern. Cache value is
+  `{"symbols": scanned, "events": [...]}` — the scanned-symbol set is stored alongside the events so
+  a watchlist change busts the cache (avoids serving stale results for a different symbol set).
+  Form 4 cluster filings do not change intraday, so a 3600s TTL loses no signal.
+VERIFICATION: `py_compile` clean; `import macro_sentinel` OK; full suite 286 passed, 0 warnings.
+ROLLBACK: revert the `_run_edgar` body in macro_sentinel.py to the prior 11-line loop (no cache);
+  delete `data/edgar_events_cache.json` if present. `git checkout macro_sentinel.py`.
+CONSTRAINT: Caching fix — Self-Apply Lane eligible per KAIZEN.md (no config.py / order path / strategy param).
+
+## Task C-023: backtester.py — WHEEL simulation: unpaired collateral-release inflates equity  [ASSIGNED BY AGENT_SWING 2026-06-08]
+PRIORITY: CRITICAL
+DESCRIPTION: In `_simulate_one`, every WHEEL close executes `equity += t.position_dollar` (lines 957–966,
+  three paths: WHEEL_WIN/WHEEL_ASSIGN/WHEEL_TIME) to "release collateral". However, WHEEL entry
+  (lines 1079–1104) only increments `allocated += notional` — it NEVER deducts `position_dollar` from
+  equity. The collateral is therefore gifted to the simulation on every close with no corresponding
+  reservation at open.
+
+  With 8,384 WHEEL signal days over 33 years and WHEEL_SIM_MAX=3 concurrent slots, this adds
+  ~3 × (equity × WHEEL_SIM_ALLOC) ≈ +30% of equity for free on every WHEEL close cycle. The
+  compounding effect makes all simulation metrics meaningless:
+    CAGR:         955%  →  5,434%  (+5.7×)
+    Max Drawdown: 28.7% →  0.0%    (equity never falls — collateral is always "returned")
+    Profit Factor: 1.35  →  0.59   (actual P&L is net-negative; equity grows via free releases)
+    Trades:        2,063 →  3,412  (+1,349 WHEEL trades, each adding a free notional at close)
+
+  Both `run_backtest()` and `run_walkforward_comparison()` pass `wheel_cal` to `_simulate_one`
+  and are therefore equally contaminated. All layer metrics (SWING, HOLD, MOONSHOT, WHEEL) are
+  unreliable while this bug exists.
+
+CONTEXT: backtester.py `_simulate_one`, WHEEL entry block ~line 1104 (missing `equity -= notional`)
+  and WHEEL exit block lines 957–966 (existing `equity += t.position_dollar`).
+  Discovered during S-007 baseline run (2026-06-08). Backtest output: `backtest_s007_baseline.txt`.
+
+EXPECTED OUTCOME: After fix, running `backtester.run_backtest()` should show:
+  - CAGR ≈ 955–1000% range (consistent with pre-WHEEL baseline)
+  - Max Drawdown > 0% (realistic losses possible)
+  - Profit Factor > 1.0 (system should be net-positive)
+  - Trades ~2,063 + realistic WHEEL count (not inflated)
+  The fix is a single line at WHEEL entry: `equity -= notional` (matching the `equity += t.position_dollar`
+  at close). One-line change but it modifies strategy simulation logic — coordinator approval required.
+
+FIX SKETCH (for coordinator awareness):
+  In `_simulate_one`, after `allocated += notional` (WHEEL entry block):
+    ADD: `equity -= notional   # reserve CSP collateral (matches release at close)`
+  This pairs the existing `equity += t.position_dollar` at WHEEL close.
+
+CONSTRAINT: Proposals only — backtester.py strategy logic, coordinator sign-off required.
+  After coordinator applies fix: agent_swing to re-run S-007 baseline + test (S-007 is currently
+  BLOCKED_PENDING_C-023).
