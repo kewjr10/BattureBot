@@ -462,11 +462,18 @@ def _read_active_hedges() -> dict:
 
 def _write_active_hedges(data: dict) -> bool:
     """Atomically write the active_hedges.json mapping. Returns True on
-    success, False on any error. Never raises."""
+    success, False on any error. Never raises.
+
+    Uses tmp+fsync+replace to prevent truncated files on process kill.
+    """
     try:
         os.makedirs(os.path.dirname(_ACTIVE_HEDGES_PATH), exist_ok=True)
-        with open(_ACTIVE_HEDGES_PATH, "w", encoding="utf-8") as fh:
+        tmp_path = _ACTIVE_HEDGES_PATH + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, _ACTIVE_HEDGES_PATH)
         return True
     except Exception as e:
         logger.error(f"_write_active_hedges: write failed: {e}")
@@ -2227,18 +2234,27 @@ class SwingTradingBot:
         if direction == "NONE":
             return None
 
-        # Macro agent confirmation: bump score by +0.5 when the macro log's
-        # last-48h directional bias on this symbol agrees with our signal
-        # direction. Tie-breaker only — never gates entries.
+        # Macro agent gate (hard veto + confirmation bonus). Uses the macro
+        # log's last-48h directional bias on this symbol:
+        #   - bias contradicts direction  -> hard veto, block the entry
+        #   - bias agrees with direction   -> +0.5 confirmation bonus
+        # Coordinator sign-off Jun 10 2026 to make contradiction a hard block.
         macro_biases = getattr(self, "_cycle_macro_biases", {}) or {}
         macro_bias = macro_biases.get(symbol)
-        if (macro_bias == "bearish" and direction == "SELL") or \
-           (macro_bias == "bullish" and direction == "BUY"):
-            score += 0.5
-            signals = list(signals) + [f"macro_confirmation_{macro_bias}"]
-            logger.info(
-                f"{symbol}: macro confirmation +0.5 ({macro_bias} bias aligns with {direction})"
-            )
+        if macro_bias:
+            if (macro_bias == "bearish" and direction == "BUY") or \
+               (macro_bias == "bullish" and direction == "SELL"):
+                logger.info(
+                    f"{symbol}: macro_veto — {macro_bias} bias contradicts {direction}. Entry blocked."
+                )
+                return None
+            elif (macro_bias == "bearish" and direction == "SELL") or \
+                 (macro_bias == "bullish" and direction == "BUY"):
+                score += 0.5
+                signals = list(signals) + [f"macro_confirmation_{macro_bias}"]
+                logger.info(
+                    f"{symbol}: macro confirmation +0.5 ({macro_bias} bias aligns with {direction})"
+                )
 
         # Effective threshold with contrarian/execution bumps
         c_bump = contrarian_monitor.contrarian_threshold_bump(symbol, 0)
@@ -2378,6 +2394,79 @@ class SwingTradingBot:
             f"Entry size: {initial} shares (half-position) | Signals: {signals}"
         )
         return signal
+
+    # ── High-volatility regime check (CLAUDE.md §Hard rules) ─────────────
+    def _realized_vol_30d(self, symbol: str) -> Optional[float]:
+        """21-day annualized close-to-close realized volatility for *symbol*.
+
+        Returns a decimal (0.42 = 42 %) or **None** when data is unavailable
+        (network error, stale feed, insufficient history).  Callers must treat
+        None as "data unavailable" — not as "low vol".
+        """
+        try:
+            raw_df = self.api.get_market_data(symbol)
+            df = TechnicalAnalysis.fetch_data(symbol, df=raw_df)
+            if df is None or len(df) < 22:
+                return None
+            closes = df["close"].astype(float)
+            log_rets = np.log(closes / closes.shift(1)).dropna()
+            if len(log_rets) < 21:
+                return None
+            return float(log_rets.tail(21).std() * np.sqrt(252))
+        except Exception as exc:
+            logger.debug(f"_realized_vol_30d: data fetch failed for {symbol}: {exc}")
+            return None
+
+    def _is_high_iv(self, symbol: str) -> bool:
+        """True when *symbol* meets the CLAUDE.md high-vol hedge trigger:
+        30d realized vol >= 60 % OR IV rank >= 75.
+
+        Failure-safe: if ``_realized_vol_30d`` returns None (data unavailable —
+        network error, stale feed, etc.) the method returns **True** and logs a
+        WARNING so the position is conservatively hedged.  This is intentionally
+        asymmetric: a false-positive hedge costs premium; an unhedged high-vol
+        position can blow through the stop overnight.
+        """
+        # ── Step 1: realized-vol check ────────────────────────────────────
+        try:
+            rv = self._realized_vol_30d(symbol)
+        except Exception as exc:
+            logger.warning(
+                f"HIGH_VOL_CHECK {symbol}: _realized_vol_30d raised unexpectedly "
+                f"({exc}); defaulting to HIGH vol (hedge required)."
+            )
+            return True
+
+        if rv is None:
+            # None signals data unavailable, not "low vol" — be conservative.
+            logger.warning(
+                f"HIGH_VOL_CHECK {symbol}: realized-vol data unavailable "
+                f"(network/data error); defaulting to HIGH vol (hedge required)."
+            )
+            return True
+
+        if rv >= 0.60:
+            logger.info(
+                f"HIGH_VOL_CHECK {symbol}: rv={rv:.1%} >= 60 % → hedge required."
+            )
+            return True
+
+        # ── Step 2: IV-rank check (optional; skip gracefully if unavailable) ──
+        iv_broker = getattr(self, "_iv_broker", None)
+        if iv_broker is not None and hasattr(iv_broker, "get_iv_rank"):
+            try:
+                ivr = iv_broker.get_iv_rank(symbol)
+                if ivr is not None and ivr >= 75:
+                    logger.info(
+                        f"HIGH_VOL_CHECK {symbol}: iv_rank={ivr:.0f} >= 75 → hedge required."
+                    )
+                    return True
+            except Exception:
+                # IV-rank failure is non-critical when realized vol is
+                # available and below threshold — do not escalate to high-vol.
+                pass
+
+        return False
 
     def _spy_is_bull(self) -> bool:
         """SPY compound filter: price>EMA200, EMA20>EMA50, within 12% of 52wk high, realized vol<25%."""
@@ -2791,7 +2880,10 @@ class SwingTradingBot:
                 _unrounded_notional = (
                     float(signal.position_size) * float(signal.entry_price)
                 )
-                _requires_hedge = _unrounded_notional > equity * CONCENTRATION_CAP_PCT
+                _requires_hedge = (
+                    _unrounded_notional > equity * CONCENTRATION_CAP_PCT
+                    or self._is_high_iv(signal.symbol)
+                )
                 if _requires_hedge:
                     _rounded_qty = (int(signal.position_size) // MIN_LOT_SHARES) * MIN_LOT_SHARES
                     if _rounded_qty < MIN_LOT_SHARES:
@@ -3899,9 +3991,10 @@ class SwingTradingBot:
                         f"let the scanner place a fresh full-qty OCO."
                     )
 
-            # ── (c) Hedge check (where applicable: notional > 15% equity) ─
+            # ── (c) Hedge check (notional > 15% equity OR high realized vol) ─
             notional = qty * entry_price
-            if equity > 0 and notional > equity * 0.15:
+            _vol_hedge_required = self._is_high_iv(symbol)
+            if equity > 0 and (notional > equity * 0.15 or _vol_hedge_required):
                 # OCC symbols embed the underlying ticker followed by 6-digit YYMMDD.
                 # Detect any live option order whose symbol begins with this ticker + digit.
                 has_hedge = False
@@ -6060,6 +6153,20 @@ def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate _
     # ── Scheduled jobs ────────────────────────────────────────────────────
     # Pre-market morning scan at 9:15 ET
     schedule.every().day.at("09:15").do(SwingTradingBot._run_morning_scan_job)
+
+    # Hedge roll check at 9:45 ET — after open, before first scan.
+    # Reads open hedges, evaluates roll eligibility, logs to
+    # data/hedge_roll_opportunities.jsonl. NO orders are placed.
+    try:
+        from tools.hedge_roll_checker import HedgeRollChecker as _HedgeRollChecker
+        _hedge_roll_checker = _HedgeRollChecker()
+        schedule.every().day.at("09:45").do(_hedge_roll_checker.check_all_hedges)
+        logger.info("HedgeRollChecker scheduled: daily hedge roll check at 09:45 ET.")
+    except Exception as _hrc_err:
+        logger.warning(
+            f"HedgeRollChecker init failed — hedge roll check disabled: {_hrc_err}"
+        )
+
     # Market scan every 5 minutes
     schedule.every(5).minutes.do(bot.scan_market)
     # Position monitoring every 5 minutes
