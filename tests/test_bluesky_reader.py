@@ -381,3 +381,151 @@ def test_scan_curated_handles_uses_seeded_accounts():
     }
     # Two confirming -> raw 0.5, cap also 0.5
     assert result["tier3_score"] == pytest.approx(0.50, abs=0.001)
+
+
+# ---------------------------------------------------------------------------
+# 9. Authentication — bearer attach, 403 re-auth retry, unauthenticated fallback
+# ---------------------------------------------------------------------------
+import base64
+import urllib.error
+
+
+class _FakeResp:
+    """Minimal context-manager stand-in for an http.client.HTTPResponse."""
+
+    def __init__(self, body: bytes, status: int = 200):
+        self._body = body
+        self.status = status
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _http_error(code: int):
+    return urllib.error.HTTPError("https://api.bsky.app/x", code, "blocked", {}, None)
+
+
+@pytest.fixture
+def reset_session(monkeypatch):
+    """Isolate _SESSION so auth tests don't leak token state into each other."""
+    monkeypatch.setattr(bluesky_reader, "_SESSION", {
+        "access": None, "refresh": None, "access_exp": 0.0, "refresh_exp": 0.0,
+        "disk_loaded": True, "warned_no_creds": False,
+    })
+
+
+def test_http_get_json_attaches_bearer_when_authenticated(reset_session):
+    captured = {}
+
+    def fake_urlopen(req, timeout=None):
+        captured["auth"] = req.get_header("Authorization")
+        return _FakeResp(json.dumps({"posts": []}).encode("utf-8"))
+
+    with patch.object(bluesky_reader, "_get_auth_token", return_value="tok-abc"), \
+         patch.object(bluesky_reader.urllib.request, "urlopen", side_effect=fake_urlopen):
+        out = bluesky_reader._http_get_json("https://api.bsky.app/x?q=test")
+
+    assert out == {"posts": []}
+    assert captured["auth"] == "Bearer tok-abc"
+
+
+def test_http_get_json_no_auth_header_when_unauthenticated(reset_session):
+    captured = {}
+
+    def fake_urlopen(req, timeout=None):
+        captured["auth"] = req.get_header("Authorization")
+        return _FakeResp(json.dumps({"posts": []}).encode("utf-8"))
+
+    # No credentials -> _get_auth_token returns None, no Authorization header.
+    with patch.object(bluesky_reader, "_load_credentials", return_value=("", "")), \
+         patch.object(bluesky_reader.urllib.request, "urlopen", side_effect=fake_urlopen):
+        out = bluesky_reader._http_get_json("https://api.bsky.app/x?q=test")
+
+    assert out == {"posts": []}
+    assert captured["auth"] is None
+    # One-time warning latch flipped.
+    assert bluesky_reader._SESSION["warned_no_creds"] is True
+
+
+def test_http_get_json_403_triggers_single_reauth_and_retry(reset_session):
+    calls = {"n": 0}
+
+    def fake_urlopen(req, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise _http_error(403)          # stale token rejected
+        return _FakeResp(json.dumps({"posts": [{"uri": "x"}]}).encode("utf-8"))
+
+    # First lookup yields the stale token; after invalidation every subsequent
+    # lookup yields the freshly minted one (the retry re-reads it at its top).
+    auth_calls = {"n": 0}
+
+    def fake_get_token():
+        auth_calls["n"] += 1
+        return "stale-tok" if auth_calls["n"] == 1 else "fresh-tok"
+
+    with patch.object(bluesky_reader, "_get_auth_token", side_effect=fake_get_token), \
+         patch.object(bluesky_reader.urllib.request, "urlopen", side_effect=fake_urlopen):
+        out = bluesky_reader._http_get_json("https://api.bsky.app/x?q=test")
+
+    assert calls["n"] == 2                   # original + one retry
+    assert out == {"posts": [{"uri": "x"}]}
+
+
+def test_http_get_json_403_no_retry_when_unauthenticated(reset_session):
+    calls = {"n": 0}
+
+    def fake_urlopen(req, timeout=None):
+        calls["n"] += 1
+        raise _http_error(403)
+
+    # No token -> no re-auth path -> exactly one attempt, returns None (caller
+    # then serves stale cache).
+    with patch.object(bluesky_reader, "_get_auth_token", return_value=None), \
+         patch.object(bluesky_reader.urllib.request, "urlopen", side_effect=fake_urlopen):
+        out = bluesky_reader._http_get_json("https://api.bsky.app/x?q=test")
+
+    assert calls["n"] == 1
+    assert out is None
+
+
+def test_jwt_expiry_decodes_exp_claim():
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"exp": 1893456000}).encode("utf-8")
+    ).rstrip(b"=").decode("ascii")
+    token = f"header.{payload}.signature"
+    assert bluesky_reader._jwt_expiry(token) == 1893456000.0
+    # Garbage / missing tokens decode to 0.0 (treated as expired).
+    assert bluesky_reader._jwt_expiry(None) == 0.0
+    assert bluesky_reader._jwt_expiry("not-a-jwt") == 0.0
+
+
+def test_get_auth_token_returns_none_without_credentials(reset_session):
+    with patch.object(bluesky_reader, "_load_credentials", return_value=("", "")):
+        assert bluesky_reader._get_auth_token() is None
+
+
+def test_get_auth_token_creates_session_with_credentials(reset_session, monkeypatch):
+    # Credentials present, no cached token -> _create_session is invoked.
+    monkeypatch.setattr(bluesky_reader, "_load_credentials",
+                        lambda: ("me.bsky.social", "app-pass-1234"))
+
+    def fake_post(url, payload, bearer=None):
+        assert url.endswith("com.atproto.server.createSession")
+        assert payload == {"identifier": "me.bsky.social", "password": "app-pass-1234"}
+        return {"accessJwt": "ACCESS", "refreshJwt": "REFRESH", "handle": "me.bsky.social"}
+
+    monkeypatch.setattr(bluesky_reader, "_http_post_json", fake_post)
+    monkeypatch.setattr(bluesky_reader, "_write_session_cache", lambda: None)
+    # Make the freshly minted token look unexpired.
+    monkeypatch.setattr(bluesky_reader, "_jwt_expiry", lambda t: time.time() + 3600 if t else 0.0)
+
+    assert bluesky_reader._get_auth_token() == "ACCESS"
+    assert bluesky_reader._SESSION["access"] == "ACCESS"
+    assert bluesky_reader._SESSION["refresh"] == "REFRESH"

@@ -44,6 +44,8 @@ CREDENTIALS = [
     ("SLACK_WEBHOOK_URL",     "Slack Webhook URL",          True),
     ("UNUSUAL_WHALES_API_KEY","Unusual Whales API Key",     True),
     ("ADSB_API_KEY",          "ADS-B API Key",              True),
+    ("BLUESKY_HANDLE",        "Bluesky Handle",             True),
+    ("BLUESKY_APP_PASSWORD",  "Bluesky App Password",       True),
 ]
 
 def prompt(display_name: str, is_optional: bool) -> str:

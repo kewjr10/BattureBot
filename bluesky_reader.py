@@ -2,15 +2,28 @@
 bluesky_reader.py — Read-only Bluesky AT Protocol client for the macro layer.
 
 Used by the ceasefire-confirmation scoring algorithm to corroborate Tier 2/3
-signals with social posts from credible journalist/outlet accounts. Strictly
-read-only and unauthenticated — only the public `api.bsky.app` AppView
-endpoints are touched, so no credentials live in the repo.
+signals with social posts from credible journalist/outlet accounts. Read-only —
+only GET AppView methods (searchPosts, getAuthorFeed) are ever called; this
+client never writes, posts, follows, or mutates any account state.
 
 NOTE: host is `api.bsky.app`, NOT `public.api.bsky.app`. As of 2026-06 the
 `public.` alias started returning a 403 WAF block page for
 `app.bsky.feed.searchPosts` (while still serving getAuthorFeed). The canonical
-`api.bsky.app` AppView host serves both endpoints unauthenticated. Do not
-revert to the `public.` host — search will silently go dark again.
+`api.bsky.app` AppView host serves both endpoints. Do not revert to the
+`public.` host — search will silently go dark again.
+
+AUTHENTICATION (2026-06-10): the *unauthenticated* AppView additionally enforces
+an IP/WAF rate gate that returns HTTP 403 after a burst of searchPosts calls —
+empirically the first ~10 rapid requests succeed, then it goes dark for a window.
+Under load (the strategic-location scan fires many queries per cycle) this turns
+Bluesky into an intermittent blind spot. The fix is an optional authenticated
+session: an App Password (Settings -> App Passwords on bsky.app, NOT the main
+password) sourced from config.BLUESKY_HANDLE / config.BLUESKY_APP_PASSWORD or
+Windows Credential Manager (keyring service "BattureBot"). `createSession` mints a
+JWT that is attached as `Authorization: Bearer` on every AppView GET; authenticated
+sessions get Bluesky's far higher per-account rate limits, lifting the 403 gate.
+With no credentials configured the client falls back to the unauthenticated path
+(logging a one-time warning) and behaves exactly as before — degrade, never break.
 
 Bluesky is the ONLY social platform admitted into ceasefire scoring. X/Twitter
 is excluded by architectural decision (see data/ceasefire_sources.json ->
@@ -35,6 +48,7 @@ text is normalised to ASCII before being persisted to the JSON cache.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -44,7 +58,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +67,26 @@ _CACHE_DIR = os.path.join(_REPO_ROOT, "data")
 _SEARCH_CACHE_PATH = os.path.join(_CACHE_DIR, "bluesky_search_cache.json")
 
 _BASE_URL = "https://api.bsky.app/xrpc"
+# createSession / refreshSession are PDS (entryway) methods, served by
+# bsky.social — NOT the AppView. The minted JWT is still accepted by the
+# api.bsky.app AppView on the search/timeline GETs.
+_ENTRYWAY_URL = "https://bsky.social/xrpc"
 _USER_AGENT = "BattureBot/1.0 (+research)"
 _HTTP_TIMEOUT = 15
+
+_SESSION_CACHE_PATH = os.path.join(_CACHE_DIR, "bluesky_session.json")
+_KEYRING_SERVICE = "BattureBot"
+
+# In-memory session state. Persisted to _SESSION_CACHE_PATH so a fresh process
+# reuses the JWT instead of re-hitting the rate-limited createSession endpoint.
+_SESSION: Dict = {
+    "access": None,          # accessJwt (short-lived bearer, ~2h)
+    "refresh": None,         # refreshJwt (long-lived, used to mint new access)
+    "access_exp": 0.0,       # epoch expiry of accessJwt (from its `exp` claim)
+    "refresh_exp": 0.0,      # epoch expiry of refreshJwt
+    "disk_loaded": False,    # have we read the on-disk cache this process?
+    "warned_no_creds": False,  # one-time "running unauthenticated" warning latch
+}
 
 DEFAULT_HANDLES: List[str] = ["bbc.com", "aljazeera.com", "reuters.com"]
 
@@ -146,17 +178,201 @@ def _save_cache(path: str, key: str, posts: List[Dict]) -> None:
         logger.warning(f"bluesky_reader: cache write failed for {path}: {e}")
 
 
-def _http_get_json(url: str) -> Optional[Dict]:
+# ─────────────────────────────────────────────────────────────────────────────
+# Authentication (optional — lifts the unauthenticated 403 rate gate)
+# ─────────────────────────────────────────────────────────────────────────────
+def _load_credentials() -> Tuple[str, str]:
+    """
+    Resolve (handle, app_password) from config.py first, then Windows Credential
+    Manager (keyring). Fully defensive: any failure yields ("", "") so the reader
+    transparently falls back to unauthenticated mode. NEVER logs the password.
+    """
+    handle = ""
+    app_password = ""
+    try:
+        import config  # type: ignore
+        handle = (getattr(config, "BLUESKY_HANDLE", "") or "").strip()
+        app_password = (getattr(config, "BLUESKY_APP_PASSWORD", "") or "").strip()
+    except Exception:
+        pass
+    if not (handle and app_password):
+        try:
+            import keyring  # type: ignore
+            handle = handle or (keyring.get_password(_KEYRING_SERVICE, "BLUESKY_HANDLE") or "")
+            app_password = app_password or (
+                keyring.get_password(_KEYRING_SERVICE, "BLUESKY_APP_PASSWORD") or ""
+            )
+        except Exception:
+            pass
+    return handle.strip(), app_password.strip()
+
+
+def _jwt_expiry(token: Optional[str]) -> float:
+    """Decode a JWT's `exp` claim (epoch seconds) without verifying the signature.
+    Returns 0.0 if the token is missing or unparseable."""
+    if not token:
+        return 0.0
+    try:
+        payload_b64 = token.split(".")[1]
+        payload_b64 += "=" * (-len(payload_b64) % 4)  # restore base64 padding
+        data = json.loads(base64.urlsafe_b64decode(payload_b64.encode("ascii")))
+        return float(data.get("exp", 0) or 0)
+    except Exception:
+        return 0.0
+
+
+def _http_post_json(url: str, payload: Dict, bearer: Optional[str] = None) -> Optional[Dict]:
+    """POST a JSON body and return the parsed response, or None on any failure."""
+    data = json.dumps(payload).encode("utf-8")
+    headers = {
+        "User-Agent": _USER_AGENT,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as e:
+        logger.warning(f"bluesky_reader: auth HTTP {e.code} on {url}")
+        return None
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
+        logger.warning(f"bluesky_reader: auth error on {url}: {e}")
+        return None
+
+
+def _apply_session(access: Optional[str], refresh: Optional[str]) -> None:
+    """Update in-memory session state from a token pair and derive expiries."""
+    _SESSION["access"] = access
+    _SESSION["refresh"] = refresh
+    _SESSION["access_exp"] = _jwt_expiry(access)
+    _SESSION["refresh_exp"] = _jwt_expiry(refresh)
+
+
+def _read_session_cache() -> None:
+    """Hydrate _SESSION from disk once per process (best-effort)."""
+    try:
+        with open(_SESSION_CACHE_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            _apply_session(d.get("access"), d.get("refresh"))
+    except (OSError, json.JSONDecodeError):
+        pass
+
+
+def _write_session_cache() -> None:
+    """Persist the current token pair so a restart skips re-authentication."""
+    try:
+        os.makedirs(_CACHE_DIR, exist_ok=True)
+        with open(_SESSION_CACHE_PATH, "w", encoding="utf-8") as f:
+            json.dump({"access": _SESSION["access"], "refresh": _SESSION["refresh"]}, f)
+        try:
+            os.chmod(_SESSION_CACHE_PATH, 0o600)  # tokens are secrets
+        except OSError:
+            pass
+    except OSError as e:
+        logger.warning(f"bluesky_reader: session cache write failed: {e}")
+
+
+def _create_session(handle: str, app_password: str) -> Optional[str]:
+    resp = _http_post_json(
+        f"{_ENTRYWAY_URL}/com.atproto.server.createSession",
+        {"identifier": handle, "password": app_password},
+    )
+    if not resp or not resp.get("accessJwt"):
+        logger.warning("bluesky_reader: createSession failed -- continuing unauthenticated")
+        return None
+    _apply_session(resp.get("accessJwt"), resp.get("refreshJwt"))
+    _write_session_cache()
+    logger.info(f"bluesky_reader: authenticated as @{resp.get('handle', handle)}")
+    return _SESSION["access"]
+
+
+def _refresh_session() -> Optional[str]:
+    resp = _http_post_json(
+        f"{_ENTRYWAY_URL}/com.atproto.server.refreshSession",
+        {},
+        bearer=_SESSION["refresh"],
+    )
+    if not resp or not resp.get("accessJwt"):
+        # refreshJwt is dead — clear it so the caller falls through to createSession
+        _SESSION["refresh"] = None
+        _SESSION["refresh_exp"] = 0.0
+        return None
+    _apply_session(resp.get("accessJwt"), resp.get("refreshJwt"))
+    _write_session_cache()
+    return _SESSION["access"]
+
+
+def _get_auth_token() -> Optional[str]:
+    """
+    Return a valid bearer token, or None to proceed unauthenticated.
+
+    Order of preference: live in-memory access JWT -> on-disk cached JWT ->
+    refreshSession -> createSession. A 60s skew margin avoids using a token that
+    expires mid-request.
+    """
+    handle, app_password = _load_credentials()
+    if not (handle and app_password):
+        if not _SESSION["warned_no_creds"]:
+            logger.warning(
+                "bluesky_reader: no BLUESKY_HANDLE/BLUESKY_APP_PASSWORD configured -- "
+                "running UNAUTHENTICATED. api.bsky.app enforces a 403 rate gate after "
+                "burst searches, so Bluesky may intermittently go dark. Set an App "
+                "Password in config.py (or keyring service 'BattureBot') to lift it."
+            )
+            _SESSION["warned_no_creds"] = True
+        return None
+
+    now = time.time()
+    if _SESSION["access"] and _SESSION["access_exp"] - 60 > now:
+        return _SESSION["access"]
+
+    if not _SESSION["disk_loaded"]:
+        _read_session_cache()
+        _SESSION["disk_loaded"] = True
+        if _SESSION["access"] and _SESSION["access_exp"] - 60 > now:
+            return _SESSION["access"]
+
+    if _SESSION["refresh"] and _SESSION["refresh_exp"] - 60 > now:
+        tok = _refresh_session()
+        if tok:
+            return tok
+
+    return _create_session(handle, app_password)
+
+
+def _invalidate_access_token() -> None:
+    """Drop only the access JWT (keep refresh) so the next fetch re-mints one."""
+    _SESSION["access"] = None
+    _SESSION["access_exp"] = 0.0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# HTTP
+# ─────────────────────────────────────────────────────────────────────────────
+def _http_get_json(url: str, _allow_reauth: bool = True) -> Optional[Dict]:
     """
     GET a JSON payload. Returns:
       - parsed dict on 200
       - {"_rate_limited": True} on 429 (caller substitutes cached payload)
       - None on any other failure
+
+    When credentials are configured the request carries an `Authorization:
+    Bearer` header. A 401/403 on an authenticated request triggers exactly one
+    re-authentication + retry (the token may be stale or revoked); if it still
+    fails, or no credentials are set, the caller falls back to cached data.
     """
-    req = urllib.request.Request(url, headers={
+    token = _get_auth_token()
+    headers = {
         "User-Agent": _USER_AGENT,
         "Accept": "application/json",
-    })
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
             body = resp.read()
@@ -164,6 +380,13 @@ def _http_get_json(url: str) -> Optional[Dict]:
         if e.code == 429:
             logger.warning(f"bluesky_reader: 429 rate-limited on {url}")
             return {"_rate_limited": True}
+        # A stale/revoked token surfaces as 401 (and sometimes 403). Re-auth once.
+        if e.code in (401, 403) and token and _allow_reauth:
+            _invalidate_access_token()
+            fresh = _get_auth_token()
+            if fresh and fresh != token:
+                logger.info(f"bluesky_reader: HTTP {e.code} with token -- re-authenticated, retrying {url}")
+                return _http_get_json(url, _allow_reauth=False)
         logger.warning(f"bluesky_reader: HTTP {e.code} on {url}")
         try:
             import signal_health as _sh
@@ -586,3 +809,40 @@ __all__ = [
     "scan_curated_handles",
     "scan_strategic_locations",
 ]
+
+
+if __name__ == "__main__":  # pragma: no cover
+    # Manual smoke test: fires a burst of fresh searches (TTL bypassed) to prove
+    # the 403 rate gate is — or is not — being hit. Authenticated mode should
+    # sail through; unauthenticated mode trips 403 after ~10 rapid requests.
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    _handle, _pw = _load_credentials()
+    print(f"[bluesky_reader] credentials present: {bool(_handle and _pw)}"
+          + (f" (@{_handle})" if _handle else ""))
+    _token = _get_auth_token()
+    print(f"[bluesky_reader] auth token acquired: {bool(_token)}")
+
+    _terms = [
+        "Strait of Hormuz", "Bab el-Mandeb", "Suez Canal", "Taiwan Strait",
+        "Persian Gulf tanker", "ceasefire", "Hormuz agreement",
+    ] * 2
+    _ok = _fail = 0
+    for _i, _t in enumerate(_terms, 1):
+        # ttl_seconds=0 forces a live fetch on every call (no cache short-circuit)
+        _posts = search_posts(_t, limit=25, ttl_seconds=0)
+        _hit = _posts is not None and len(_posts) >= 0 and _http_get_json is not None
+        # search_posts swallows errors into [] / stale cache, so probe the raw
+        # endpoint health directly to count successes vs 403s.
+        _url = (f"{_BASE_URL}/app.bsky.feed.searchPosts"
+                f"?q={urllib.parse.quote(_t)}&limit=5")
+        _raw = _http_get_json(_url)
+        if _raw is not None and not _raw.get("_rate_limited"):
+            _ok += 1
+            _status = f"OK ({len(_raw.get('posts') or [])} posts)"
+        else:
+            _fail += 1
+            _status = "FAIL (403/error)"
+        print(f"  [{_i:2d}] {_t:<20s} -> {_status}")
+
+    print(f"[bluesky_reader] burst result: {_ok} ok / {_fail} failed "
+          f"({'authenticated' if _token else 'UNAUTHENTICATED'})")
