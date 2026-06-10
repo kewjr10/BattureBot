@@ -205,6 +205,13 @@ MIN_STOP_PCT      = 0.005   # protective-stop floor: never place a stop tighter 
 MIN_SCORE_TREND   = 7.80   # walk-forward OOS-validated entry threshold (was 7.5; CLAUDE.md source of truth)
 PARTIAL_TARGET    = 0.06
 FULL_TARGET       = 0.12
+# Startup-only fallback stop distance, used by _hydrate_open_positions when a
+# restarted position has NO resting GTC stop leg at the broker to read. Set to
+# the widest stop the calculator's MIN_RR (2.0) tolerates against FULL_TARGET
+# (0.12 / 2.0 = 0.06): wide enough not to phantom-stop a hydrated position on
+# the first close, and never $0 (a $0 stop makes a short's effective-stop check
+# fire immediately). The live resting stop is always preferred over this.
+_HYDRATE_FALLBACK_STOP_PCT = FULL_TARGET / 2.0
 TIME_STOP_DAYS    = 15   # aligned to backtester SWING_TIME_STOP=15 (validated; was 30)
 HIGH_BETA_SYMBOLS = {"NVDA"}
 MIN_PRICE         = 5.0     # defensive: reject penny / sub-$5 entries (aligns with morning_scan)
@@ -2283,6 +2290,10 @@ class SwingTradingBot:
             logger.info("ORDER_HALT file cleared on startup — order flow restored.")
         # Purge phantom BP reservations against live broker state before trading.
         self._reconcile_bp_ledger()
+        # Hydrate the in-memory position book from live /v2/positions so the
+        # duplicate-entry guard sees existing holdings on the very first scan
+        # after a restart (un-hydrated book caused AAPL to re-fire 21x/16x).
+        self._hydrate_open_positions()
         # Options and extended layers (PAPER mode only — fail gracefully)
         _options_broker = AlpacaOptionsBroker()
         self.moonshot = MoonshotLayer(_options_broker, lambda: self.equity)
@@ -2397,6 +2408,168 @@ class SwingTradingBot:
             logger.info(
                 f"BP ledger reconciliation: removed {len(removed)} phantom "
                 f"reservation(s) freeing ${freed:,.2f} ({syms})"
+            )
+
+    # ── Startup: Hydrate open_positions from live broker ──────
+    def _hydrate_open_positions(self) -> None:
+        """Rebuild ``self.open_positions`` from live broker equity positions.
+
+        ``open_positions`` is the bot's first-line duplicate-entry guard
+        (``scan_symbol`` returns early when ``symbol in self.open_positions``),
+        but it lives only in memory and is never persisted, so every NSSM
+        restart starts the process with an empty dict. A held equity position
+        is then invisible to the guard on the first scan after a restart, and
+        the scanner re-enters it — this caused AAPL to re-fire 21x / 16x across
+        separate days. Reading ``/v2/positions`` here, before the first scan
+        cycle, makes the guard see the live book on cycle 1.
+
+        Only EQUITY positions are mapped. OCC option legs are skipped — those
+        are reconciled separately by ``_refresh_active_hedges`` at the top of
+        every scan cycle (which already runs before any hedge decision), so
+        ``active_hedges.json`` does not need a separate startup hydration.
+
+        Protective levels are reconstructed so the close-based monitor does not
+        fire a spurious exit on cycle 1:
+          - take-profit (partial/full) are exact functions of ``entry_price``;
+          - ``stop_loss`` is taken from the live resting GTC stop leg at the
+            broker when one is found (the authoritative protective level), else
+            floored to ``_HYDRATE_FALLBACK_STOP_PCT`` of entry. A $0 stop would
+            make a short's ``close >= min(stop_loss, grad_trail)`` always true,
+            an instant phantom stop-out.
+        ``scale_in_done`` is forced True (the true scale-in state is unknown —
+        never blindly add to a hydrated position).
+
+        Best-effort and non-blocking: any broker error logs a warning and leaves
+        ``open_positions`` untouched (consistent with ``_reconcile_bp_ledger``).
+        Never raises. Never places, cancels, or modifies orders.
+        """
+        try:
+            raw = self.broker.get_positions()
+        except Exception as e:
+            logger.warning(
+                f"_hydrate_open_positions: get_positions failed — starting with "
+                f"an empty position book (dup-guard relies on the broker-backed "
+                f"checks until the first fill): {e}"
+            )
+            return
+
+        # Normalize dict|list position shape (mirrors _refresh_active_hedges).
+        positions: list = []
+        if isinstance(raw, dict):
+            for sym, p in raw.items():
+                if isinstance(p, dict):
+                    positions.append({"symbol": sym, **p})
+        elif isinstance(raw, list):
+            positions = list(raw)
+
+        # Index resting stop / take-profit legs by underlying so each hydrated
+        # position can adopt its authoritative protective levels and order ids.
+        resting_stops: Dict[str, dict] = {}   # symbol -> {price, id}
+        resting_tps: Dict[str, dict] = {}      # symbol -> {price, id}
+        get_open = getattr(self.broker, "get_open_orders", None)
+        if callable(get_open):
+            try:
+                for o in (get_open() or []):
+                    osym = (o.get("symbol")
+                            or (o.get("instrument") or {}).get("symbol") or "").upper()
+                    if not osym or _OCC_PREFIX_RE.match(osym):
+                        continue
+                    otype = (o.get("order_type") or o.get("type") or "").lower()
+                    if "stop" in otype and osym not in resting_stops:
+                        try:
+                            resting_stops[osym] = {
+                                "price": float(o.get("stop_price") or 0.0),
+                                "id": str(o.get("id", "")),
+                            }
+                        except (TypeError, ValueError):
+                            pass
+                    elif otype == "limit" and osym not in resting_tps:
+                        try:
+                            resting_tps[osym] = {
+                                "price": float(o.get("limit_price") or 0.0),
+                                "id": str(o.get("id", "")),
+                            }
+                        except (TypeError, ValueError):
+                            pass
+            except Exception as e:
+                logger.debug(
+                    f"_hydrate_open_positions: get_open_orders failed — "
+                    f"reconstructing stops without live legs: {e}"
+                )
+
+        hydrated: list = []
+        for p in positions:
+            symbol = (p.get("symbol")
+                      or (p.get("instrument") or {}).get("symbol") or "").upper()
+            if not symbol or _OCC_PREFIX_RE.match(symbol):
+                continue  # option legs handled by _refresh_active_hedges
+            if symbol in self.open_positions:
+                continue  # never clobber an already-tracked position
+            try:
+                qty = int(float(p.get("qty", 0) or 0))
+            except (TypeError, ValueError):
+                continue
+            if qty == 0:
+                continue
+            side = (p.get("side") or "").lower()
+            if side not in ("long", "short"):
+                side = "short" if qty < 0 else "long"
+            try:
+                entry_price = float(p.get("avg_entry_price")
+                                    or p.get("entry_price") or 0.0)
+            except (TypeError, ValueError):
+                entry_price = 0.0
+            if entry_price <= 0:
+                logger.warning(
+                    f"_hydrate_open_positions: {symbol} has non-positive "
+                    f"avg_entry_price — cannot reconstruct levels, skipping."
+                )
+                continue
+
+            action = "BUY" if side == "long" else "SELL"
+            if action == "BUY":
+                partial_tp = round(entry_price * (1 + PARTIAL_TARGET), 2)
+                full_tp = round(entry_price * (1 + FULL_TARGET), 2)
+                fallback_stop = round(entry_price * (1 - _HYDRATE_FALLBACK_STOP_PCT), 2)
+            else:
+                partial_tp = round(entry_price * (1 - PARTIAL_TARGET), 2)
+                full_tp = round(entry_price * (1 - FULL_TARGET), 2)
+                fallback_stop = round(entry_price * (1 + _HYDRATE_FALLBACK_STOP_PCT), 2)
+
+            stop_leg = resting_stops.get(symbol)
+            if stop_leg and stop_leg.get("price", 0.0) > 0:
+                stop_loss = round(float(stop_leg["price"]), 2)
+                stop_order_id = stop_leg.get("id", "")
+            else:
+                stop_loss = fallback_stop
+                stop_order_id = ""
+            tp_leg = resting_tps.get(symbol)
+            tp_order_id = tp_leg.get("id", "") if tp_leg else ""
+
+            self.open_positions[symbol] = Position(
+                symbol=symbol,
+                action=action,
+                entry_price=entry_price,
+                stop_loss=stop_loss,
+                take_profit_partial=partial_tp,
+                take_profit_full=full_tp,
+                position_size=abs(qty),
+                scale_in_done=True,   # unknown true state — never auto-scale a hydrated pos
+                fill_status="open",
+                stop_order_id=stop_order_id,
+                tp_order_id=tp_order_id,
+            )
+            hydrated.append(symbol)
+
+        if hydrated:
+            logger.info(
+                f"Startup position hydration: restored {len(hydrated)} live "
+                f"equity position(s) into the dup-guard book: "
+                f"{', '.join(sorted(hydrated))}"
+            )
+        else:
+            logger.info(
+                "Startup position hydration: no live equity positions to restore."
             )
 
     # ── Broker Position Lookup ────────────────────────────────
