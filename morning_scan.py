@@ -374,6 +374,18 @@ def run_morning_scan() -> str:
     today_str = date.today().isoformat()
     log.info("═══ Morning Scan %s Starting ═══", today_str)
 
+    # 0. Signal source heartbeat — check freshness before anything else
+    try:
+        import signal_health as _sh
+        stale = _sh.check_signal_health()
+        if stale:
+            log.warning("Signal health: %d stale source(s): %s",
+                        len(stale), [s["source"] for s in stale])
+        else:
+            log.debug("Signal health: all sources fresh")
+    except Exception as _exc:
+        log.warning("Signal health check failed: %s", _exc)
+
     # 1. Macro signal block (global risk picture — symbols list is advisory for EDGAR)
     signal_block: dict = {}
     risk_score, risk_level = 0, "LOW"

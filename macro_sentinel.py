@@ -864,6 +864,11 @@ def fetch_adsb_anomalies() -> list:
                 })
     except Exception as e:
         logger.warning(f"adsb.lol fetch failed: {e}")
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("adsb", "error", f"adsb.lol: {e}")
+        except Exception:
+            pass
 
     # OpenSky Network — cross-check with military callsigns
     try:
@@ -893,6 +898,11 @@ def fetch_adsb_anomalies() -> list:
 
     _save_cache(CACHE_PATH, flagged)
     logger.info(f"ADS-B: {len(flagged)} military/unusual aircraft flagged")
+    try:
+        import signal_health as _sh
+        _sh.update_signal_health("adsb", "ok")
+    except Exception:
+        pass
     return flagged
 
 
@@ -1013,6 +1023,11 @@ def fetch_ais_anomalies() -> list:
 
     if not AIS_API_KEY:
         logger.warning("AIS_API_KEY not configured - maritime intel DATA_UNAVAILABLE")
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("ais", "error", "AIS_API_KEY not configured")
+        except Exception:
+            pass
         return _ais_unavailable("no_api_key")
 
     try:
@@ -1099,10 +1114,20 @@ def fetch_ais_anomalies() -> list:
         else:
             reason = "connection_failed"
         logger.warning(f"AIS WebSocket error ({reason}): {e}")
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("ais", "error", f"{reason}: {e}")
+        except Exception:
+            pass
         return _ais_unavailable(reason)
 
     _save_cache(CACHE_PATH, flagged)
     logger.info(f"AIS: {len(flagged)} vessels flagged at chokepoints")
+    try:
+        import signal_health as _sh
+        _sh.update_signal_health("ais", "ok")
+    except Exception:
+        pass
     return flagged
 
 
@@ -1375,6 +1400,17 @@ def fetch_news_sentiment() -> dict:
     }
     if headlines:  # C-P-067: don't cache empty result from transient full-fetch failure
         _save_cache(_NEWS_CACHE, result)
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("news_sentiment", "ok")
+        except Exception:
+            pass
+    else:
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("news_sentiment", "error", "no headlines fetched from any RSS source")
+        except Exception:
+            pass
     return result
 
 
@@ -1535,6 +1571,11 @@ def fetch_eia_energy() -> dict:
 
     if not EIA_API_KEY:
         logger.warning("EIA_API_KEY not configured - skipping EIA fetch")
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("eia_energy", "error", "EIA_API_KEY not configured")
+        except Exception:
+            pass
         return {}
 
     result: dict = {"crude_change_mb": None, "gas_change_bcf": None, "signals": []}
@@ -1602,6 +1643,11 @@ def fetch_eia_energy() -> dict:
         f"EIA: crude chg {result['crude_change_mb']} Mbbl | "
         f"gas chg {result['gas_change_bcf']} Bcf | signals {result['signals']}"
     )
+    try:
+        import signal_health as _sh
+        _sh.update_signal_health("eia_energy", "ok")
+    except Exception:
+        pass
     return result
 
 
@@ -1621,6 +1667,11 @@ def fetch_fred_indicators() -> dict:
 
     if not FRED_API_KEY:
         logger.warning("FRED_API_KEY not configured - skipping FRED fetch")
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("fred", "error", "FRED_API_KEY not configured")
+        except Exception:
+            pass
         return {}
 
     _FRED_SERIES = {
@@ -1665,6 +1716,11 @@ def fetch_fred_indicators() -> dict:
         f"UNRATE={result.get('unemployment')} | "
         f"CPI={result.get('cpi')} | signals={result.get('signals', [])}"
     )
+    try:
+        import signal_health as _sh
+        _sh.update_signal_health("fred", "ok")
+    except Exception:
+        pass
     return result
 
 
@@ -3116,6 +3172,8 @@ def _write_signal_cache(signal_block: dict) -> None:
         tmp_path = SIGNAL_CACHE_PATH + ".tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(signal_block, f, default=str)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp_path, SIGNAL_CACHE_PATH)
         logger.info(
             f"signal_cache: wrote {len(signal_block)} keys to {SIGNAL_CACHE_PATH}"

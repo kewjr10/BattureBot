@@ -270,6 +270,24 @@ def fetch_spr_data() -> dict:
         "error": None,
     }
 
+    def _sh_ok() -> None:
+        try:
+            import sys as _sys
+            _sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            import signal_health as _sh
+            _sh.update_signal_health("spr_sour", "ok")
+        except Exception:
+            pass
+
+    def _sh_err(msg: str) -> None:
+        try:
+            import sys as _sys
+            _sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            import signal_health as _sh
+            _sh.update_signal_health("spr_sour", "error", msg)
+        except Exception:
+            pass
+
     # Tier 1: monthly grade-level
     sour, sweet, period = _fetch_tier1_monthly()
     if sour is not None and sweet is not None:
@@ -283,6 +301,7 @@ def fetch_spr_data() -> dict:
         })
         logger.info(f"SPR Tier-1 (monthly): sour={sour:.1f}M bbl, sweet={sweet:.1f}M bbl, period={period}")
         _save_cache(result)
+        _sh_ok()
         return result
 
     # Tier 2: site-level weekly
@@ -298,6 +317,7 @@ def fetch_spr_data() -> dict:
         })
         logger.info(f"SPR Tier-2 (site-level): sour={sour:.1f}M bbl, sweet={sweet:.1f}M bbl, period={period}")
         _save_cache(result)
+        _sh_ok()
         return result
 
     # Tier 3: total SPR + inference
@@ -314,6 +334,7 @@ def fetch_spr_data() -> dict:
         })
         logger.info(f"SPR Tier-3 (inferred): sour={sour:.1f}M bbl, period={period}")
         _save_cache(result)
+        _sh_ok()
         return result
 
     # All tiers failed — return static parameters from thesis as fallback
@@ -328,6 +349,7 @@ def fetch_spr_data() -> dict:
         "error": "all_tiers_failed",
         "note": "Static fallback — update when EIA API reachable",
     })
+    _sh_err("all_tiers_failed")
     logger.warning("SPR sour: all EIA tiers failed; using static fallback parameters")
     return result
 

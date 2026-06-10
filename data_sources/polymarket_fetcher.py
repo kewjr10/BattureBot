@@ -252,6 +252,20 @@ def get_macro_signals_detailed() -> List[Dict]:
             logger.debug(f"Polymarket: no active market matched '{sig['name']}'")
     logger.info(f"Polymarket: resolved {len(detail)}/{len(SIGNALS)} macro signals "
                 f"from {len(pool)} candidate markets")
+
+    # Signal health: mark ok if we got at least one market from the API,
+    # error if the pool was empty (all _search_markets calls failed).
+    try:
+        import sys as _sys
+        _sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        import signal_health as _sh
+        if pool:
+            _sh.update_signal_health("polymarket", "ok")
+        else:
+            _sh.update_signal_health("polymarket", "error", "no markets returned from Gamma API")
+    except Exception:
+        pass
+
     return detail
 
 

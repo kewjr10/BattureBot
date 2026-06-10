@@ -212,8 +212,20 @@ def fetch_feed(
         body = _http_get(fallback_url)
 
     if body is None:
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("news_rss", "error", f"{source_name}: all URLs failed")
+        except Exception:
+            pass
         _save_cache(cache_path, [])
         return []
+
+    # Successful HTTP fetch — mark source healthy
+    try:
+        import signal_health as _sh
+        _sh.update_signal_health("news_rss", "ok")
+    except Exception:
+        pass
 
     try:
         root = ET.fromstring(body)

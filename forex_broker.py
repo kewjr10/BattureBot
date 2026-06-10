@@ -61,10 +61,17 @@ except ImportError:  # pragma: no cover
 # Maps display symbols used in BattureBot to OANDA API notation.
 # DXY is a filter-only instrument -- not tradeable on OANDA.
 INSTRUMENT_MAP: dict[str, Optional[str]] = {
+    # Precious metals
     "XAUUSD": "XAU_USD",
+    "XAGUSD": "XAG_USD",
+    # 7 standard majors
     "EURUSD": "EUR_USD",
     "GBPUSD": "GBP_USD",
     "USDJPY": "USD_JPY",
+    "AUDUSD": "AUD_USD",
+    "USDCAD": "USD_CAD",
+    "USDCHF": "USD_CHF",
+    "NZDUSD": "NZD_USD",
     "DXY":    None,   # DXY = filter only; not tradeable; use USD basket approximation
 }
 
@@ -126,10 +133,18 @@ class OANDABroker:
             except ImportError:
                 pass
 
+        # Normalise before validating: a stray trailing newline or surrounding
+        # whitespace on a pasted token passes the truthiness check but produces a
+        # malformed Authorization header, so the SDK 401s on every request with
+        # no local error. Strip it here so a whitespace-only token fails loudly
+        # at construction rather than as a mysterious 401 deep in get_candles.
+        api_key    = (api_key    or "").strip()
+        account_id = (account_id or "").strip()
+
         if not api_key or not account_id:
             raise RuntimeError(
-                "OANDA credentials not set. "
-                "Add OANDA_API_KEY and OANDA_ACCOUNT_ID to config.py -- "
+                "OANDA credentials not set or empty/whitespace. "
+                "Set non-empty OANDA_API_KEY and OANDA_ACCOUNT_ID in config.py -- "
                 "see agents/human_action_required.md item 15."
             )
 
@@ -292,6 +307,11 @@ class OANDABroker:
             bid = float((p.get("bids") or [{}])[0].get("price", 0) or 0)
             ask = float((p.get("asks") or [{}])[0].get("price", 0) or 0)
             mid = (bid + ask) / 2.0
+            try:
+                import signal_health as _sh
+                _sh.update_signal_health("oanda", "ok")
+            except Exception:
+                pass
             return {"bid": bid, "ask": ask, "mid": mid}
         except OANDAError:
             raise
@@ -536,6 +556,11 @@ class OANDABroker:
 
     def _handle_error(self, exc: Exception, context: str = "") -> None:
         """Log and re-raise, converting V20Error -> OANDAError for clean callers."""
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("oanda", "error", f"{context}: {exc}")
+        except Exception:
+            pass
         if oanda_exc is not None and isinstance(exc, oanda_exc.V20Error):
             code = str(getattr(exc, "code", "UNKNOWN"))
             msg  = getattr(exc, "msg", str(exc))
