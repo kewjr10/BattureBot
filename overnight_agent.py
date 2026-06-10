@@ -853,6 +853,16 @@ def run_overnight_loop(run_once: bool = False) -> None:
             # failure here must never crash the overnight daemon.
             _run_night_queue_tasks(max_tasks=3)
 
+            # 4c. Autonomous kaizen cycle — generate and queue improvement hypotheses.
+            #     Fully guarded: a failure here must never crash the overnight daemon.
+            try:
+                import kaizen_engine
+                kaizen_summary = kaizen_engine.run_hypothesis_cycle()
+                logger.info(f"kaizen_engine: {kaizen_summary}")
+                _append_cowork_log(f"kaizen_engine: {kaizen_summary}")
+            except Exception as exc:
+                logger.error(f"kaizen_engine failed (non-fatal): {exc}")
+
             # 5. Queue strong signals as PENDING_REVIEW
             _queue_strong_pre_market_signals(rescore_results, reddit_spikes, bluesky_hits)
 
