@@ -46,11 +46,13 @@ Usage:
 import base64
 import csv
 import datetime
+import glob
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 
 import requests
 
@@ -87,7 +89,15 @@ SERVICE_NAME = "BattureBot-Main"
 # every watchlist score against this line.
 ENTRY_THRESHOLD = 7.80
 
-OUT_INC = os.path.join(_HERE, "BattureData.inc")
+# Primary output: the Rainmeter Skins folder where the skin reads from.
+# Falls back to a sibling of this script when the Skins folder is absent
+# (e.g. when running in the Linux CI sandbox or a dev checkout without OneDrive).
+_RAINMETER_SKINS_DIR = r"C:\Users\kewjr\OneDrive\Documents\Rainmeter\Skins\BattureBot"
+if sys.platform == "win32" and os.path.isdir(_RAINMETER_SKINS_DIR):
+    OUT_INC = os.path.join(_RAINMETER_SKINS_DIR, "BattureData.inc")
+else:
+    OUT_INC = os.path.join(_HERE, "BattureData.inc")
+
 OUT_JS = os.path.join(_HERE, "BattureData.js")
 
 # ---------------------------------------------------------------------------
@@ -602,6 +612,126 @@ def bot_running():
 
 
 # ---------------------------------------------------------------------------
+# Per-signal-source health (derived from cache mtimes — no new network calls)
+# ---------------------------------------------------------------------------
+# Each signal module already persists its last successful fetch to a cache file
+# in data/. We grade health purely from those file mtimes — the bot's own
+# fetchers refresh them on their normal cadence, so a fresh cache means the
+# source last returned data recently. This probe never hits the network itself.
+#
+#   ok      — newest cache for the source is <= STALE_AFTER old
+#   stale   — a cache exists but is older than STALE_AFTER
+#   error   — no cache file on record (never fetched, or fetch never succeeded)
+#   standby — the source is a paid, opt-in module that is intentionally dormant
+#             because it has not been configured/subscribed (CrowdIntel without a
+#             CROWDINTEL_API_KEY). Distinct from "error": nothing is broken, the
+#             source is simply switched off by design and writes no cache.
+#
+# OANDA has no disk cache (it is a live broker probe), so its status is derived
+# from the read-only fetch build_payload already performs — not a new call.
+# CrowdIntel and SAR are configured-or-dormant modules, so they get dedicated
+# status helpers that distinguish "not configured" from a genuine fetch failure.
+SIGNAL_HEALTH_STALE_SECONDS = 2 * 3600  # 2 hours
+
+# source label -> filename glob(s) under DATA_DIR, newest match wins
+_SIGNAL_CACHE_GLOBS = {
+    "ADSB":       ["adsb_cache.json"],
+    "Bluesky":    ["bluesky_search_cache.json", "bluesky_timeline_*.json"],
+    "Reddit":     ["reddit_events_cache.json", "reddit_trading_cache.json",
+                   "reddit_conflict_cache.json", "reddit_trend_cache.json"],
+    "EIA":        ["eia_cache.json"],
+    "AIS":        ["ais_cache.json"],
+    "Polymarket": ["polymarket_cache.json"],
+    "Kpler":      ["kpler_blog_cache.json"],
+    "CrowdIntel": ["crowdintel_cache.json"],
+}
+
+# Stable output order for the .inc block (OANDA slotted in per the spec).
+_SIGNAL_HEALTH_ORDER = [
+    "ADSB", "Bluesky", "OANDA", "Reddit", "EIA", "AIS",
+    "Polymarket", "Kpler", "CrowdIntel", "SAR",
+]
+
+
+def _newest_cache_age(patterns):
+    """Age (seconds) of the most-recently-modified data/ file matching any of
+    the given filename globs, or None when no match exists."""
+    newest = None
+    for pat in patterns:
+        for path in glob.glob(os.path.join(DATA_DIR, pat)):
+            try:
+                m = os.path.getmtime(path)
+            except OSError:
+                continue
+            if newest is None or m > newest:
+                newest = m
+    if newest is None:
+        return None
+    return max(0.0, time.time() - newest)
+
+
+def _status_from_age(age):
+    if age is None:
+        return "error"
+    if age <= SIGNAL_HEALTH_STALE_SECONDS:
+        return "ok"
+    return "stale"
+
+
+def _oanda_status(oanda_data):
+    """OANDA has no cache file; grade from the live read-only fetch already done
+    in build_payload (configured + returned an account with no error = ok)."""
+    if not oanda_data or not oanda_data.get("configured"):
+        return "error"
+    if oanda_data.get("error"):
+        return "error"
+    return "ok" if oanda_data.get("account") is not None else "error"
+
+
+def _sar_status():
+    """Sentinel-1 SAR health: ok/stale/error from CDSE auth + results-cache age.
+    Best-effort — any import/probe failure degrades to 'error', never raises."""
+    try:
+        from data_sources import sentinel_sar
+        status = sentinel_sar.health_status().get("status", "error")
+        # Normalise to the dashboard's ok/stale/error vocabulary.
+        return status if status in ("ok", "stale", "error") else "error"
+    except Exception:
+        return "error"
+
+
+def _crowdintel_status():
+    """CrowdIntel is a paid, opt-in standby module: dormant until CROWDINTEL_API_KEY
+    is configured. Report 'standby' when no key is set — it is deliberately off and
+    writes no cache, which is NOT an error. When active, grade by cache age like the
+    always-on sources. Any import failure degrades to 'error', never raises."""
+    try:
+        from data_sources import crowdintel_fetcher as ci
+        if not ci.is_active():
+            return "standby"
+    except Exception:
+        return "error"
+    return _status_from_age(_newest_cache_age(_SIGNAL_CACHE_GLOBS["CrowdIntel"]))
+
+
+def build_signal_health(oanda_data):
+    """Map every tracked signal source to ok / stale / error. Never raises."""
+    health = {}
+    for source, patterns in _SIGNAL_CACHE_GLOBS.items():
+        try:
+            health[source] = _status_from_age(_newest_cache_age(patterns))
+        except Exception:
+            health[source] = "error"
+    health["OANDA"] = _oanda_status(oanda_data)
+    health["SAR"] = _sar_status()
+    # Override the plain cache-age grade: a missing CrowdIntel cache means
+    # "not subscribed" (standby), not "broken" (error).
+    health["CrowdIntel"] = _crowdintel_status()
+    health["last_check"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return health
+
+
+# ---------------------------------------------------------------------------
 # Compose
 # ---------------------------------------------------------------------------
 def build_payload():
@@ -644,6 +774,9 @@ def build_payload():
     # --- OANDA practice account (graceful if not configured) ---
     oanda_data = fetch_oanda_data()
 
+    # --- per-signal-source health (cache-mtime derived; no new network calls) ---
+    signal_health = build_signal_health(oanda_data)
+
     payload = {
         "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
         "today": today,
@@ -667,6 +800,7 @@ def build_payload():
         "signals": build_signals(recs),
         "activity": build_activity(recs),
         "alerts": extract_macro_alerts(),
+        "signal_health": signal_health,
     }
     return payload
 
@@ -790,6 +924,14 @@ def _rainmeter_vars(payload):  # noqa: C901 (long but self-contained)
     status    = payload["bot"]["status"]
     bot_color = {"RUNNING": GREEN, "STOPPED": RED, "UNKNOWN": GOLD}[status]
 
+    # ── Signal-source health ──────────────────────────────────────────────────
+    health = payload.get("signal_health", {})
+    health_vars = {
+        "SignalHealth_{}".format(src): health.get(src, "error")
+        for src in _SIGNAL_HEALTH_ORDER
+    }
+    health_vars["SignalHealth_LastCheck"] = health.get("last_check", "")
+
     return {
         # --- Backward-compat keys (semantics: now TOTAL equity / P&L) ---
         "Equity":       total_eq_str,
@@ -817,6 +959,8 @@ def _rainmeter_vars(payload):  # noqa: C901 (long but self-contained)
         "OandaPositions": str(oanda_pos_count),
         "OandaPosList":   oanda_pos_lines,
         "OandaRowText":   oanda_row_text,
+        # --- Per-signal-source health (ok | stale | error) ---
+        **health_vars,
     }
 
 
