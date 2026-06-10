@@ -17,6 +17,8 @@ import os
 import json
 import types
 import importlib
+import contextlib
+import logging
 from datetime import datetime, date, timedelta
 from unittest.mock import MagicMock, patch, call, PropertyMock
 import pandas as pd
@@ -2030,3 +2032,96 @@ class TestHedgeTenorSelection:
         b._iv_broker = fake_broker
         with patch.object(SwingTradingBot, "_realized_vol_30d", return_value=None):
             assert b._is_high_iv("ZZZZ") is True
+
+
+class TestMacroGateDecision:
+    """The macro entry gate (_macro_gate_decision) must be SYMMETRIC and must
+    NOT silently block symbols the macro layer has never evaluated.
+
+    Regression context: JPM was shorted into a bullish tape. The gate already
+    blocks both directions for *tagged* symbols; the real gap was that an
+    *untagged* symbol entered against the tape with no record and no warning.
+    """
+
+    # --- Symmetric veto: contradiction blocks the entry, BOTH directions ----
+    def test_bearish_bias_vetoes_long(self):
+        assert bot_mod._macro_gate_decision("BUY", "bearish") == "veto"
+
+    def test_bullish_bias_vetoes_short(self):
+        # The JPM case: a SHORT (SELL) into a BULLISH tape must be vetoed.
+        assert bot_mod._macro_gate_decision("SELL", "bullish") == "veto"
+
+    # --- Confirmation: agreement awards the +0.5 bonus, BOTH directions -----
+    def test_bearish_bias_confirms_short(self):
+        assert bot_mod._macro_gate_decision("SELL", "bearish") == "confirm"
+
+    def test_bullish_bias_confirms_long(self):
+        assert bot_mod._macro_gate_decision("BUY", "bullish") == "confirm"
+
+    # --- Untagged: NEUTRAL (allow), never a veto ----------------------------
+    def test_untagged_long_is_neutral(self):
+        assert bot_mod._macro_gate_decision("BUY", None) == "untagged"
+
+    def test_untagged_short_is_neutral(self):
+        assert bot_mod._macro_gate_decision("SELL", None) == "untagged"
+
+    def test_empty_string_bias_is_neutral(self):
+        assert bot_mod._macro_gate_decision("BUY", "") == "untagged"
+
+    def test_unrecognised_bias_fails_safe_to_neutral(self):
+        # A garbage bias literal must not silently veto or confirm.
+        assert bot_mod._macro_gate_decision("BUY", "sideways") == "untagged"
+
+
+class TestScanSymbolMacroGate:
+    """End-to-end check that scan_symbol honours the gate: untagged symbols are
+    allowed through with a WARNING (not vetoed); bullish-tape shorts are vetoed.
+
+    We assert on the gate's log + early-return behaviour rather than on a fully
+    materialised TradeSignal: a non-vetoed candidate can still return None for
+    unrelated downstream reasons (sizing, hedge, price floor), so 'not vetoed'
+    is proven by the WARNING firing and no veto log, not by sig is not None.
+    """
+
+    def _prep_bot(self, macro_biases):
+        b = _make_bot_with_sim_broker()
+        b.api = MagicMock()
+        b.api.get_market_data.return_value = _make_trending_df()
+        b._cycle_macro_biases = dict(macro_biases)
+        b._cycle_signal_block = None
+        return b
+
+    def _common_patches(self, direction):
+        df = _make_trending_df()
+        return [
+            patch.object(bot_mod.EarningsChecker, "is_near_earnings", return_value=False),
+            patch.object(bot_mod.TechnicalAnalysis, "fetch_data", return_value=df),
+            patch.object(bot_mod.RegimeDetector, "detect", return_value="TRENDING"),
+            patch.object(bot_mod.SignalScorer, "score_trending",
+                         return_value=(9.0, direction, ["x"])),
+            patch("contrarian_monitor.contrarian_threshold_bump", return_value=0.0),
+            patch("execution_score.execution_threshold_bump", return_value=0.0),
+        ]
+
+    def test_untagged_symbol_warns_and_is_not_vetoed(self, caplog):
+        b = self._prep_bot({})  # no tags at all
+        with contextlib.ExitStack() as stack:
+            for p in self._common_patches("BUY"):
+                stack.enter_context(p)
+            caplog.set_level(logging.INFO, logger="swing_trading_bot_v2")
+            b.scan_symbol("NEWTKR", 100_000.0, spy_bull=True)
+        msgs = [r.getMessage() for r in caplog.records]
+        assert any("macro_untagged" in m for m in msgs), msgs
+        # NEUTRAL means the macro gate did not block it.
+        assert not any("macro_veto" in m for m in msgs), msgs
+
+    def test_bullish_tape_short_is_vetoed(self, caplog):
+        b = self._prep_bot({"JPM": "bullish"})
+        with contextlib.ExitStack() as stack:
+            for p in self._common_patches("SELL"):
+                stack.enter_context(p)
+            caplog.set_level(logging.INFO, logger="swing_trading_bot_v2")
+            sig = b.scan_symbol("JPM", 100_000.0, spy_bull=True)
+        msgs = [r.getMessage() for r in caplog.records]
+        assert sig is None                                   # short vetoed
+        assert any("macro_veto" in m for m in msgs), msgs    # for the right reason

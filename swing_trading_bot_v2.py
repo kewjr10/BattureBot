@@ -2608,25 +2608,36 @@ class SwingTradingBot:
 
         # Macro agent gate (hard veto + confirmation bonus). Uses the macro
         # log's last-48h directional bias on this symbol:
-        #   - bias contradicts direction  -> hard veto, block the entry
-        #   - bias agrees with direction   -> +0.5 confirmation bonus
+        #   - bias contradicts direction        -> hard veto, block the entry
+        #   - bias agrees with direction         -> +0.5 confirmation bonus
+        #   - NO bias on record (untagged symbol) -> NEUTRAL: allow, but WARN.
+        # The veto is symmetric (see _macro_gate_decision): a bullish bias
+        # blocks SHORT entries just as a bearish bias blocks LONG entries, so
+        # we can no longer short into a bullish tape on a tagged symbol.
+        # Untagged symbols (e.g. a ticker freshly added to watchlist.json that
+        # macro has never evaluated) are allowed through as NEUTRAL rather than
+        # blocked, but emit a WARNING so the macro blind spot stays visible.
         # Coordinator sign-off Jun 10 2026 to make contradiction a hard block.
         macro_biases = getattr(self, "_cycle_macro_biases", {}) or {}
         macro_bias = macro_biases.get(symbol)
-        if macro_bias:
-            if (macro_bias == "bearish" and direction == "BUY") or \
-               (macro_bias == "bullish" and direction == "SELL"):
-                logger.info(
-                    f"{symbol}: macro_veto — {macro_bias} bias contradicts {direction}. Entry blocked."
-                )
-                return None
-            elif (macro_bias == "bearish" and direction == "SELL") or \
-                 (macro_bias == "bullish" and direction == "BUY"):
-                score += 0.5
-                signals = list(signals) + [f"macro_confirmation_{macro_bias}"]
-                logger.info(
-                    f"{symbol}: macro confirmation +0.5 ({macro_bias} bias aligns with {direction})"
-                )
+        macro_verdict = _macro_gate_decision(direction, macro_bias)
+        if macro_verdict == "veto":
+            logger.info(
+                f"{symbol}: macro_veto — {macro_bias} bias contradicts {direction}. Entry blocked."
+            )
+            return None
+        elif macro_verdict == "confirm":
+            score += 0.5
+            signals = list(signals) + [f"macro_confirmation_{macro_bias}"]
+            logger.info(
+                f"{symbol}: macro confirmation +0.5 ({macro_bias} bias aligns with {direction})"
+            )
+        else:  # "untagged" — no macro bias on record
+            logger.warning(
+                f"{symbol}: macro_untagged — no macro bias on record; treating as "
+                f"NEUTRAL and allowing {direction} entry (macro layer has not "
+                f"evaluated this symbol)."
+            )
 
         # Effective threshold with contrarian/execution bumps
         c_bump = contrarian_monitor.contrarian_threshold_bump(symbol, 0)
@@ -6724,6 +6735,34 @@ _BULLISH_KEYWORDS = ("bullish", "long", "upgrade", "positive", "tailwind", "buy"
 _DATE_HEADER_RE = re.compile(r"^##\s+(\d{4})-(\d{2})-(\d{2})")
 
 
+def _macro_gate_decision(direction: str, macro_bias: Optional[str]) -> str:
+    """Decide how the macro layer gates a candidate entry.
+
+    Returns one of:
+      * "veto"     — macro bias contradicts the trade direction; block entry.
+      * "confirm"  — macro bias agrees with direction; award +0.5 bonus.
+      * "untagged" — symbol has NO macro bias on record. Treat as NEUTRAL
+                     (allow the entry) but the caller WARNs for visibility:
+                     we are taking a directional trade the macro layer has
+                     never evaluated (e.g. a ticker freshly added to
+                     watchlist.json, or one outside the macro universe).
+
+    The veto is SYMMETRIC by design: a BEARISH bias blocks BUY (long) entries
+    AND a BULLISH bias blocks SELL (short) entries. This is what stops a short
+    being opened into a bullish tape — the JPM-into-a-bullish-tape failure
+    mode — just as it stops a long into a bearish tape. Any unrecognised bias
+    value fails safe to NEUTRAL rather than silently blocking or confirming.
+    """
+    if not macro_bias:
+        return "untagged"
+    if (macro_bias == "bearish" and direction == "BUY") or \
+       (macro_bias == "bullish" and direction == "SELL"):
+        return "veto"
+    if (macro_bias == "bearish" and direction == "SELL") or \
+       (macro_bias == "bullish" and direction == "BUY"):
+        return "confirm"
+    # Unrecognised bias literal — fail safe to neutral (allow + warn).
+    return "untagged"
 
 
 def _load_macro_biases(watchlist: Optional[List[str]] = None) -> Dict[str, str]:
