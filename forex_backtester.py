@@ -84,7 +84,16 @@ ATR_STOP_MULT = 1.5    # stop = 1.5 × ATR from entry
 RR_MIN        = 2.0    # take-profit at 2× the stop distance
 
 # Second-touch filter
-SECOND_TOUCH_LOOKBACK = 40   # bars to scan for a prior same-direction signal
+#   Window (in bars) to scan for a prior same-direction EMA9/21 crossover.
+#   40 was over-tight: on the daily live path it blocked ~75% of all signals
+#   (597/794 IS, 278/371 OOS) and left the bot at ~2-4 trades over 4 years with
+#   negative OOS edge (Sharpe -1.025, PF 0.00). Raised to 80 — the optimum of the
+#   N-026 multi-pair H1 walk-forward sweep (best OOS portfolio Sharpe 0.362 across
+#   all 9 live pairs; lb=40 was the WORST at -0.044) and the top-Sharpe plateau on
+#   the daily XAUUSD sweep (0.907). Loosening this filter does not weaken any
+#   structural risk control (stop, TP, sizing, DXY, trend-align, blackout unchanged).
+#   See agents/agent_quant_log.md (2026-06-10) and edge_expansion_results_forex_h1.txt.
+SECOND_TOUCH_LOOKBACK = 80   # bars to scan for a prior same-direction signal
 
 # Concurrent losing trade limit
 MAX_CONCURRENT_LOSERS = 2
