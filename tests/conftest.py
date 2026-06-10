@@ -72,4 +72,4 @@ def _redirect_data_sinks(tmp_path, monkeypatch):
                 bot_mod, "_EXIT_LOG_PATH", str(fake_exit_log), raising=False
             )
 
-    yield
+    # â”€â
