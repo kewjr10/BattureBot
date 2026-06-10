@@ -2545,6 +2545,13 @@ class SwingTradingBot:
 
     def _scan_market_body(self):
         """Original scan_market body — wrapped so compliance scan runs in scan_market's finally."""
+        # Refresh the hedge tracker against live broker truth FIRST, before any
+        # hedge-dependent decision fires this cycle (the _requires_hedge entry
+        # guard below, and _portfolio_compliance_scan which runs in
+        # scan_market's finally after this body). Best-effort and non-blocking:
+        # on broker error it logs and proceeds with the existing file.
+        self._refresh_active_hedges()
+
         # Reset daily circuit-breaker state on a new trading day
         today = date.today()
         if self._today != today:
@@ -5203,6 +5210,130 @@ class SwingTradingBot:
             if side == "long" or q > 0:
                 return True
         return False
+
+    def _refresh_active_hedges(self) -> bool:
+        """Sync ``data/active_hedges.json`` against live broker truth at the
+        start of each scan cycle so every hedge decision this cycle (the
+        ``_requires_hedge`` entry guard, ``eod_concentration_check``, and
+        ``_portfolio_compliance_scan``) reads a non-stale tracker.
+
+        Two-way reconciliation:
+          - REMOVE a sidecar entry when its OCC contract is neither held in
+            ``/v2/positions`` NOR resting as an open order. The open-order
+            check is essential: a hedge submitted last cycle is recorded
+            immediately (``record_hedge`` fires on submission, not fill), so an
+            unfilled hedge is absent from positions but present as an open
+            order — stripping it would make ``_has_existing_hedge`` return False
+            and stack a duplicate protective leg.
+          - ADD an untracked long put whose underlying root has a held long
+            equity position (a clear concentration hedge) so the release path
+            can find it by underlying. Standalone puts with no underlying
+            equity are directional positions and are left alone.
+
+        Read-only broker calls. Best-effort: any error logs a warning and
+        leaves the existing file untouched — it never raises and never blocks
+        the scan cycle. Returns True only when the file was rewritten.
+        """
+        try:
+            raw = self.broker.get_positions()
+        except Exception as e:
+            logger.warning(
+                f"_refresh_active_hedges: get_positions failed — keeping "
+                f"existing tracker for this cycle: {e}"
+            )
+            return False
+
+        # Normalize dict|list position shape (mirrors _has_existing_hedge).
+        positions: list = []
+        if isinstance(raw, dict):
+            for sym, p in raw.items():
+                if isinstance(p, dict):
+                    positions.append({"symbol": sym, **p})
+        elif isinstance(raw, list):
+            positions = list(raw)
+
+        live_option_symbols: set = set()  # OCC contracts currently held
+        live_long_puts: dict = {}         # OCC -> underlying (long puts only)
+        live_put_qty: dict = {}           # OCC -> contracts held
+        held_long_equity: set = set()     # underlyings with a long equity leg
+        for p in positions:
+            occ = (p.get("symbol") or "").upper()
+            try:
+                qty = float(p.get("qty", 0) or 0)
+            except Exception:
+                qty = 0.0
+            side = (p.get("side") or "").lower()
+            m = _OCC_PREFIX_RE.match(occ)
+            if m:
+                live_option_symbols.add(occ)
+                if occ[len(m.group(1)) + 6] == "P" and (side == "long" or qty > 0):
+                    live_long_puts[occ] = m.group(1)
+                    live_put_qty[occ] = int(qty)
+            elif side == "long" or qty > 0:
+                held_long_equity.add(occ)
+
+        # Open option orders (resting, unfilled) — spare these from removal so
+        # a hedge submitted last cycle is not stripped before it fills.
+        open_option_symbols: set = set()
+        get_open = getattr(self.broker, "get_open_orders", None)
+        if callable(get_open):
+            try:
+                for o in (get_open() or []):
+                    osym = (o.get("symbol") or "").upper()
+                    if _OCC_PREFIX_RE.match(osym):
+                        open_option_symbols.add(osym)
+            except Exception as e:
+                logger.debug(
+                    f"_refresh_active_hedges: get_open_orders failed "
+                    f"(continuing without in-flight guard): {e}"
+                )
+
+        before = _read_active_hedges()
+        after = dict(before)
+
+        removed = []
+        for underlying, rec in list(after.items()):
+            occ = str((rec or {}).get("symbol", "")).upper()
+            if occ and occ not in live_option_symbols and occ not in open_option_symbols:
+                removed.append((underlying, occ))
+                del after[underlying]
+
+        added = []
+        tracked_occ = {str((r or {}).get("symbol", "")).upper() for r in after.values()}
+        for occ, underlying in live_long_puts.items():
+            if occ in tracked_occ or underlying in after:
+                continue
+            if underlying not in held_long_equity:
+                continue  # standalone put — directional, not a concentration hedge
+            after[underlying] = {
+                "symbol": occ,
+                "qty": live_put_qty.get(occ, 0),
+                "opened_at": datetime.now().astimezone().isoformat(),
+                "reason": "concentration_guard",
+            }
+            added.append((underlying, occ))
+
+        if after == before:
+            return False
+
+        if not _write_active_hedges(after):
+            logger.warning(
+                "_refresh_active_hedges: atomic write failed — tracker may be "
+                "stale this cycle."
+            )
+            return False
+        if removed:
+            logger.info(
+                f"active_hedges refresh: removed "
+                f"{[f'{u}:{o}' for u, o in removed]} "
+                f"(contract not held and no open order)."
+            )
+        if added:
+            logger.info(
+                f"active_hedges refresh: added "
+                f"{[f'{u}:{o}' for u, o in added]} (untracked live hedge)."
+            )
+        return True
 
     # ── Options Hedge Helper ──────────────────────────────────
     def _place_hedge(self, symbol: str, action: str, shares: int, entry_price: float) -> bool:
