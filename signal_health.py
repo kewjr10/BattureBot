@@ -73,7 +73,7 @@ STALE_THRESHOLDS: dict[str, int] = {
     "news_rss":       60,
     "eia_energy":     60,
     "fred":           60,
-    "adsb":           60,
+    "adsb":          120,  # 310-aircraft mil scans are heavy; refreshed via overnight loop
     "ais":            60,
     "news_sentiment": 60,
     "polymarket":     60,

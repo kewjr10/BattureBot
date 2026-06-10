@@ -537,6 +537,15 @@ def scan_strategic_locations(
         f"{len(locations_with_activity)} with activity ({total} posts)"
     )
 
+    # Stamp a fresh success so signal_health staleness reflects this scan even
+    # when the underlying search_posts calls were served entirely from cache
+    # (the low-level _get_json "ok" stamp only fires on a fresh HTTP 200).
+    try:
+        import signal_health as _sh
+        _sh.update_signal_health("bluesky", "ok")
+    except Exception:
+        pass
+
     result: Dict = dict(by_location)
     result["total_count"] = total
     result["locations_with_activity"] = locations_with_activity
