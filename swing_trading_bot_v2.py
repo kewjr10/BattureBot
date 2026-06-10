@@ -701,6 +701,29 @@ def _log_exit_event(event: dict) -> None:
         logger.warning(f"_log_exit_event: write failed: {e}")
 
 
+# ─────────────────────────────────────────────
+# Dispatch Kill-Switch
+# ─────────────────────────────────────────────
+_HALT_FILE = os.path.join("logs", "halt_orders.txt")
+
+
+def _is_order_halted(order_details: str) -> bool:
+    """Return True (and log) if the Dispatch kill-switch file is present.
+
+    Dispatch or any coordinator task creates ``logs/halt_orders.txt`` to
+    instantly stop all order flow.  The file is removed automatically on bot
+    restart (see SwingTradingBot.__init__).  Call this immediately before
+    every broker order submission; skip the submission and return the
+    appropriate no-op value when it returns True.
+    """
+    if os.path.exists(_HALT_FILE):
+        logger.warning(
+            f"ORDER_HALT: halting order placement per Dispatch instruction — {order_details}"
+        )
+        return True
+    return False
+
+
 def close_worthless_options(broker) -> int:
     """Sweep open option positions and close any that are >= 99% down.
 
@@ -809,6 +832,10 @@ def close_worthless_options(broker) -> int:
                 f"close_worthless_options: broker lacks submit_options_order — "
                 f"cannot sweep {sym} (qty={abs_qty})."
             )
+            continue
+        if _is_order_halted(
+            f"submit_options_order close_worthless {sym} sell qty={abs_qty}"
+        ):
             continue
         try:
             order = broker.submit_options_order(
@@ -933,6 +960,10 @@ def _direct_close_worthless_option(
     if qty_signed <= 0:
         return False
     abs_qty = abs(qty_signed)
+    if _is_order_halted(
+        f"submit_options_order _direct_close_worthless {occ_symbol} sell qty={abs_qty}"
+    ):
+        return False
     try:
         order = broker.submit_options_order(
             occ_symbol=occ_symbol,
@@ -2192,6 +2223,11 @@ class SwingTradingBot:
         self.is_running = False
         self.equity = capital_per_trade
         self.broker = broker.get_broker(starting_equity=self.equity)
+        # Dispatch kill-switch: clear any stale halt file so a restart always
+        # restores normal order flow (requirement: feat(safety) kill-switch).
+        if os.path.exists(_HALT_FILE):
+            os.remove(_HALT_FILE)
+            logger.info("ORDER_HALT file cleared on startup — order flow restored.")
         # Purge phantom BP reservations against live broker state before trading.
         self._reconcile_bp_ledger()
         # Options and extended layers (PAPER mode only — fail gracefully)
@@ -3253,6 +3289,10 @@ class SwingTradingBot:
                 if self._duplicate_entry_blocked(signal.symbol, signal.action):
                     continue
 
+                if _is_order_halted(
+                    f"place_bracket_order {signal.symbol} {signal.action} qty={signal.position_size}"
+                ):
+                    continue
                 result = self.broker.place_bracket_order(
                     signal.symbol, signal.position_size, signal.action,
                     signal.stop_loss, signal.take_profit_full,
@@ -3341,11 +3381,17 @@ class SwingTradingBot:
                                 "sell" if signal.action == "BUY" else "buy"
                             )
                             try:
-                                _flat_order = self.broker.place_order(
-                                    signal.symbol,
-                                    int(signal.position_size),
-                                    _reverse_side,
-                                )
+                                if _is_order_halted(
+                                    f"place_order hedge_fail_flat {signal.symbol}"
+                                    f" {_reverse_side} qty={int(signal.position_size)}"
+                                ):
+                                    _flat_order = {}
+                                else:
+                                    _flat_order = self.broker.place_order(
+                                        signal.symbol,
+                                        int(signal.position_size),
+                                        _reverse_side,
+                                    )
                                 _flat_id = (
                                     _flat_order.get("id", "")
                                     if isinstance(_flat_order, dict)
@@ -3458,6 +3504,10 @@ class SwingTradingBot:
                         # Size: 30% equity, min 1 share
                         hold_price = float(raw["Close"].iloc[-1])
                         hold_qty   = max(1, int((equity * HOLD_ALLOC) / hold_price))
+                        if _is_order_halted(
+                            f"place_order HOLD {symbol} buy qty={hold_qty}"
+                        ):
+                            continue
                         order = self.broker.place_order(symbol, hold_qty, "buy")
                         if order.get("status") in ("filled", "accepted", "new", "pending_new", "simulated"):
                             pos = {
@@ -5278,6 +5328,10 @@ class SwingTradingBot:
             # Fallback: direct broker call if signal_exit was unavailable.
             if hasattr(self.broker, "submit_options_order"):
                 try:
+                    if _is_order_halted(
+                        f"submit_options_order HEDGE_RELEASE {occ} {close_side} qty={abs_qty}"
+                    ):
+                        continue
                     self.broker.submit_options_order(
                         occ_symbol=occ,
                         qty=abs_qty,
@@ -5956,6 +6010,11 @@ class SwingTradingBot:
             chosen = tradable[0]
             occ = chosen["symbol"]
 
+            if _is_order_halted(
+                f"submit_options_order _place_hedge {symbol} {option_type}"
+                f" qty={contracts} ({occ})"
+            ):
+                return False
             self.broker.submit_options_order(
                 occ_symbol=occ,
                 qty=contracts,
@@ -6235,6 +6294,11 @@ class SwingTradingBot:
                         # FIX 3: submit scale-in market order to broker; revert on failure
                         _scale_side = "buy" if pos.action == "BUY" else "sell"
                         try:
+                            if _is_order_halted(
+                                f"place_order scale-in {symbol} {_scale_side}"
+                                f" qty={pos.half_shares}"
+                            ):
+                                raise RuntimeError("ORDER_HALT")
                             _scale_result = self.broker.place_order(
                                 symbol, pos.half_shares, _scale_side
                             )
@@ -6490,6 +6554,8 @@ class SwingTradingBot:
                 pnl_pct   = (exit_price - entry) / entry if entry else 0.0
                 entry_dt  = pos.get("entry_date", "")
                 hold_days = (date.today() - date.fromisoformat(entry_dt[:10])).days if entry_dt else 0
+                if _is_order_halted(f"place_order HOLD_EXIT {symbol} sell qty={qty}"):
+                    continue
                 self.broker.place_order(symbol, qty, "sell")
                 del self.hold_positions[symbol]
                 _save_hold_positions(self.hold_positions)
