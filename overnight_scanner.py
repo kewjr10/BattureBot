@@ -54,6 +54,11 @@ from data_sources.bluesky_sentinel import (  # noqa: E402
     fetch_bluesky_geosignals,
     HIGH_CONFIDENCE_THRESHOLD,
 )
+try:
+    from data_sources.reddit_macro_themes import fetch_reddit_macro_themes as _fetch_reddit_themes  # noqa: E402
+    _REDDIT_THEMES_AVAILABLE = True
+except ImportError:
+    _REDDIT_THEMES_AVAILABLE = False
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -351,7 +356,26 @@ def run_scan_cycle() -> dict:
     xau = fetch_xau_spike()
     xau_spike = bool(xau and xau.get("spike"))
 
-    # 4. Correlate
+    # 4. Reddit macro theme discovery (non-fatal, logged separately)
+    reddit_candidates: list = []
+    if _REDDIT_THEMES_AVAILABLE:
+        try:
+            rt = _fetch_reddit_themes()
+            reddit_candidates = rt.get("watchlist_candidates", [])
+            if reddit_candidates:
+                candidate_labels = [
+                    rt["themes"][tid]["label"] for tid in reddit_candidates
+                    if tid in rt["themes"]
+                ]
+                logger.info(
+                    "[REDDIT_THEMES] %d watchlist candidate(s): %s",
+                    len(reddit_candidates),
+                    "; ".join(candidate_labels),
+                )
+        except Exception as e:
+            logger.warning("reddit_macro_themes fetch failed (non-fatal): %s", e)
+
+    # 5. Correlate
     severity = correlate(len(high_conf), xau_spike, adsb_anomaly)
     summary = _build_summary(high_conf, adsb_info, xau)
 
@@ -382,6 +406,7 @@ def run_scan_cycle() -> dict:
         "xau_spike": xau_spike,
         "xau": xau,
         "summary": summary,
+        "reddit_watchlist_candidates": reddit_candidates,
     }
 
 

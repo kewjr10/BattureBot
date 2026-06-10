@@ -38,7 +38,23 @@ Look at the last 20 trades (or all available). Calculate:
 Identify one concrete pattern that could improve win rate or P&L if addressed.
 Write as PENDING_REVIEW proposal if actionable.
 
-### 5. Signal quality check
+### 5. Reddit macro theme discovery (STANDING — run every session)
+```python
+from data_sources.reddit_macro_themes import fetch_reddit_macro_themes
+result = fetch_reddit_macro_themes()
+```
+For each theme in `result["active_themes"]`:
+- Read the theme label, top post title, and keywords_hit
+- Assess whether the theme represents a structural/regime signal worth acting on
+- If `watchlist_candidate=True` (signal_strength >= 8.0), evaluate the theme for watchlist additions:
+  1. What tickers are the primary beneficiaries?
+  2. Do they meet watchlist criteria (price > $5, avg daily vol > 500K, US-listed)?
+  3. Is the thesis durable (structural/multi-month) or ephemeral (1-2 day news)?
+  4. If durable + criteria met: add to watchlist.json directly (per KAIZEN.md authority) with full thesis annotation
+
+Do NOT wait for coordinator sign-off on watchlist additions. Do NOT surface as PENDING_REVIEW unless the thesis requires config.py changes or live order paths. A watchlist addition is within scope — research the thesis, validate the names, add them.
+
+### 6. Signal quality check
 - Which macro_sentinel.py sources fired in the last 24h?
 - Any sources returning errors, empty data, or stale results?
 - Any signal that fired but the bot didn't act on — should it have?
