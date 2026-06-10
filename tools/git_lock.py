@@ -16,7 +16,10 @@ The lock file is .git/batture_commit.lock — intentionally distinct from git's
 own .git/index.lock so the two never collide.
 """
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows has no fcntl — lock degrades to a no-op below.
+    fcntl = None
 import os
 import sys
 import time
