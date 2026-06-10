@@ -66,6 +66,11 @@ _SLEEP_AFTER_HOURS   = 300    # 5-min ticks during after-hours window
 _SLEEP_OFF_PEAK      = 900    # 15-min research ticks overnight
 _SLEEP_PRE_MARKET    = 30     # tight loop during pre-market prep window
 
+# Minimum seconds between market-gated macro/geo signal refreshes. Throttles the
+# refresh so the loop ticking every ~2 min during market_hours never hammers the
+# upstream APIs; ~5 min aligns with the source cache TTLs.
+_SIGNAL_REFRESH_INTERVAL = 300
+
 # ── Bluesky symbol-scan keywords ─────────────────────────────────────────────
 _BLUESKY_FINANCE_HANDLES: List[str] = [
     "barrons.bsky.social",
@@ -755,11 +760,13 @@ def _queue_credibility_discoveries(discoveries: List[Dict[str, Any]]) -> None:
 def _refresh_macro_signals() -> None:
     """Refresh EIA, AIS, Polymarket, Reddit, and Kpler signal caches.
 
-    Called in after_hours and off_peak cycles so macro signal caches stay
-    fresh overnight rather than going stale after market close.  Each fetcher
-    has its own TTL guard — if the cache is still warm the call is a cheap
-    no-op.  Any individual failure is logged and swallowed; this function
-    must never crash the overnight daemon.
+    Driven by the market-gated refresh at the top of run_overnight_loop
+    (batture_time.signals_should_refresh) so caches stay fresh whenever ANY
+    market is open or opening within 30 min — Sun 16:30 → Fri 20:00 ET — not
+    only during the US after-hours/off-peak windows.  Each fetcher has its own
+    TTL guard — if the cache is still warm the call is a cheap no-op.  Any
+    individual failure is logged and swallowed; this function must never crash
+    the overnight daemon.
 
     Fetchers called (all respect their own TTLs):
       macro_sentinel  : fetch_eia_energy, fetch_ais_anomalies,
@@ -830,10 +837,32 @@ def run_overnight_loop(run_once: bool = False) -> None:
 
     # Track whether we've already run the pre-market prep this morning
     _prep_done_date: Optional[str] = None
+    # Monotonic timestamp of the last gated signal refresh (0.0 = never).
+    _last_refresh_ts: float = 0.0
 
     while True:
         mode = _current_mode()
         today_str = datetime.now().strftime("%Y-%m-%d")
+
+        # ── Market-gated signal refresh (cross-cutting; runs in every mode) ──
+        # The macro/geo signal stack feeds the 24/5 forex bot as well as the US
+        # equity bots, so it must stay fresh whenever ANY market is open or
+        # opening within 30 min — not only during US-equity after-hours/off-peak.
+        # The gate (batture_time.signals_should_refresh) spans Sun 16:30 → Fri
+        # 20:00 ET. Throttled to _SIGNAL_REFRESH_INTERVAL so the tight
+        # market_hours loop never hammers upstream APIs. This is the single
+        # source of truth for macro refresh — the per-mode branches no longer
+        # call _refresh_macro_signals themselves.
+        try:
+            from batture_time import signals_should_refresh
+            _gate_open = signals_should_refresh()
+        except Exception as exc:  # batture_time missing → fail safe to refreshing
+            logger.warning(f"signals_should_refresh unavailable ({exc}); refreshing")
+            _gate_open = True
+        _mono = time.monotonic()
+        if _gate_open and (_mono - _last_refresh_ts) >= _SIGNAL_REFRESH_INTERVAL:
+            _refresh_macro_signals()
+            _last_refresh_ts = _mono
 
         if mode == "pre_market_prep":
             if _prep_done_date != today_str:
@@ -850,9 +879,9 @@ def run_overnight_loop(run_once: bool = False) -> None:
             time.sleep(_SLEEP_MARKET_HOURS)
 
         elif mode == "after_hours":
-            # Keep macro signal caches warm after market close so the dashboard
-            # does not show stale indicators during the 16:00–22:00 ET window.
-            _refresh_macro_signals()
+            # Macro signal caches are kept warm by the market-gated refresh at
+            # the top of the loop (covers the 16:00–22:00 ET window whenever a
+            # market is live); nothing else to do here.
             if run_once:
                 break
             time.sleep(_SLEEP_AFTER_HOURS)
@@ -861,10 +890,9 @@ def run_overnight_loop(run_once: bool = False) -> None:
             logger.info("=== OVERNIGHT RESEARCH CYCLE START ===")
             cycle_start = time.time()
 
-            # 0. Refresh macro signal caches (EIA, AIS, Polymarket, Reddit, Kpler)
-            #    so dashboard health grades stay green overnight.
-            _refresh_macro_signals()
-
+            # Macro signal caches were already refreshed by the market-gated
+            # refresh at the top of this loop iteration (single source of truth),
+            # so the research steps below read fresh caches.
             symbols = _load_watchlist_symbols()
             logger.info(f"Watchlist: {len(symbols)} symbols")
 

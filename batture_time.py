@@ -12,7 +12,7 @@ Agents fall back to their default queue in that window.
 All checks are ASCII-only, stdlib-only, and safe to import from any module.
 """
 
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 try:
     from zoneinfo import ZoneInfo
@@ -62,6 +62,89 @@ def is_off_peak(dt: datetime = None) -> bool:
     return t >= OFF_PEAK_START or t < OFF_PEAK_END
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Extended market sessions (FX + global equities) — signal-refresh availability
+# ─────────────────────────────────────────────────────────────────────────────
+# The macro/geo signal stack (ADS-B, Bluesky, EIA, AIS, Polymarket, Kpler,
+# Reddit, macro-research) feeds the 24/5 forex bot as well as the US equity
+# bots. Those signals must stay fresh whenever ANY market the system trades is
+# open, plus a 30-minute pre-open lead — NOT only during the US 9:30-16:00
+# regular session. A geo-signal going stale at 16:00 ET because US equities
+# closed is unacceptable while FX and Asian markets are still live.
+#
+# Session map (all ET; DST handled by now_et's ZoneInfo anchor):
+#   FX             : Sun 17:00 -> Fri 17:00, continuous (mirrors forex_bot.forex_market_open)
+#   US extended    : 04:00-20:00 ET, Mon-Fri (pre-market 04:00 through after-hours 20:00)
+#   Asian equities : Tokyo 09:00-15:00 JST  == ~Sun/wk 19:00-02:00 ET  -> inside FX window
+#   Euro equities  : London 08:00-16:30 LON == wk 03:00-11:30 ET       -> inside FX window
+# Asian + European sessions fall entirely within the FX window on weekdays, so
+# the FX + US-extended union already covers them; we deliberately do NOT model
+# their separate holiday calendars (extra failure surface, zero added coverage).
+#
+# NOTE: forex_bot.forex_market_open is the canonical FX-session source and is a
+# live order path (coordinator sign-off to edit). is_fx_open below mirrors it
+# exactly; if FX hours ever change, update both — or consolidate via sign-off.
+
+FX_WEEK_OPEN      = time(17, 0)   # Sunday 17:00 ET — FX week opens
+FX_WEEK_CLOSE     = time(17, 0)   # Friday 17:00 ET — FX week closes
+US_EXT_OPEN       = time(4, 0)    # US pre-market start
+US_EXT_CLOSE      = time(20, 0)   # US after-hours end
+PRE_OPEN_LEAD_MIN = 30            # refresh this many minutes before a session opens
+
+
+def is_fx_open(dt: datetime = None) -> bool:
+    """True when the FX market is open: Sun 17:00 ET -> Fri 17:00 ET.
+
+    Mirrors forex_bot.forex_market_open exactly so the two never diverge.
+    Closed all day Saturday, Friday after 17:00, and Sunday before 17:00.
+    """
+    dt = dt or now_et()
+    wd = dt.weekday()                 # Mon=0 … Sun=6
+    t = dt.time()
+    if wd == 5:                       # Saturday — closed
+        return False
+    if wd == 6:                       # Sunday — opens 17:00 ET
+        return t >= FX_WEEK_OPEN
+    if wd == 4:                       # Friday — closes 17:00 ET
+        return t < FX_WEEK_CLOSE
+    return True                       # Mon–Thu — open 24h
+
+
+def is_us_extended_open(dt: datetime = None) -> bool:
+    """True during the US extended equity session: 04:00-20:00 ET, Mon-Fri.
+
+    Spans pre-market (from 04:00), the regular 9:30-16:00 session, and
+    after-hours (to 20:00). Notably covers Fri 17:00-20:00 after FX closes.
+    """
+    dt = dt or now_et()
+    if dt.weekday() >= 5:             # weekend — US equities closed
+        return False
+    return US_EXT_OPEN <= dt.time() < US_EXT_CLOSE
+
+
+def is_any_market_open(dt: datetime = None) -> bool:
+    """True when any market the system trades (FX or US equities) is open."""
+    dt = dt or now_et()
+    return is_fx_open(dt) or is_us_extended_open(dt)
+
+
+def signals_should_refresh(dt: datetime = None) -> bool:
+    """True when macro/geo signals should be refreshed.
+
+    Gate: ANY market open, OR opening within PRE_OPEN_LEAD_MIN minutes. This is
+    the availability window the 24/5 forex bot and the US equity bots share, so
+    signal sources never go stale while a market they feed is live.
+
+    Net window: Sunday 16:30 ET -> Friday 20:00 ET, continuous. Dark from
+    Friday 20:00 to Sunday 16:30 (no market open, none opening within 30 min).
+    """
+    dt = dt or now_et()
+    if is_any_market_open(dt):
+        return True
+    # Pre-open lead: closed now, but a session opens within the lead window.
+    return is_any_market_open(dt + timedelta(minutes=PRE_OPEN_LEAD_MIN))
+
+
 def current_mode(dt: datetime = None) -> str:
     """Return one of: 'market_hours', 'off_peak', 'after_hours'.
 
@@ -82,3 +165,7 @@ if __name__ == "__main__":
     print(f"is_market_hours:{is_market_hours(n)}")
     print(f"is_off_peak:    {is_off_peak(n)}")
     print(f"current_mode:   {current_mode(n)}")
+    print(f"is_fx_open:     {is_fx_open(n)}")
+    print(f"is_us_ext_open: {is_us_extended_open(n)}")
+    print(f"any_market_open:{is_any_market_open(n)}")
+    print(f"should_refresh: {signals_should_refresh(n)}")
