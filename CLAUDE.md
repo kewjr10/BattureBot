@@ -56,6 +56,8 @@ Do **not** invoke for: order-flow bugs, broker integration, infrastructure, or a
 - **git operations always go via bash** regardless of which write method was used. `git add` reads the filesystem directly and is not affected by the stale mount view.
 - **Never re-write a file to "fix" a stale bash count.** A mismatch between `wc -l` in bash and the Write tool's reported line count means the bash view is stale — it does NOT mean the file is wrong. Trust the Write/Edit tool result.
 - **Verification rule:** after writing a file, verify correctness by reading it back with the Read tool (not bash `cat`), or skip verification entirely and proceed to `git add` + `git commit`.
+- **All git operations (add, commit, push) must use the `tools/git_lock.py` serialization lock.** Wrap every git subprocess block in `with git_serialize_lock(): ...`. Never run concurrent git commits. If the lock cannot be acquired in 30 s, abort and report to Dispatch — do not force or skip.
+- **Never use `GIT_INDEX_FILE=/tmp/...` overrides.** This creates phantom index state that persists as virtiofs FUSE ghosts on the Linux↔Windows mount boundary and cannot be cleaned up from either side.
 
 ## Key files
 
