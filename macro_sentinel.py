@@ -1294,17 +1294,45 @@ def fetch_conflict_infrastructure() -> dict:
 # Enhanced News Sentiment (multi-source RSS)
 # ─────────────────────────────────────────────
 _RSS_SOURCES = [
+    # Geopolitical / defense
     ("Al Jazeera",       "https://www.aljazeera.com/xml/rss/all.xml"),
     ("NHK World",        "https://www3.nhk.or.jp/rss/news/cat0.xml"),
     ("GDACS",            "https://www.gdacs.org/xml/rss.xml"),
     ("Defense One",      "https://www.defenseone.com/rss/all/"),
     ("Breaking Defense", "https://breakingdefense.com/feed/"),
+    # Financial / macro (free public RSS, verified reachable + ET-parseable
+    # 2026-06-10). Reuters intentionally omitted — feeds.reuters.com was
+    # discontinued and no longer resolves. CNBC requires a browser UA (see
+    # _NEWS_UA below), which is why fetch_news_sentiment no longer sends the
+    # "TradingBot/1.0" UA that CNBC's CDN rejects with 503/403.
+    ("MarketWatch",      "https://feeds.marketwatch.com/marketwatch/topstories/"),
+    ("MarketWatch Mkts", "https://feeds.marketwatch.com/marketwatch/marketpulse/"),
+    ("Yahoo Finance",    "https://finance.yahoo.com/news/rssindex"),
+    ("CNBC Finance",     "https://www.cnbc.com/id/100003114/device/rss/rss.html"),
+    ("CNBC Markets",     "https://www.cnbc.com/id/20910258/device/rss/rss.html"),
+    ("Investing.com",    "https://www.investing.com/rss/news.rss"),
 ]
 
+# Browser UA — several financial CDNs (CNBC, Nasdaq) reject non-browser agents
+# with 503/403; the geopolitical feeds accept it too (verified no regression).
+_NEWS_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+)
+
 _CONFLICT_KW   = frozenset({"war", "attack", "invasion", "conflict", "strike", "military", "missile", "sanction", "coup"})
-_COMMODITY_KW  = frozenset({"oil", "gas", "wheat", "grain", "shipping", "supply chain", "refinery", "pipeline", "lng"})
+_COMMODITY_KW  = frozenset({"oil", "gas", "wheat", "grain", "shipping", "supply chain", "refinery", "pipeline", "lng",
+                            "gold", "silver", "precious metals", "safe haven"})
 _FINANCIAL_KW  = frozenset({"market", "stock", "bond", "dollar", "fed", "rate", "recession", "inflation", "bank"})
-_ALL_TRACKED   = _CONFLICT_KW | _COMMODITY_KW
+# Financial keywords ARE tracked for high-velocity detection (previously omitted
+# — financial stories never registered as velocity topics).
+_ALL_TRACKED   = _CONFLICT_KW | _COMMODITY_KW | _FINANCIAL_KW
+
+# Cap how many headlines any single feed contributes to the surfaced list, so a
+# high-volume feed (e.g. GDACS emits ~100 disaster alerts) cannot crowd the
+# financial/geopolitical headlines out of the 50-item context window. Velocity
+# detection still sees every item regardless of this cap.
+_MAX_HEADLINES_PER_SOURCE = 15
 
 
 def fetch_news_sentiment() -> dict:
@@ -1326,7 +1354,7 @@ def fetch_news_sentiment() -> dict:
 
     for source_name, url in _RSS_SOURCES:
         try:
-            resp = requests.get(url, timeout=15, headers={"User-Agent": "TradingBot/1.0"})
+            resp = requests.get(url, timeout=15, headers={"User-Agent": _NEWS_UA})
             if resp.status_code != 200:
                 continue
             try:
@@ -1335,6 +1363,7 @@ def fetch_news_sentiment() -> dict:
                 logger.warning(f"RSS parse failed for {source_name}")
                 continue
 
+            source_appended = 0
             for item in root.iter("item"):
                 title_el = item.find("title")
                 pub_el   = item.find("pubDate")
@@ -1351,6 +1380,17 @@ def fetch_news_sentiment() -> dict:
                 except Exception:
                     pass
 
+                # Velocity tracking sees every item (not subject to the cap).
+                if pub_ts:
+                    for kw in _ALL_TRACKED:
+                        if kw in lower:
+                            topic_timestamps[kw].append((pub_ts, source_name))
+
+                # Per-source cap so one high-volume feed can't flood the list.
+                if source_appended >= _MAX_HEADLINES_PER_SOURCE:
+                    continue
+                source_appended += 1
+
                 headlines.append({
                     "source":               source_name,
                     "title":                title,
@@ -1359,11 +1399,6 @@ def fetch_news_sentiment() -> dict:
                     "financial_relevance":  round(sum(1 for k in _FINANCIAL_KW if k in lower) / len(_FINANCIAL_KW), 2),
                     "pub_ts":               pub_ts,
                 })
-
-                if pub_ts:
-                    for kw in _ALL_TRACKED:
-                        if kw in lower:
-                            topic_timestamps[kw].append((pub_ts, source_name))
 
         except Exception as e:
             logger.warning(f"News fetch failed ({source_name}): {e}")
@@ -1392,6 +1427,18 @@ def fetch_news_sentiment() -> dict:
     logger.info(
         f"News sentiment: {len(headlines)} headlines, "
         f"{len(high_velocity_topics)} high-velocity topics"
+    )
+    # Surface the most trading-relevant headlines first (ordering only — the
+    # per-headline relevance values are unchanged). Without this, the financial
+    # feeds (last in _RSS_SOURCES) get truncated by the 50-item cap behind
+    # zero-relevance geopolitical/disaster items, so financial news never
+    # reaches the scoring context. Tie-break on recency.
+    headlines.sort(
+        key=lambda h: (
+            max(h["conflict_relevance"], h["commodity_relevance"], h["financial_relevance"]),
+            h.get("pub_ts") or 0.0,
+        ),
+        reverse=True,
     )
     result = {
         "headlines":             headlines[:50],

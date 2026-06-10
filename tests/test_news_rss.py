@@ -200,3 +200,59 @@ def test_cache_ttl_expired_refetches(isolated_cache):
     with patch.object(news_rss, "_http_get", return_value=_rss_payload(now)) as mock_http:
         news_rss.fetch_feed("http://example.com/rss", "CacheSrc2", ttl_seconds=60)
         assert mock_http.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# 6. Financial-news surfacing (macro/financial keywords on the same wires)
+# ---------------------------------------------------------------------------
+def _financial_rss_payload(now_ts: float) -> bytes:
+    from email.utils import format_datetime
+    from datetime import datetime, timezone
+
+    fresh = datetime.fromtimestamp(now_ts - 600, tz=timezone.utc)
+    body = f"""<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Wire</title>
+  <item><title>Gold falls as dollar strengthens on rate outlook</title>
+    <description>Safe-haven demand fades.</description>
+    <link>https://example.com/gold</link>
+    <pubDate>{format_datetime(fresh)}</pubDate></item>
+  <item><title>Local festival draws record crowd</title>
+    <description>Sunny weekend.</description>
+    <link>https://example.com/festival</link>
+    <pubDate>{format_datetime(fresh)}</pubDate></item>
+</channel></rss>"""
+    return body.encode("utf-8")
+
+
+def test_financial_keywords_defined():
+    assert news_rss.FINANCIAL_KEYWORDS, "FINANCIAL_KEYWORDS must be non-empty"
+    joined = " ".join(news_rss.FINANCIAL_KEYWORDS).lower()
+    for kw in ("gold", "inflation", "dollar"):
+        assert kw in joined
+
+
+def test_check_financial_mentions_surfaces_financial_story(isolated_cache):
+    now = time.time()
+    with patch.object(news_rss, "_http_get", return_value=_financial_rss_payload(now)):
+        result = news_rss.check_financial_mentions(window_hours=6)
+    assert result["total_count"] >= 1
+    # The gold/dollar story is surfaced; the festival story is not. Inspect only
+    # the per-source match lists (skip the meta keys total_count/…/fetched_at).
+    _meta = {"total_count", "sources_confirming", "fetched_at"}
+    titles = [m["title"] for key, matches in result.items()
+              if key not in _meta for m in matches]
+    assert any("Gold" in t for t in titles)
+    assert not any("festival" in t.lower() for t in titles)
+
+
+def test_check_financial_mentions_does_not_use_ceasefire_keywords():
+    # Financial surfacing must be independent of the ceasefire keyword set so it
+    # cannot corrupt the ceasefire confirmation score.
+    assert news_rss.FINANCIAL_KEYWORDS != news_rss.CEASEFIRE_KEYWORDS
+
+
+def test_reuters_source_not_dead_feed():
+    # feeds.reuters.com was discontinued and no longer resolves.
+    for source in news_rss.RSS_SOURCES:
+        assert "feeds.reuters.com" not in source["url"]
+        assert "feeds.reuters.com" not in source.get("fallback_url", "")

@@ -49,7 +49,10 @@ _CACHE_DIR = os.path.join(_REPO_ROOT, "data")
 RSS_SOURCES: List[Dict[str, str]] = [
     {"name": "BBC",        "url": "http://feeds.bbci.co.uk/news/world/rss.xml"},
     {"name": "AlJazeera",  "url": "https://www.aljazeera.com/xml/rss/all.xml"},
-    {"name": "Reuters",    "url": "https://feeds.reuters.com/reuters/worldNews"},
+    # Reuters discontinued its public RSS (feeds.reuters.com no longer resolves).
+    # Use a Google News query scoped to reuters.com as a live, ET-parseable
+    # proxy so the "Reuters" source (credibility weight 0.5) stays alive.
+    {"name": "Reuters",    "url": "https://news.google.com/rss/search?q=site:reuters.com+when:1d&hl=en-US&gl=US&ceid=US:en"},
     {"name": "IRNA",       "url": "https://en.irna.ir/rss",
                             "fallback_url": "https://www.irna.ir/rss"},
     {"name": "PressTV",    "url": "https://www.presstv.ir/rss",
@@ -66,6 +69,20 @@ CEASEFIRE_KEYWORDS: List[str] = [
     "normalization",
     "strait reopened",
     "hormuz agreement",
+]
+
+# Macro/financial keywords for surfacing market-moving stories from the SAME
+# trusted wire sources (BBC, Reuters, Al Jazeera, ...). Deliberately a separate
+# set from CEASEFIRE_KEYWORDS so financial scanning never contaminates the
+# ceasefire confirmation score. Consumed via check_financial_mentions().
+FINANCIAL_KEYWORDS: List[str] = [
+    "gold", "silver", "precious metals", "safe haven", "safe-haven",
+    "dollar", "treasury", "yield", "bond",
+    "fed", "federal reserve", "rate cut", "rate hike", "interest rate",
+    "inflation", "cpi", "recession", "gdp",
+    "oil", "crude", "opec", "energy", "natural gas",
+    "stocks", "equities", "s&p 500", "market selloff", "rally",
+    "bank", "credit", "default", "sanction",
 ]
 
 # Default per-source weights when data/ceasefire_sources.json is missing or
@@ -356,6 +373,47 @@ def check_ceasefire_mentions(window_hours: int = 6) -> Dict:
     return result
 
 
+def check_financial_mentions(window_hours: int = 6) -> Dict:
+    """
+    Scan every configured RSS source for macro/financial keywords in the given
+    window and return a per-source breakdown, mirroring the shape of
+    check_ceasefire_mentions:
+      {
+        source_name1: [matched_items...],
+        ...,
+        total_count:        int,
+        sources_confirming: [source_name, ...],
+        fetched_at:         ISO-8601 UTC timestamp,
+      }
+
+    Reuses fetch_feed + scan_for_keywords; uses FINANCIAL_KEYWORDS (NOT the
+    ceasefire set) so the two scans stay fully independent. Never raises — a
+    failing source contributes an empty list.
+    """
+    by_source: Dict[str, List[Dict]] = {}
+    sources_confirming: List[str] = []
+    total = 0
+
+    for source in RSS_SOURCES:
+        name = source["name"]
+        items = fetch_feed(
+            url=source["url"],
+            source_name=name,
+            fallback_url=source.get("fallback_url"),
+        )
+        matches = scan_for_keywords(items, FINANCIAL_KEYWORDS, window_hours=window_hours)
+        by_source[name] = matches
+        if matches:
+            sources_confirming.append(name)
+            total += len(matches)
+
+    result: Dict = dict(by_source)
+    result["total_count"] = total
+    result["sources_confirming"] = sources_confirming
+    result["fetched_at"] = datetime.now(timezone.utc).isoformat()
+    return result
+
+
 def _load_source_weights() -> Dict[str, float]:
     """
     Read data/ceasefire_sources.json and extract a {source_name: weight} map
@@ -418,9 +476,11 @@ def score_source_confirmations(
 __all__ = [
     "RSS_SOURCES",
     "CEASEFIRE_KEYWORDS",
+    "FINANCIAL_KEYWORDS",
     "DEFAULT_SOURCE_WEIGHTS",
     "fetch_feed",
     "scan_for_keywords",
     "check_ceasefire_mentions",
+    "check_financial_mentions",
     "score_source_confirmations",
 ]
