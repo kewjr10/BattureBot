@@ -165,6 +165,39 @@ def _load_cache() -> Optional[dict]:
         return None
 
 
+
+def _load_stale_cache() -> "List[Dict[str, Any]]":
+    """Return cached signals regardless of TTL.
+
+    Used when a fresh scrape returns 0 posts (anomalous) to avoid
+    poisoning downstream consumers with an empty signal list.
+    """
+    if not os.path.exists(_CACHE_PATH):
+        return []
+    try:
+        with open(_CACHE_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data.get("signals", [])
+        return []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def _write_alert(msg: str) -> None:
+    """Append a WARNING line to logs/alerts.log."""
+    try:
+        alerts_path = os.path.normpath(
+            os.path.join(_REPO_ROOT, "logs", "alerts.log")
+        )
+        os.makedirs(os.path.dirname(alerts_path), exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        with open(alerts_path, "a", encoding="utf-8") as fh:
+            fh.write(f"{ts} [WARNING] {msg}\n")
+    except OSError:
+        pass
+
+
 def _save_cache(data: dict) -> None:
     try:
         os.makedirs(os.path.dirname(_CACHE_PATH), exist_ok=True)
@@ -436,6 +469,31 @@ def fetch_kpler_blog_signals(force_refresh: bool = False) -> List[Dict[str, Any]
         posts = _scrape_listing()
     except Exception as e:
         logger.error(f"kpler_blog: unexpected error during scrape: {e}")
+        return []
+
+    if not posts:
+        # 0 posts is anomalous — kpler.com always has recent blog content.
+        # Guard: don't overwrite the cache with an empty payload.
+        stale = _load_stale_cache()
+        if stale:
+            logger.warning(
+                f"kpler_blog: scrape returned 0 posts — falling back to stale "
+                f"cache ({len(stale)} signals). HTML structure may have changed "
+                f"at {BLOG_LISTING_URL}. Manual inspection required."
+            )
+            _write_alert(
+                f"kpler_blog: 0 posts scraped from {BLOG_LISTING_URL} — stale "
+                f"cache fallback active ({len(stale)} signals). Inspect page HTML "
+                f"and update _ANCHOR_RE / _HREF_RE in data_sources/kpler_blog_signal.py."
+            )
+            return stale
+        logger.warning(
+            "kpler_blog: 0 posts scraped and no stale cache available — returning []"
+        )
+        _write_alert(
+            f"kpler_blog: 0 posts scraped from {BLOG_LISTING_URL} and no stale "
+            f"cache. Signal source is DARK. Update regex patterns or check network."
+        )
         return []
 
     signals: List[Dict[str, Any]] = []

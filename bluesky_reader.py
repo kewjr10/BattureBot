@@ -108,7 +108,7 @@ def _load_cache(path: str, key: str, ttl_seconds: int) -> Optional[List[Dict]]:
 
 
 def _load_stale_cache(path: str, key: str) -> List[Dict]:
-    """Return the cached posts list regardless of TTL — used on rate-limit."""
+    """Return the cached posts list regardless of TTL — used on network failure."""
     try:
         if not os.path.exists(path):
             return []
@@ -159,15 +159,36 @@ def _http_get_json(url: str) -> Optional[Dict]:
             logger.warning(f"bluesky_reader: 429 rate-limited on {url}")
             return {"_rate_limited": True}
         logger.warning(f"bluesky_reader: HTTP {e.code} on {url}")
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("bluesky", "error", f"HTTP {e.code}")
+        except Exception:
+            pass
         return None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         logger.warning(f"bluesky_reader: network error on {url}: {e}")
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("bluesky", "error", str(e))
+        except Exception:
+            pass
         return None
 
     try:
-        return json.loads(body.decode("utf-8", errors="replace"))
+        result = json.loads(body.decode("utf-8", errors="replace"))
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("bluesky", "ok")
+        except Exception:
+            pass
+        return result
     except json.JSONDecodeError as e:
         logger.warning(f"bluesky_reader: JSON parse error on {url}: {e}")
+        try:
+            import signal_health as _sh
+            _sh.update_signal_health("bluesky", "error", f"JSON parse error: {e}")
+        except Exception:
+            pass
         return None
 
 
@@ -225,7 +246,14 @@ def search_posts(
     )
     payload = _http_get_json(url)
     if payload is None:
-        return []
+        # Network / HTTP error -- serve stale cache rather than silent empty result.
+        stale = _load_stale_cache(_SEARCH_CACHE_PATH, cache_key)
+        if stale:
+            logger.warning(
+                f"bluesky_reader: search '{query}' network failure -- "
+                f"returning {len(stale)} stale posts"
+            )
+        return stale
     if payload.get("_rate_limited"):
         return _load_stale_cache(_SEARCH_CACHE_PATH, cache_key)
 
@@ -259,7 +287,14 @@ def get_account_timeline(
     )
     payload = _http_get_json(url)
     if payload is None:
-        return []
+        # Network / HTTP error -- serve stale cache rather than silent empty result.
+        stale = _load_stale_cache(cache_path, cache_key)
+        if stale:
+            logger.warning(
+                f"bluesky_reader: timeline @{handle} network failure -- "
+                f"returning {len(stale)} stale posts"
+            )
+        return stale
     if payload.get("_rate_limited"):
         return _load_stale_cache(cache_path, cache_key)
 
@@ -321,14 +356,7 @@ def check_ceasefire_bluesky(
     """
     Scan default + provided handles for ceasefire-related keywords. Returns
     the same shape as news_rss.check_ceasefire_mentions so the two results
-    can be merged by the scoring layer:
-      {
-        handle1: [matched_posts...],
-        ...,
-        total_count:        int,
-        sources_confirming: [handle, ...],
-        fetched_at:         ISO-8601 UTC timestamp,
-      }
+    can be merged by the scoring layer.
     """
     merged: List[str] = list(DEFAULT_HANDLES)
     if handles:
@@ -364,39 +392,7 @@ def scan_curated_handles(
     accounts_path: Optional[str] = None,
 ) -> Dict:
     """
-    Tier 3 ceasefire-confirmation scan.
-
-    Loads accounts from data/social_accounts.json (or `accounts_path` if
-    provided — used by tests) and selects only those where:
-        platform == "bluesky"
-      AND
-        credibility_scores[sector] > min_credibility
-
-    Each selected handle's timeline is fetched and filtered for `keywords`
-    within `window_hours`. Each handle that has at least one matching post in
-    the window contributes `per_account_weight` to `tier3_score`, capped at
-    `max_contribution`.
-
-    Defaults match the data/ceasefire_sources.json tier3_curated_bluesky
-    block (min 0.3, 0.25 each, max 0.5). X/Twitter accounts are excluded by
-    construction — the platform filter only admits `"bluesky"`. Do not add
-    other platform values here without a coordinator-level decision.
-
-    Returns:
-      {
-        sector:              <input sector>,
-        eligible_handles:    [{handle, credibility}],
-        per_handle_matches:  {handle: [matched_posts]},
-        sources_confirming:  [handle, ...],
-        total_count:         int,
-        tier3_score:         float,   # capped at max_contribution
-        raw_score:           float,   # uncapped (per_account_weight * confirming)
-        fetched_at:          ISO-8601 UTC,
-        excludes:            {"x_twitter": "..."},
-      }
-
-    Empty/safe on errors: a missing or malformed social_accounts.json yields
-    eligible_handles=[] and tier3_score=0.0 without raising.
+    Tier 3 ceasefire-confirmation scan using credibility-filtered Bluesky handles.
     """
     path = accounts_path or _social_accounts_path()
     accounts = _load_social_accounts(path)
@@ -456,8 +452,91 @@ def scan_curated_handles(
         "tier3_score":        tier3_score,
         "raw_score":          raw_score,
         "fetched_at":         datetime.now(timezone.utc).isoformat(),
-        "excludes":           {"x_twitter": "X is not consulted — Bluesky is the only social platform admitted to Tier 3."},
+        "excludes":           {"x_twitter": "X is not consulted -- Bluesky is the only social platform admitted to Tier 3."},
     }
+
+
+def _default_strategic_queries(tier_filter: str = "critical") -> Dict[str, List[str]]:
+    """
+    Pull {location_id: [search_terms]} from the strategic-locations DB.
+    Lazy import + fully defensive.
+    """
+    try:
+        from data_sources.strategic_targets import get_all_search_terms
+        return get_all_search_terms(tier_filter=tier_filter) or {}
+    except Exception as e:
+        logger.warning(f"bluesky_reader: strategic search terms unavailable ({e})")
+        return {}
+
+
+def scan_strategic_locations(
+    queries: Optional[Dict[str, List[str]]] = None,
+    *,
+    limit: int = 25,
+    window_hours: int = 24,
+    tier_filter: str = "critical",
+    max_terms_per_location: int = 3,
+) -> Dict:
+    """
+    Search Bluesky for posts mentioning strategic locations and tag each hit to
+    its location id.
+    """
+    if queries is None:
+        queries = _default_strategic_queries(tier_filter)
+
+    cutoff = time.time() - (window_hours * 3600)
+    by_location: Dict[str, Dict] = {}
+    locations_with_activity: List[str] = []
+    total = 0
+
+    for loc_id, terms in (queries or {}).items():
+        clean_terms = [t for t in (terms or []) if t]
+        if not clean_terms:
+            continue
+        used_terms = clean_terms[:max_terms_per_location]
+        if len(clean_terms) > len(used_terms):
+            logger.debug(
+                f"bluesky_reader: {loc_id} has {len(clean_terms)} terms, "
+                f"scanning first {len(used_terms)} (max_terms_per_location)"
+            )
+
+        seen_uris = set()
+        matches: List[Dict] = []
+        for term in used_terms:
+            for post in search_posts(term, limit=limit):
+                ts = post.get("created_ts")
+                if ts is not None and ts < cutoff:
+                    continue
+                uri = post.get("uri")
+                if uri and uri in seen_uris:
+                    continue
+                if uri:
+                    seen_uris.add(uri)
+                tagged = dict(post)
+                tagged["location_id"] = loc_id
+                tagged["matched_term"] = term
+                matches.append(tagged)
+
+        by_location[loc_id] = {
+            "terms": used_terms,
+            "posts": matches,
+            "match_count": len(matches),
+        }
+        if matches:
+            locations_with_activity.append(loc_id)
+            total += len(matches)
+
+    logger.info(
+        f"bluesky_reader: strategic scan covered {len(by_location)} locations, "
+        f"{len(locations_with_activity)} with activity ({total} posts)"
+    )
+
+    result: Dict = dict(by_location)
+    result["total_count"] = total
+    result["locations_with_activity"] = locations_with_activity
+    result["locations_scanned"] = len(by_location)
+    result["fetched_at"] = datetime.now(timezone.utc).isoformat()
+    return result
 
 
 def _social_accounts_path() -> str:
@@ -467,8 +546,7 @@ def _social_accounts_path() -> str:
 def _load_social_accounts(path: str) -> List[Dict]:
     """
     Read data/social_accounts.json. Returns [] on missing file, malformed
-    JSON, or non-list payload — the curated-handle scan must degrade silently
-    rather than raise into the macro scorer.
+    JSON, or non-list payload.
     """
     try:
         if not os.path.exists(path):
@@ -491,4 +569,5 @@ __all__ = [
     "scan_accounts_for_keywords",
     "check_ceasefire_bluesky",
     "scan_curated_handles",
+    "scan_strategic_locations",
 ]

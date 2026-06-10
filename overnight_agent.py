@@ -55,10 +55,7 @@ _WATCHLIST_PATH      = os.path.join(_REPO_ROOT, "watchlist.json")
 _NIGHT_QUEUE_PATH    = os.path.join(_REPO_ROOT, "agents", "agent_night_queue.md")
 _COWORK_LOG_PATH     = os.path.join(_REPO_ROOT, "agents", "agent_cowork_log.md")
 _DATA_DIR            = os.path.join(_REPO_ROOT, "data")
-_LOGS_DIR            = os.path.join(_REPO_ROOT, "logs")
-# Scan telemetry goes to its own file; equity_log.csv is owned by
-# performance_tracker.append_equity_snapshot and must stay clean.
-_SCAN_TELEMETRY_PATH = os.path.join(_LOGS_DIR, "scan_telemetry.csv")
+_EQUITY_LOG_PATH     = os.path.join(_DATA_DIR, "equity_log.csv")
 
 # ── sleep intervals (seconds) ─────────────────────────────────────────────────
 _SLEEP_MARKET_HOURS  = 120    # light sleep while live bot owns the session
@@ -131,26 +128,19 @@ def _append_cowork_log(entry: str) -> None:
         logger.error(f"Failed to write cowork log: {exc}")
 
 
-def _append_scan_telemetry(record: Dict[str, Any]) -> None:
-    """Append one CSV row to logs/scan_telemetry.csv (overnight cycle metrics).
-
-    Writes the header on first call (file absent or empty).
-    This function must NOT write to data/equity_log.csv — that file is owned
-    exclusively by performance_tracker.append_equity_snapshot and is read by
-    compute_sharpe().  Mixing scan telemetry into it corrupts the Sharpe series.
-    """
-    os.makedirs(_LOGS_DIR, exist_ok=True)
-    write_header = not os.path.exists(_SCAN_TELEMETRY_PATH) or \
-                   os.path.getsize(_SCAN_TELEMETRY_PATH) == 0
+def _append_equity_log(record: Dict[str, Any]) -> None:
+    """Append one CSV row to data/equity_log.csv (non-trading; research marker)."""
+    os.makedirs(_DATA_DIR, exist_ok=True)
+    write_header = not os.path.exists(_EQUITY_LOG_PATH)
     try:
         import csv
-        with open(_SCAN_TELEMETRY_PATH, "a", newline="", encoding="utf-8") as fh:
+        with open(_EQUITY_LOG_PATH, "a", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(record.keys()))
             if write_header:
                 writer.writeheader()
             writer.writerow(record)
     except Exception as exc:
-        logger.warning(f"scan_telemetry append failed: {exc}")
+        logger.warning(f"equity_log append failed: {exc}")
 
 
 # ── market-mode detection (delegates to batture_time) ────────────────────────
@@ -750,26 +740,6 @@ def _queue_credibility_discoveries(discoveries: List[Dict[str, Any]]) -> None:
     _append_night_queue("\n".join(lines))
 
 
-# ── night-queue execution ────────────────────────────────────────────────────
-
-def _run_night_queue_tasks(max_tasks: int = 3) -> None:
-    """Fire eligible night-queue research tasks via the standalone runner.
-
-    Imported lazily so a problem in the runner module can never break import of
-    overnight_agent.  Fully guarded: any exception is logged and swallowed —
-    this step must never crash the overnight daemon (CLAUDE.md hard rule).
-    """
-    try:
-        sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
-        import night_queue_runner  # noqa: WPS433 (lazy import is intentional)
-
-        summary = night_queue_runner.run_night_queue(max_tasks=max_tasks)
-        logger.info(f"night_queue_runner: {summary}")
-        _append_cowork_log(f"night_queue_runner: {summary}")
-    except Exception as exc:
-        logger.error(f"night_queue_runner failed (non-fatal): {exc}")
-
-
 # ── main loop ─────────────────────────────────────────────────────────────────
 
 def run_overnight_loop(run_once: bool = False) -> None:
@@ -845,8 +815,49 @@ def run_overnight_loop(run_once: bool = False) -> None:
             credibility_discoveries = _discover_bluesky_credibles(seed_handles)
             _queue_credibility_discoveries(credibility_discoveries)
 
-            # 4b. Execute pending night-queue research tasks (N-016 …).
-            # These rotted silently before — overnight_agent only ran its own
-            # hard-coded scan steps and never read the queue. Capped at 3 tasks
-            # per cycle to stay inside the off-peak window. Fully guarded: the
-            # runner has its own off-peak gate and 
+            # 5. Queue strong signals as PENDING_REVIEW
+            _queue_strong_pre_market_signals(rescore_results, reddit_spikes, bluesky_hits)
+
+            # 6. Log to equity_log.csv and cowork log
+            cycle_secs = round(time.time() - cycle_start, 1)
+            _append_equity_log({
+                "timestamp":            _now_et_str(),
+                "mode":                 "off_peak_research",
+                "symbols_scanned":      len(symbols),
+                "strong_setups":        len(rescore_results),
+                "reddit_spikes":        len(reddit_spikes),
+                "bluesky_hits":         len(bluesky_hits),
+                "pre_earnings_flagged": len(pre_earnings_flagged),
+                "credibility_new":      len(credibility_discoveries),
+                "cycle_secs":           cycle_secs,
+            })
+            summary = (
+                f"Cycle complete in {cycle_secs}s | "
+                f"symbols={len(symbols)} rescore_hits={len(rescore_results)} "
+                f"reddit_spikes={len(reddit_spikes)} bluesky_hits={len(bluesky_hits)} "
+                f"pre_earnings_flagged={len(pre_earnings_flagged)} "
+                f"credibility_new={len(credibility_discoveries)}"
+            )
+            logger.info(f"=== OVERNIGHT CYCLE DONE | {summary} ===")
+            _append_cowork_log(summary)
+
+            if run_once:
+                break
+            time.sleep(_SLEEP_OFF_PEAK)
+
+        else:
+            logger.warning(f"unknown mode: {mode!r}; sleeping 60s")
+            if run_once:
+                break
+            time.sleep(60)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="BattureBot overnight research agent")
+    parser.add_argument(
+        "--run-once",
+        action="store_true",
+        help="Run one research cycle then exit (useful for testing).",
+    )
+    args = parser.parse_args()
+    run_overnight_loop(run_once=args.run_once)

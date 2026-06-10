@@ -217,7 +217,26 @@ def fetch_oanda_data():
             result["account"]["day_pnl"] = round(upl_total, 2)
         result["unrealized_pl"] = round(upl_total, 2)
     except Exception as exc:
-        result["error"] = str(exc)[:200]
+        err_msg = str(exc)[:200]
+        result["error"] = err_msg
+        # Surface OANDA probe failures to alerts.log so the root cause is
+        # visible even though fetch_oanda_data() never raises to its caller.
+        try:
+            import os as _os
+            _alerts = _os.path.normpath(
+                _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                              "..", "logs", "alerts.log")
+            )
+            _os.makedirs(_os.path.dirname(_alerts), exist_ok=True)
+            from datetime import datetime as _dt, timezone as _tz
+            _ts = _dt.now(_tz.utc).strftime("%Y-%m-%d %H:%M:%S")
+            with open(_alerts, "a", encoding="utf-8") as _fh:
+                _fh.write(
+                    f"{_ts} [WARNING] fetch_oanda_data: dashboard probe failed: "
+                    f"{err_msg}\n"
+                )
+        except Exception:
+            pass
 
     return result
 
