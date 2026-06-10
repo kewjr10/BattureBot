@@ -1562,6 +1562,42 @@ class TestEntryBlockedConcentrationAlert:
 
 
 # ===========================================================================
+# CONCENTRATION_EXEMPT — coordinator-approved cap-bypass list (2026-06-10)
+# ===========================================================================
+
+class TestConcentrationExempt:
+    """Symbols in config.CONCENTRATION_EXEMPT bypass the CONCENTRATION_REJECT
+    guard. `_is_concentration_exempt` is the membership gate the entry loop
+    consults; it must be case-insensitive and safe on empty input."""
+
+    def test_member_is_exempt(self):
+        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", {"XOVR"}):
+            assert SwingTradingBot._is_concentration_exempt("XOVR") is True
+
+    def test_membership_is_case_insensitive(self):
+        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", {"XOVR"}):
+            assert SwingTradingBot._is_concentration_exempt("xovr") is True
+
+    def test_non_member_not_exempt(self):
+        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", {"XOVR"}):
+            assert SwingTradingBot._is_concentration_exempt("AAPL") is False
+
+    def test_empty_list_exempts_nobody(self):
+        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", set()):
+            assert SwingTradingBot._is_concentration_exempt("XOVR") is False
+
+    def test_empty_symbol_is_safe(self):
+        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", {"XOVR"}):
+            assert SwingTradingBot._is_concentration_exempt("") is False
+
+    def test_module_constant_is_a_set_sourced_from_config(self):
+        # Built from config via getattr(default []) at import time; the test
+        # stub omits the attr, so the live value is an (empty) set here. What
+        # matters is the type/contract — the deployed config.py supplies XOVR.
+        assert isinstance(bot_mod.CONCENTRATION_EXEMPT, set)
+
+
+# ===========================================================================
 # BUG 1 — Conviction / threshold_tie exit fully removed
 # ===========================================================================
 

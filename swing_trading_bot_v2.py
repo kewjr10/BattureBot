@@ -242,6 +242,16 @@ MIN_LOT_SHARES        = 100
 MIN_LOT_VALUE_PCT     = 0.01      # min un-hedged lot value = 1% of equity ...
 MIN_LOT_VALUE_USD     = 2_000.0   # ... or $2,000, whichever is greater
 
+# Coordinator-approved concentration-cap exemptions (config.CONCENTRATION_EXEMPT).
+# A symbol on this list bypasses the post-sizing CONCENTRATION_REJECT guard
+# entirely — it may enter a hedged round lot whose notional exceeds the 20% cap.
+# Sourced from config with a getattr default so the bot still runs when config
+# predates the flag; normalized to an uppercase set for O(1), case-insensitive
+# membership. A deliberate risk-control override — each bypass logs one INFO line.
+CONCENTRATION_EXEMPT = {
+    str(_s).upper() for _s in (getattr(config, "CONCENTRATION_EXEMPT", []) or [])
+}
+
 # Churn circuit-breaker: a SWING position should never be entered and flattened
 # repeatedly on the same symbol. The 300s cooldown caps re-entry at ~12/hr; this
 # is the harder backstop. If a symbol is entered CHURN_MAX_ENTRIES times within
@@ -2748,6 +2758,15 @@ class SwingTradingBot:
         min_value = max(MIN_LOT_VALUE_PCT * equity, MIN_LOT_VALUE_USD)
         return max(1, int(min_value / price))
 
+    @staticmethod
+    def _is_concentration_exempt(symbol: str) -> bool:
+        """True when *symbol* is on the coordinator-approved
+        ``config.CONCENTRATION_EXEMPT`` list and may therefore bypass the
+        post-sizing CONCENTRATION_REJECT guard. Case-insensitive; safe on a
+        missing/empty symbol.
+        """
+        return bool(symbol) and str(symbol).upper() in CONCENTRATION_EXEMPT
+
     # ── Core Scan ────────────────────────────────────────────
     def scan_symbol(
         self,
@@ -3505,10 +3524,24 @@ class SwingTradingBot:
                     # pre-sizing ENTRY_SKIP filter in scan_symbol for any signal
                     # that reaches the entry loop another way.)
                     _rounded_notional = _rounded_qty * float(signal.entry_price)
-                    if (
+                    _busts_cap = (
                         _rounded_notional > equity * CONCENTRATION_CAP_PCT
                         and self._min_lot_exceeds_cap(float(signal.entry_price), float(equity))
-                    ):
+                    )
+                    if _busts_cap and self._is_concentration_exempt(signal.symbol):
+                        # Coordinator-approved override: symbols in
+                        # config.CONCENTRATION_EXEMPT skip the concentration-cap
+                        # reject entirely and are allowed to enter the hedged round
+                        # lot even though its notional exceeds the 20% cap.
+                        logger.info(
+                            f"CONCENTRATION_EXEMPT: {signal.symbol} bypasses the "
+                            f"concentration-cap reject (config.CONCENTRATION_EXEMPT) — "
+                            f"entering {_rounded_qty} sh @ "
+                            f"${float(signal.entry_price):,.2f} (notional "
+                            f"${_rounded_notional:,.2f} > {CONCENTRATION_CAP_PCT:.0%} cap "
+                            f"${equity * CONCENTRATION_CAP_PCT:,.2f})."
+                        )
+                    elif _busts_cap:
                         _cap_notional = equity * CONCENTRATION_CAP_PCT
                         _min_lot_notional = MIN_LOT_SHARES * float(signal.entry_price)
                         _msg = (
