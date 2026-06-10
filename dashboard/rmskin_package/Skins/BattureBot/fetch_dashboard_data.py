@@ -623,13 +623,32 @@ def bot_running():
 # from the read-only fetch build_payload already performs — not a new call.
 # CrowdIntel and SAR are configured-or-dormant modules, so they get dedicated
 # status helpers that distinguish "not configured" from a genuine fetch failure.
-SIGNAL_HEALTH_STALE_SECONDS = 2 * 3600  # 2 hours
+SIGNAL_HEALTH_STALE_SECONDS = 2 * 3600  # default 2 hours (overridden per-source below)
+
+# Per-source stale thresholds (seconds).  Sources that only refresh during
+# market hours get larger windows so overnight caches don't raise false alarms.
+# The overnight_agent._refresh_macro_signals() call keeps these topped up.
+_SIGNAL_STALE_SECONDS: dict = {
+    "ADSB":       2 * 3600,    # ADS-B: refreshed every market-hours scan — 2h
+    "Bluesky":    2 * 3600,    # Bluesky: refreshed every scan — 2h
+    "Reddit":     6 * 3600,    # Reddit: after-hours quiescence; overnight refresh — 6h
+    "EIA":        8 * 3600,    # EIA publishes weekly; overnight refresh — 8h
+    "AIS":        6 * 3600,    # AIS vessel tracking; overnight refresh — 6h
+    "Polymarket": 6 * 3600,    # Prediction markets; overnight refresh — 6h
+    "Kpler":      8 * 3600,    # Blog scrape; overnight refresh — 8h
+    "CrowdIntel": 4 * 3600,    # Paid source — 4h
+}
 
 # source label -> filename glob(s) under DATA_DIR, newest match wins
 _SIGNAL_CACHE_GLOBS = {
     "ADSB":       ["adsb_cache.json"],
     "Bluesky":    ["bluesky_search_cache.json", "bluesky_timeline_*.json"],
-    "Reddit":     ["reddit_events_cache.json", "reddit_trading_cache.json",
+    # reddit_macro_themes_cache.json is from the no-auth public fetcher and is
+    # always populated; the OAuth-gated files (events/conflict) may be empty when
+    # credentials are not configured — include the themes cache so Reddit health
+    # grades live even without OAuth.
+    "Reddit":     ["reddit_macro_themes_cache.json",
+                   "reddit_events_cache.json", "reddit_trading_cache.json",
                    "reddit_conflict_cache.json", "reddit_trend_cache.json"],
     "EIA":        ["eia_cache.json"],
     "AIS":        ["ais_cache.json"],
@@ -662,10 +681,17 @@ def _newest_cache_age(patterns):
     return max(0.0, time.time() - newest)
 
 
-def _status_from_age(age):
+def _status_from_age(age, max_age_seconds=None):
+    """Return ok/stale/error from cache-file age (seconds).
+
+    *max_age_seconds* defaults to SIGNAL_HEALTH_STALE_SECONDS when omitted
+    (backward-compat for callers that don't pass a source-specific threshold).
+    """
+    if max_age_seconds is None:
+        max_age_seconds = SIGNAL_HEALTH_STALE_SECONDS
     if age is None:
         return "error"
-    if age <= SIGNAL_HEALTH_STALE_SECONDS:
+    if age <= max_age_seconds:
         return "ok"
     return "stale"
 
@@ -710,7 +736,9 @@ def build_signal_health(oanda_data):
     health = {}
     for source, patterns in _SIGNAL_CACHE_GLOBS.items():
         try:
-            health[source] = _status_from_age(_newest_cache_age(patterns))
+            age = _newest_cache_age(patterns)
+            threshold = _SIGNAL_STALE_SECONDS.get(source, SIGNAL_HEALTH_STALE_SECONDS)
+            health[source] = _status_from_age(age, threshold)
         except Exception:
             health[source] = "error"
     health["OANDA"] = _oanda_status(oanda_data)
@@ -841,172 +869,3 @@ def _rainmeter_vars(payload):  # noqa: C901 (long but self-contained)
     oanda_configured = oanda_data.get("configured", False)
     oanda_acct       = oanda_data.get("account") if oanda_configured else None
     oanda_error      = oanda_data.get("error")
-
-    if oanda_acct and not oanda_error:
-        oanda_eq  = oanda_acct.get("equity")
-        oanda_eq_str = "${:,.2f}".format(oanda_eq) if oanda_eq is not None else "---"
-    elif not oanda_configured:
-        oanda_eq     = None
-        oanda_eq_str = "Not configured"
-    elif oanda_error:
-        oanda_eq     = None
-        oanda_eq_str = "Error"
-    else:
-        oanda_eq     = None
-        oanda_eq_str = "---"
-
-    oanda_pos_count = oanda_data.get("pos_count", 0)
-
-    # OANDA P&L = sum of open-position unrealized_pl (the only live P&L the
-    # practice API exposes cleanly). Aggregated in fetch_oanda_data().
-    oanda_positions = oanda_data.get("positions", [])
-    if oanda_acct and not oanda_error and oanda_positions:
-        oanda_pnl = oanda_data.get("unrealized_pl")
-        if oanda_pnl is None:
-            oanda_pnl = sum(float(p.get("unrealized_pl", 0) or 0) for p in oanda_positions)
-        sign = "+" if oanda_pnl >= 0 else "-"
-        oanda_pnl_str   = "{}${:,.2f}".format(sign, abs(oanda_pnl))
-        oanda_pnl_short = "{}${:,.0f}".format(sign, abs(oanda_pnl))
-        oanda_pnl_color = GREEN if oanda_pnl > 0 else RED if oanda_pnl < 0 else MUTED
-    else:
-        oanda_pnl       = 0.0
-        oanda_pnl_str   = "---" if oanda_configured else "Not configured"
-        oanda_pnl_short = "---"
-        oanda_pnl_color = MUTED
-
-    if oanda_positions:
-        def _fmt_fx(p):
-            upl = p.get("unrealized_pl", 0) or 0
-            return "{}  {} {}  {}${:,.2f}".format(
-                p.get("display", p.get("symbol", "")),
-                p.get("side", ""), p.get("qty", ""),
-                "+" if upl >= 0 else "-", abs(upl))
-        oanda_pos_lines = "#CRLF#".join(_fmt_fx(p) for p in oanda_positions[:8])
-    else:
-        oanda_pos_lines = "No open positions"
-
-    # ── Totals ────────────────────────────────────────────────────────────────
-    total_eq = (alpaca_eq or 0.0) + (oanda_eq or 0.0)
-    total_eq_str = "${:,.2f}".format(total_eq) if total_eq else "N/A"
-
-    # Combined day P&L = Alpaca equity-delta + OANDA open-position unrealized P&L.
-    total_pnl     = (alpaca_pnl or 0.0) + (oanda_pnl or 0.0)
-    total_pnl_pct = (total_pnl / (total_eq - total_pnl) * 100.0
-                     if (total_eq - total_pnl) else 0.0)
-
-    if alpaca_pnl is None and not (oanda_pnl or 0.0):
-        total_pnl_str   = "N/A"
-        total_pnl_color = MUTED
-    else:
-        sign = "+" if total_pnl >= 0 else "-"
-        pct_part = "  ({}{:.2f}%)".format(
-            "+" if total_pnl_pct >= 0 else "-", abs(total_pnl_pct))
-        total_pnl_str   = "{}${:,.2f}{}".format(sign, abs(total_pnl), pct_part)
-        total_pnl_color = (GREEN if total_pnl > 0 else
-                           RED   if total_pnl < 0 else MUTED)
-
-    # AllView compact per-broker row text (label shown separately in the skin)
-    alpaca_row_text = "  {}   {}   {} pos".format(
-        alpaca_eq_str, alpaca_pnl_short, payload["pos_count"])
-    oanda_row_text  = "  {}   {}   {} pos".format(
-        oanda_eq_str, oanda_pnl_short, oanda_pos_count)
-
-    # ── Bot ───────────────────────────────────────────────────────────────────
-    status    = payload["bot"]["status"]
-    bot_color = {"RUNNING": GREEN, "STOPPED": RED, "UNKNOWN": GOLD}[status]
-
-    # ── Signal-source health ──────────────────────────────────────────────────
-    health = payload.get("signal_health", {})
-    health_vars = {
-        "SignalHealth_{}".format(src): health.get(src, "error")
-        for src in _SIGNAL_HEALTH_ORDER
-    }
-    health_vars["SignalHealth_LastCheck"] = health.get("last_check", "")
-
-    return {
-        # --- Backward-compat keys (semantics: now TOTAL equity / P&L) ---
-        "Equity":       total_eq_str,
-        "EquityDate":   acct["as_of"],
-        "EquitySource": acct["source"],
-        "TodayPnL":     total_pnl_str,
-        "PnLColor":     total_pnl_color,
-        "PnLSource":    acct["pnl_source"],
-        "PosCount":     str(payload["pos_count"]),
-        "PosList":      pos_lines,
-        "BotStatus":    status,
-        "BotColor":     bot_color,
-        "AlertCount":   str(len(payload["alerts"])),
-        "LastUpdate":   payload["ts"],
-        # --- Per-broker: Alpaca ---
-        "AlpacaEquity":    alpaca_eq_str,
-        "AlpacaPnL":       alpaca_pnl_str,
-        "AlpacaPnLColor":  alpaca_pnl_color,
-        "AlpacaPositions": str(payload["pos_count"]),
-        "AlpacaRowText":   alpaca_row_text,
-        # --- Per-broker: OANDA ---
-        "OandaEquity":    oanda_eq_str,
-        "OandaPnL":       oanda_pnl_str,
-        "OandaPnLColor":  oanda_pnl_color,
-        "OandaPositions": str(oanda_pos_count),
-        "OandaPosList":   oanda_pos_lines,
-        "OandaRowText":   oanda_row_text,
-        # --- Per-signal-source health (ok | stale | error) ---
-        **health_vars,
-    }
-
-
-def write_outputs(payload):
-    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-
-    # 1) Rainmeter .inc — scalar vars + a base64 DataJSON line (Rainmeter-safe).
-    b64 = base64.b64encode(raw.encode("utf-8")).decode("ascii")
-    lines = ["[Variables]"]
-    for k, v in _rainmeter_vars(payload).items():
-        lines.append("{}={}".format(k, v))
-    lines.append("DataJSON={}".format(b64))
-    inc_content = "\n".join(lines) + "\n"
-    _atomic_write(OUT_INC, inc_content)
-
-    # 2) JSONP for file:// browser loading.
-    js_content = (
-        "// Auto-generated by fetch_dashboard_data.py — do not edit.\n"
-        "window.__battureData = " + raw + ";\n"
-        "if (window.__battureUpdate) { try { window.__battureUpdate(window.__battureData); } catch (e) {} }\n"
-    )
-    _atomic_write(OUT_JS, js_content)
-
-
-def _atomic_write(path, content):
-    # Direct write — OneDrive locks prevent os.replace() on the Skins folder.
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(content)
-
-
-def main():
-    try:
-        payload = build_payload()
-    except Exception as exc:
-        payload = {
-            "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "today": datetime.datetime.now().strftime("%Y-%m-%d"),
-            "threshold": ENTRY_THRESHOLD,
-            "account": {"equity": None, "day_pnl": None, "day_pnl_pct": None,
-                        "source": "error: {}".format(exc)[:120],
-                        "pnl_source": "error", "as_of": ""},
-            "oanda": {"configured": False, "reason": "payload error",
-                      "account": None, "positions": [], "pos_count": 0, "error": None},
-            "bot": {"status": "UNKNOWN"},
-            "positions": [], "pos_count": 0, "pos_error": True,
-            "signals": [], "activity": [],
-            "alerts": [{"tag": "ERROR", "title": "fetch error",
-                        "summary": str(exc)[:160], "date": "",
-                        "severity": "high"}],
-        }
-    write_outputs(payload)
-    print("wrote {} and {}  ({} positions, {} signals, {} alerts)".format(
-        os.path.basename(OUT_INC), os.path.basename(OUT_JS),
-        payload["pos_count"], len(payload["signals"]), len(payload["alerts"])))
-
-
-if __name__ == "__main__":
-    main()

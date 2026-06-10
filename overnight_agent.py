@@ -752,6 +752,45 @@ def _queue_credibility_discoveries(discoveries: List[Dict[str, Any]]) -> None:
 
 # ── night-queue execution ────────────────────────────────────────────────────
 
+def _refresh_macro_signals() -> None:
+    """Refresh EIA, AIS, Polymarket, Reddit, and Kpler signal caches.
+
+    Called in after_hours and off_peak cycles so macro signal caches stay
+    fresh overnight rather than going stale after market close.  Each fetcher
+    has its own TTL guard — if the cache is still warm the call is a cheap
+    no-op.  Any individual failure is logged and swallowed; this function
+    must never crash the overnight daemon.
+
+    Fetchers called (all respect their own TTLs):
+      macro_sentinel  : fetch_eia_energy, fetch_ais_anomalies,
+                        fetch_reddit_trading_sentiment, fetch_reddit_conflict_signals
+      polymarket      : data_sources.polymarket_fetcher.get_macro_signals
+      kpler_blog      : data_sources.kpler_blog_signal.fetch_kpler_blog_signals
+    """
+    import importlib
+
+    _REFRESH_TARGETS = [
+        ("EIA energy",          "macro_sentinel",                    "fetch_eia_energy"),
+        ("AIS anomalies",       "macro_sentinel",                    "fetch_ais_anomalies"),
+        ("Reddit trading",      "macro_sentinel",                    "fetch_reddit_trading_sentiment"),
+        ("Reddit conflict",     "macro_sentinel",                    "fetch_reddit_conflict_signals"),
+        ("Polymarket",          "data_sources.polymarket_fetcher",   "get_macro_signals"),
+        ("Kpler blog",          "data_sources.kpler_blog_signal",    "fetch_kpler_blog_signals"),
+    ]
+
+    for label, module_path, func_name in _REFRESH_TARGETS:
+        try:
+            mod  = importlib.import_module(module_path)
+            func = getattr(mod, func_name)
+            result = func()
+            logger.info(
+                f"macro_refresh: {label} ok "
+                f"(returned {type(result).__name__} len={len(result) if hasattr(result, '__len__') else 'N/A'})"
+            )
+        except Exception as exc:
+            logger.warning(f"macro_refresh: {label} failed (non-fatal): {exc}")
+
+
 def _run_night_queue_tasks(max_tasks: int = 3) -> None:
     """Fire eligible night-queue research tasks via the standalone runner.
 
@@ -806,106 +845,5 @@ def run_overnight_loop(run_once: bool = False) -> None:
             time.sleep(_SLEEP_MARKET_HOURS)
 
         elif mode == "after_hours":
-            logger.debug("after_hours: light sleep")
-            if run_once:
-                break
-            time.sleep(_SLEEP_AFTER_HOURS)
-
-        elif mode == "off_peak":
-            logger.info("=== OVERNIGHT RESEARCH CYCLE START ===")
-            cycle_start = time.time()
-
-            symbols = _load_watchlist_symbols()
-            logger.info(f"Watchlist: {len(symbols)} symbols")
-
-            # 1. Re-score with available data
-            rescore_results = _rescore_watchlist()
-
-            # 2. Reddit mention scan
-            reddit_spikes = _scan_reddit(symbols)
-
-            # 3. Bluesky scan (read-only, public API)
-            bluesky_hits = _scan_bluesky(symbols)
-
-            # 3b. Pre-earnings signal scanner (IV spike / analyst cluster / sentiment divergence)
-            #     Scans watchlist symbols PLUS any tickers already PENDING_REVIEW in the
-            #     night queue, so manually-queued candidates also get re-scanned.
-            pe_symbols = sorted(set(symbols) | set(_symbols_pending_review_in_night_queue()))
-            pre_earnings_flagged = _scan_pre_earnings(pe_symbols)
-            _queue_pre_earnings_signals(pre_earnings_flagged)
-
-            # 4. Bluesky credibility discovery (follow-graph + starter packs)
-            # Seed from the known credible handles; one hop only, PENDING_REVIEW only.
-            credibility_db = _load_credibility_db()
-            known_credible = [
-                h for h, v in credibility_db.items()
-                if isinstance(v, dict) and v.get("status") == "credible"
-            ]
-            seed_handles = list(set(_BLUESKY_FINANCE_HANDLES + known_credible))
-            credibility_discoveries = _discover_bluesky_credibles(seed_handles)
-            _queue_credibility_discoveries(credibility_discoveries)
-
-            # 4b. Execute pending night-queue research tasks (N-016 …).
-            # These rotted silently before — overnight_agent only ran its own
-            # hard-coded scan steps and never read the queue. Capped at 3 tasks
-            # per cycle to stay inside the off-peak window. Fully guarded: the
-            # runner has its own off-peak gate and single-instance lock, and any
-            # failure here must never crash the overnight daemon.
-            _run_night_queue_tasks(max_tasks=3)
-
-            # 4c. Autonomous kaizen cycle — generate and queue improvement hypotheses.
-            #     Fully guarded: a failure here must never crash the overnight daemon.
-            try:
-                import kaizen_engine
-                kaizen_summary = kaizen_engine.run_hypothesis_cycle()
-                logger.info(f"kaizen_engine: {kaizen_summary}")
-                _append_cowork_log(f"kaizen_engine: {kaizen_summary}")
-            except Exception as exc:
-                logger.error(f"kaizen_engine failed (non-fatal): {exc}")
-
-            # 5. Queue strong signals as PENDING_REVIEW
-            _queue_strong_pre_market_signals(rescore_results, reddit_spikes, bluesky_hits)
-
-            # 6. Log to scan_telemetry.csv and cowork log
-            cycle_secs = round(time.time() - cycle_start, 1)
-            _append_scan_telemetry({
-                "timestamp":            _now_et_str(),
-                "mode":                 "off_peak_research",
-                "symbols_scanned":      len(symbols),
-                "strong_setups":        len(rescore_results),
-                "reddit_spikes":        len(reddit_spikes),
-                "bluesky_hits":         len(bluesky_hits),
-                "pre_earnings_flagged": len(pre_earnings_flagged),
-                "credibility_new":      len(credibility_discoveries),
-                "cycle_secs":           cycle_secs,
-            })
-            summary = (
-                f"Cycle complete in {cycle_secs}s | "
-                f"symbols={len(symbols)} rescore_hits={len(rescore_results)} "
-                f"reddit_spikes={len(reddit_spikes)} bluesky_hits={len(bluesky_hits)} "
-                f"pre_earnings_flagged={len(pre_earnings_flagged)} "
-                f"credibility_new={len(credibility_discoveries)}"
-            )
-            logger.info(f"=== OVERNIGHT CYCLE DONE | {summary} ===")
-            _append_cowork_log(summary)
-
-            if run_once:
-                break
-            time.sleep(_SLEEP_OFF_PEAK)
-
-        else:
-            logger.warning(f"unknown mode: {mode!r}; sleeping 60s")
-            if run_once:
-                break
-            time.sleep(60)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="BattureBot overnight research agent")
-    parser.add_argument(
-        "--run-once",
-        action="store_true",
-        help="Run one research cycle then exit (useful for testing).",
-    )
-    args = parser.parse_args()
-    run_overnight_loop(run_once=args.run_once)
+            # Keep macro signal caches warm after market close so the dashboard
+            # does not show stale indicators during
