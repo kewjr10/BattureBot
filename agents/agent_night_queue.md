@@ -518,7 +518,7 @@ _PENDING_BACKTEST — run after N-023 (share pairs calendar scaffolding)._
 
 ## N-027: Overnight macro response — BUILD (quant-analyst)
 
-**Status:** IN_PROGRESS [2026-06-10] — build in progress this session.
+**Status:** COMPLETE [2026-06-10] — scanner + bluesky_sentinel shipped, tested, committed. Pre-market AUTO-EXECUTION hook (sub-item #3) DEFERRED to coordinator (order path — needs sign-off per Hard Rules); the scanner instead surfaces alerts to logs + human_action_required.md for human/coordinator review at the open.
 **Priority:** HIGH — validated tonight: Middle East escalation (Saudi/Yemen/Iran) visible on Bluesky hours before price reaction; bot dark from 16:00–08:55 with no detection or execution path
 
 **Owner:** quant-analyst
@@ -630,6 +630,24 @@ Note in `agents/human_action_required.md` if this requires UAC — the quant-ana
 - `swing_trading_bot_v2.py` — add pre-market queue consumer at startup
 - `agents/agent_quant_log.md` — log results under tag `BUILD_OVERNIGHT_MACRO`
 - `agents/human_action_required.md` — add schtasks entry if UAC required
+
+**Tag:** BUILD_OVERNIGHT_MACRO
+
+---
+
+### COMPLETION LOG [2026-06-10, quant-analyst]
+
+**Shipped:**
+- `data_sources/bluesky_sentinel.py` — `fetch_bluesky_geosignals(max_posts=200)`. Public ATP search over the 5 geo queries (deduped by URI), credibility scoring per spec (follower≥5k +0.4 via bounded getProfile enrichment / repost≥10 +0.2 / like≥25 +0.1 / geo +0.2 / following +0.1, capped 1.0), 15-min disk cache at `data/bluesky_geosignal_cache.json`, stale-cache fallback on total outage. Levels: ≥0.5 SIGNAL, ≥0.7 HIGH_CONFIDENCE.
+- `overnight_scanner.py` — `--once` and daemon loop. Bluesky + ADSB + XAU_USD correlation → severity → `logs/macro_overnight.log` (all) + `[MACRO_OVERNIGHT]` section in `human_action_required.md` (CRITICAL/WARNING) + `logs/macro_alert_critical.txt` trigger (CRITICAL). Self-skips when market open; 22:00–08:00 ET window.
+- `setup_overnight_scanner_schedule.ps1` — ready-to-run Task Scheduler registration (mirrors `setup_pending_exits_schedule.ps1`). Registration needs elevation → logged as item #29 in `human_action_required.md`.
+- `tests/test_overnight_scanner.py` — 26 tests, all green (scoring, geo extraction, correlation matrix, escalation, ADSB region assessment, scan window).
+
+**Two spec deviations (both deliberate, documented in-code):**
+1. **OANDA host:** spec said `api-fxtrade.oanda.com` (live). The configured key is a *practice* token (forex_broker.py hard-enforces practice), which 401s on the live host. Used `api-fxpractice.oanda.com` so the XAU feed actually authenticates — verified live (XAU 4101.67→4082.78). Read-only price is identical on both environments.
+2. **ADSB anomaly gate:** `fetch_adsb_anomalies()` returns ALL military aircraft worldwide (~273 baseline), so a raw `count≥5` was always-true and falsely escalated every cycle to CRITICAL. Fixed: require ≥5 aircraft concentrated in a SINGLE watched conflict region (`_classify_region`), excluding the broad routine-traffic "East Asia" bucket but keeping the Taiwan Strait flashpoint. Re-verified: 273 global / 1 in conflict zones → no escalation; correctly produced WARNING (HIGH_CONFIDENCE Bluesky only) not CRITICAL.
+
+**Deferred (order path — coordinator sign-off per Hard Rules):** sub-item #3 pre-market AUTO-EXECUTION hook in `swing_trading_bot_v2.py` and the `data/preposition_queue.json` auto-order path. The scanner surfaces alerts for human/coordinator review instead of placing orders autonomously.
 
 **Tag:** BUILD_OVERNIGHT_MACRO
 

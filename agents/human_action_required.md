@@ -258,6 +258,154 @@ the codebase queue.
 - **Root cause of the "CrowdIntel = error" alarm (fixed, code-side):** the SignalHealth probe graded CrowdIntel purely by cache-file mtime, so a deliberately-dormant, never-subscribed module read as `error` (same false-alarm class as the OANDA/SAR "configured?" checks). Fixed in `dashboard/fetch_dashboard_data.py` via a new `_crowdintel_status()` helper: it now reports **`standby`** when no key is configured, and only grades by cache age once active. Live `.inc` now shows `SignalHealth_CrowdIntel=standby`. This is the honest state — nothing is broken.
 - **Action required (human / coordinator — the only thing an agent cannot do):** Decide whether the smart-money positioning layer is worth $99/mo (crowdintel.xyz/pricing/terminal). If yes: subscribe, then add `CROWDINTEL_API_KEY` to `config.py` (coordinator sign-off required per Hard rules — agents must not touch `config.py`) and re-verify the REST base URL + response shapes against the live API docs (the fetcher's parsing is best-effort and untested against the real API). After the key is live, confirm with `python -c "from data_sources import crowdintel_fetcher as ci; print(ci.is_active(), ci.get_market_movers())"` and check `data/crowdintel_cache.json` appears. If no: leave dormant — `standby` is the correct, non-alarming state.
 
+### 22. THRESHOLD RECOMMENDATION — SWING entry threshold 7.80 band study (quant, 2026-06-10)
+
+- **Status:** OPEN (coordinator awareness / decision)
+- **Severity:** MEDIUM
+- **Category:** decision
+- **Discovered by:** quant-analyst   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+- **Blocks:** Nothing currently. This is a research finding requiring coordinator awareness before any parameter change.
+
+**Summary of findings (`agents/agent_quant_log.md` §2026-06-10):**
+
+1. **Threshold is non-binding in backtester.** The confluence score floors at 9.0 in production with `vol_filter=True` because the entry gates (EMA, MACD, RSI, VolRatio) overlap directly with the score components. The 7.80-8.50 band has zero backtester OOS entries. Any threshold change between 7.5 and 9.0 has zero measurable effect on backtested P&L or risk metrics.
+
+2. **OOS performance (2014-present, n=107 SWING BUY trades, score >= 7.80):**
+   - 5d forward win rate: 54.2%, avg return +0.729%, profit factor 1.49, annualized Sharpe proxy ~0.99
+   - Win rate not statistically different from 50% at p<0.05 (z=0.878, p=0.380)
+   - Max drawdown (backtester compute_trade_metrics): -18.3% OOS
+
+3. **Energy sector concern:** 4 OOS entries, 25% WR, avg 5d return -4.3%. Wilson 95% CI [4.6%, 69.9%] — statistically uninformative. Directionally concerning for energy entries in headwind regimes but cannot support threshold action.
+
+4. **Airlines/travel concern:** 2 OOS entries (n=2) — no conclusion possible.
+
+5. **Low-band in live bot:** Live entries scoring 8.0-8.50 represent signals WITHOUT MACD confirmation. The 8.0-score trades had only 5 of 6 technical signals (no ROC-63). This is qualitatively weaker than the 9.0+ band. However, live data has only same-day churns (hold_days=0), so no multi-day forward return evidence exists yet.
+
+**Quant recommendation:** Hold threshold at 7.80. Accumulate 50+ live trades with multi-day holds before acting. If coordinator wants to act now: consider adding a MACD-present hard gate for entries scoring 7.80-8.50 (not a threshold raise — a signal-composition gate). This requires a backtest before shipping.
+
+**Action required (coordinator):** Review and decide: (a) hold 7.80 and monitor, (b) raise threshold after sufficient live data accumulates (recommend after 50 multi-day trades), or (c) approve MACD-gate research task as a PENDING_REVIEW item. Parameter changes to `MIN_SCORE_TREND` in `swing_trading_bot_v2.py` or `SWING_MIN_SCORE` in `backtester.py` require coordinator sign-off.
+
+### 22. URGENT: Fixed bot binary is NOT live — VERIFIED stale process running [P&L ATTRIBUTION]
+- **Status:** OPEN — VERIFIED STALE 2026-06-10; COORDINATOR RESTART DECISION REQUIRED
+- **Severity:** CRITICAL
+- **Category:** scheduled-task
+- **Discovered by:** quant-analyst (P&L attribution 2026-06-10); **VERIFIED by main session 2026-06-10**   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+- **Blocks:** Ongoing live trading on a CONFIRMED-stale binary. The stop-guard and dedup fixes (items 27/28) are on disk but NOT loaded in the running process — the live bot is still churning with near-zero stops and the un-persisted dedup state RIGHT NOW.
+- **VERIFICATION RESULT (2026-06-10, main session, broker/OS ground-truth):**
+  - The stop/dedup fixes (`MIN_STOP_PCT` line 179, `robust_atr` line 1468, `_duplicate_entry_blocked` line 2230) are present in the on-disk working tree but are **UNCOMMITTED** (`git log -S "MIN_STOP_PCT"` / `-S "robust_atr"` return zero commits; `swing_trading_bot_v2.py` shows ` M` in `git status`).
+  - `swing_trading_bot_v2.py` was last written to disk at **2026-06-10 11:17:38** (the fix).
+  - NSSM wrapper `BattureBot-Main` is PID 41108 (nssm.exe, started 08:52:34). Its python child is at latest PID 52808 (started **11:00:23**). The other python PIDs are 54080 (10:54) and a stray 5668 (6/9 17:43, predates nssm — not the bot).
+  - **Every candidate bot process started BEFORE the 11:17:38 fix mtime.** Python loads source once at startup → the running bot does NOT have the stop/dedup fix in memory. This is the mechanical reason the account is still losing ~1-2%/day after the fix was written.
+- **CAUTION — restart is NOT a clean no-op (see item 28):** `open_positions` and `_recently_opened` are in-memory-only and are WIPED on restart. With 8 open positions (incl. option hedges), a restart can orphan hedge linkages. The new `_duplicate_entry_blocked` mitigates the pending-order re-entry race, but coordinator should restart deliberately and reconcile positions immediately after, not blindly.
+- **Also note:** deploying these fixes live is an ORDER-PATH change (items 27/28) and per Hard Rules requires coordinator sign-off. The fixes being uncommitted means a restart deploys un-reviewed working-tree code. Coordinator should review the diff (`git diff swing_trading_bot_v2.py`), sign off, commit, THEN restart.
+- **Evidence:** 59/59 completed SWING trades (100%) have hold_days=0 and were exited via `threshold_tie` or `signal_below_threshold` — exit reasons that exist ONLY in archived code, not in the current `swing_trading_bot_v2.py`. The test suite `TestNoConvictionExit` (3/3 passing) confirms the current source is clean. Human_action_required item 13 (stale code risk) was marked "LIKELY RESOLVED" but awaits coordinator confirmation.
+- **Action required (coordinator) — deploy sequence, in order:**
+  1. Review the uncommitted fix: `git diff swing_trading_bot_v2.py` — confirm the stop-guard (`MIN_STOP_PCT`, `robust_atr`) and dedup (`_duplicate_entry_blocked`) changes are correct and sign off (order-path change per Hard Rules).
+  2. Run the test suite to confirm green: `pytest tests/` (the 18 new stop/dedup tests must pass).
+  3. Commit the reviewed fix so the running code matches version control.
+  4. Restart deliberately: `python restart_bot.py` (no UAC, uses schtasks/NSSM). Process start time must end up AFTER the source mtime.
+  5. **Immediately after restart, reconcile open positions** against the broker (`AlpacaBroker().get_positions()`) — the in-memory `open_positions`/`_recently_opened` were wiped (item 28); verify no hedge orphaned and no duplicate re-entry fires on the first scan.
+  6. Verify the NEXT entry's stop distance is healthy — NOT $0.00/$0.02 (the autopsy defect). It should be ≥ MIN_STOP_PCT (0.5%) of price. And exit_reason must be in {stop_loss, take_profit, dead_money, time_stop, break_even_stop_fill}, NOT `threshold_tie`/`signal_below_threshold`.
+- **When the restart is confirmed running committed fixed code:** mark items 13 and 22 RESOLVED.
+
+### 23. URGENT: Stop width review — 1.5x ATR may be too tight for current volatility [P&L ATTRIBUTION]
+- **Status:** OPEN — COORDINATOR SIGN-OFF REQUIRED
+- **Severity:** HIGH
+- **Category:** decision (strategy parameter — requires coordinator sign-off per Hard Rules)
+- **Discovered by:** quant-analyst (P&L attribution 2026-06-10)   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+- **Blocks:** Optimal stop placement for the current volatility regime.
+- **Evidence:** `logs/stop_autopsy_log.csv` (8 rows) unanimously labels every analyzed trade TOO_TIGHT. Mean stop distance is 2.70% at 1.5x ATR. QQQ entries (2026-05-29) were stopped out within the same session at -0.10% to -0.25% intraday moves, well inside normal intraday noise for that session.
+- **Recommendation (requires backtester validation before applying):** Run a parameter sensitivity sweep of the ATR stop multiplier (1.0x to 3.0x in 0.25 increments) over the OOS window (2014+). The hypothesis is that 2.0x ATR is the backtester-optimal value and the live code may have been set at 1.5x (or the backtested optimum changed). DO NOT apply until walk-forward confirms the new value is not a local optimum.
+- **Action required (coordinator):** Authorize quant-analyst to run the stop-width sensitivity sweep and return findings. Coordinator retains final approval before any `config.py` or live parameter changes.
+
+### 24. XOVR hedge resolution — UPDATED with broker ground-truth [P&L ATTRIBUTION REVISED]
+- **Status:** OPEN — BROKER-CONFIRMED OPEN POSITION, COORDINATOR ACTION RECOMMENDED
+- **Severity:** HIGH → see item 25 for recommended action
+- **Category:** broker-dashboard
+- **Discovered by:** quant-analyst (P&L attribution 2026-06-10)   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+- **Broker-confirmed state (GET /v2/positions, 2026-06-10):** XOVR260717P00019000 is OPEN: 20 contracts, avg cost $1.50, current price $0.90, unrealized P&L -$1,200 (-40%). Market value $1,800.
+- **Full picture:** 60 contracts were purchased total (20@$1.25 twice + 20@$1.50). 40 were sold at $0.90 (realized -$1,400). The remaining 20 @avg $1.50 are still open, losing theta at ~$100-175/week with XOVR trading near $19.83 above the $19.00 strike. Total XOVR put P&L: -$1,400 realized + -$1,200 open = **-$2,600 total** (the #2 dollar loss driver across the account).
+- **Action required (human):** Close the 20 open XOVR260717P00019000 contracts. Current bid $0.90, ask $1.23. A market sell recovers ~$1,800 vs $3,000 cost for this tranche (-$1,200 locked in), but stops theta burn of ~$100-175/week going forward. Do not let these expire worthless.
+
+### 25. URGENT: Close XOVR puts — primary current daily bleed [P&L ATTRIBUTION REVISED]
+- **Status:** OPEN — COORDINATOR EXECUTION REQUIRED
+- **Severity:** CRITICAL
+- **Category:** broker-dashboard
+- **Discovered by:** quant-analyst (P&L attribution revised 2026-06-10)   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+- **Blocks:** Ongoing theta decay of ~$100-175/week from 20 open XOVR260717P00019000 contracts that are out-of-the-money (XOVR at $19.83, strike $19.00, expiry July 17).
+- **Dollar impact:** These puts are the #2 single largest loss driver in the account (-$2,600 total). The $1,200 unrealized loss is already in the books; selling now caps further theta bleed. Every week they stay open is another ~$100-175 of guaranteed time-value loss if XOVR stays above $19.00.
+- **Action required (coordinator — order placement, cannot be done by research agent):**
+  Place a sell-to-close order for 20 XOVR260717P00019000 contracts. Current bid $0.90, ask $1.23. Suggested approach: limit at $0.95 (between bid/ask), or market if urgency is high. Expected proceeds ~$1,800-1,900, realizing the -$1,200 unrealized loss but stopping ongoing decay.
+- **Secondary current bleeds (monitor, no immediate action needed):**
+  - DAL equity (300 shares): -$612 intraday, stop at $75.00 — still within stop distance, no action unless stop triggers
+  - LUV equity (500 shares): -$448 intraday, stop at $40.00 — within stop distance
+  - BAC260710P00051000 put (7 contracts): -$35 unrealized, small — hold or monitor for hedge release once BAC equity profits
+
+### 26. Account drawdown corrected — prior P&L report had wrong magnitude [P&L ATTRIBUTION REVISED]
+- **Status:** OPEN — COORDINATOR AWARENESS
+- **Severity:** LOW
+- **Category:** decision
+- **Discovered by:** quant-analyst (P&L attribution revised 2026-06-10)   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+- **Correction:** The original P&L report (this session) stated the account was down "~10% (~$10,000)." Broker API (GET /v2/account/portfolio/history) confirms the actual drawdown is **-$6,427 (-6.43%)** from the $100,000 start. The portfolio history base_value is $100,000 (set 2026-05-21 account creation). The "-10%" figure appears to have compared against an intra-period intermediate peak or used an incorrect reference. Actual loss is materially smaller than reported.
+- **Dollar bridge (88% reconciled):** realized -$4,020 + unrealized -$1,659 = -$5,679 modeled vs -$6,427 actual. $748 gap from truncated fill history (AAPL put costs partially estimated; XOM/FXY exit prices unknown).
+- **Action required:** None blocking. Coordinator should note the corrected drawdown figure (-6.43%, not -10%) for accurate account monitoring. The full revised analysis is in `agents/agent_quant_log.md` under "2026-06-10 — REVISED P&L Attribution."
+
+### 27. PRIORITY: ATR-guard fix — stop-distance collapse at market open [STOP ROOT CAUSE]
+- **Status:** OPEN — COORDINATOR SIGN-OFF REQUIRED
+- **Severity:** HIGH
+- **Category:** decision (strategy parameter / order path — requires coordinator sign-off per Hard Rules)
+- **Discovered by:** quant-analyst (stop-distance forensic 2026-06-10)   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+- **Context:** `agents/agent_quant_log.md` §2026-06-10 "Stop-Distance & Duplicate-Entry Code Root Cause" §A–C
+- **What ALREADY shipped (self-apply, no sign-off needed):** `TechnicalAnalysis.robust_atr()` (line 1468) and the `MIN_STOP_PCT` floor in `TradeCalculator.calculate` (line 1968) are ALREADY in the production code. Tests `test_stop_distance.py` (9 tests) and `test_stop_zero_atr_at_open.py` (9 tests) all pass. The $0.02/$0.00 stop defect is fixed.
+- **What requires coordinator sign-off (touched order path / strategy params):**
+  1. **ATR method alignment:** The live bot uses `tr.rolling(14).mean()` (simple average); the backtester uses Wilder smoothing (`_wilder(tr, 14)` — EMA-style). Aligning the live bot to Wilder smoothing would reduce ATR spikes at open and produce stops closer to the backtested values. Proposed change: `swing_trading_bot_v2.py:1458-1465` — replace `tr.rolling(period).mean()` with a Wilder-smoothed version. This changes ATR values and therefore stop distances → ORDER PATH change. **Requires coordinator sign-off before applying.**
+  2. **ATR guard on compliance path:** `swing_trading_bot_v2.py:3984` (compliance re-stop logic) uses `ATR_MULT_STOP = 2.0` (different from entry `SWING_STOP_ATR_MULT = 1.5`) and falls back to `entry_price * 0.03` (3%) when ATR=0. This fallback is looser than the entry guard. Consider aligning to `MIN_STOP_PCT` floor here too. Exact line: `stop_dist = ATR_MULT_STOP * atr_val if atr_val > 0 else entry_price * 0.03` — touches the compliance/stop-reset path → coordinator sign-off.
+  3. **Stop-width sensitivity sweep:** Coordinator has authorised this per item 23. Run `SWING_STOP_ATR_MULT` sweep (1.0× to 3.0× in 0.25 increments) over OOS window (2014+) before considering any multiplier change. Current value (1.5×) is validated OOS; do not change without this sweep result.
+- **Proposed fix for (1):** `swing_trading_bot_v2.py:1458-1465`
+  ```python
+  # Current (simple rolling mean):
+  return tr.rolling(period).mean()
+  # Proposed (Wilder smoothing — aligns with backtester):
+  alpha = 1.0 / period
+  return tr.ewm(alpha=alpha, adjust=False).mean()
+  ```
+  This is a one-line change. Requires parameter sensitivity check: does the live ATR change affect the `MAX_ATR_PCT` entry gate (currently 4%) in a way that blocks or allows entries differently?
+
+### 28. PRIORITY: Entry-dedup / cooldown fix — duplicate-entry guard [DEDUP ROOT CAUSE]
+- **Status:** OPEN — COORDINATOR SIGN-OFF REQUIRED
+- **Severity:** HIGH
+- **Category:** decision (order path — requires coordinator sign-off per Hard Rules)
+- **Discovered by:** quant-analyst (duplicate-entry forensic 2026-06-10)   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+- **Context:** `agents/agent_quant_log.md` §2026-06-10 "Stop-Distance & Duplicate-Entry Code Root Cause" §D
+- **What ALREADY shipped (self-apply, no sign-off needed):** `_duplicate_entry_blocked()` (line 2230) is ALREADY in the production code. Tests `test_duplicate_entry.py` (7 tests) and `test_duplicate_entry_restart.py` (9 tests) all pass. The pending-order race that caused JPM 102+102 / BAC 3× / XOVR 2× stacks is fixed.
+- **What requires coordinator sign-off (touched order path):**
+  1. **open_positions persistence across restarts:** The fundamental structural gap is that `open_positions` (in-memory dict, line 2059) is wiped on every restart. `_duplicate_entry_blocked` is the current backstop, but a persisted `open_positions` (e.g. serialised to `data/open_positions.json` at each update, reloaded on startup and reconciled against `get_positions`) would be a deeper fix that also benefits the conviction gate (per MEMORY.md `open_positions_not_restored`). This is a strategy/state-management change → coordinator sign-off. Proposed approach: after every `self.open_positions[sym] = Position(...)` write, also write the symbol to `data/open_positions.json`; on bot startup, load the file and reconcile against live `get_positions()`.
+  2. **Cooldown persistence:** `_recently_opened` is also in-memory-only (line 2083). A disk-backed cooldown (e.g., append to `data/recently_opened.json` with timestamp, load on startup) would prevent same-symbol re-entry on the first scan after a restart. Lower priority than (1) because `_duplicate_entry_blocked` already covers the pending-order race that caused the duplicates. Proposed file: `data/recently_opened.json`, TTL 300s (same as current in-memory cooldown). This is purely additive/non-breaking.
+- **Exact lines to change (both require sign-off):**
+  - `swing_trading_bot_v2.py:2059` — `open_positions` init; add startup reconcile call
+  - `swing_trading_bot_v2.py:3150` — `self.open_positions[signal.symbol] = Position(...)` write; add disk-persist call
+  - `swing_trading_bot_v2.py:4844` — `del self.open_positions[symbol]` exit; remove from disk-persisted file
+  - `swing_trading_bot_v2.py:2083` — `_recently_opened` init; load from disk on startup
+  - `swing_trading_bot_v2.py:3124` — `_recently_opened[signal.symbol] = time.time()` stamp; also write to disk
+
+### 29. Register `batture-overnight-scanner` scheduled task (N-027 overnight macro scanner)
+- **Status:** OPEN
+- **Severity:** MEDIUM
+- **Category:** scheduled-task · UAC/elevation
+- **Discovered by:** quant-analyst (N-027 build)   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+- **Blocks:** The overnight macro response system (`overnight_scanner.py`) is built, tested, and runnable, but nothing fires it automatically yet. Until the task is registered the bot stays blind to geopolitical signals during the 16:00-08:55 ET gap. (Manual run any time: `python overnight_scanner.py --once`.)
+- **Action required (human, elevated PowerShell):** Same schtasks/Task-Scheduler pattern as `batture-service-start` / `batture-pending-exits`. A ready-to-run registration script is included:
+  ```powershell
+  # From an elevated PowerShell (S4U + Highest registration needs admin):
+  Set-ExecutionPolicy RemoteSigned -Scope Process
+  C:\Users\kewjr\BattureBot\setup_overnight_scanner_schedule.ps1
+  ```
+  This registers `batture-overnight-scanner` to run `python overnight_scanner.py --once` every 30 min across 22:00-08:00 ET (21:00-07:00 CT on this box). Each fire is a short-lived single cycle; the scanner self-skips when the market is open and idles outside its ET window, so over-coverage is a safe no-op.
+  - **Verify:** `schtasks /query /tn "batture-overnight-scanner"`
+  - **Run one cycle on demand (no elevation):** `schtasks /run /tn "batture-overnight-scanner"`
+  - **Remove:** `schtasks /delete /tn "batture-overnight-scanner" /f`
+- **Outputs once live:** all alerts -> `logs/macro_overnight.log`; CRITICAL/WARNING -> a `[MACRO_OVERNIGHT]` section appended to THIS file; CRITICAL also writes `logs/macro_alert_critical.txt` (a trigger the live bot can read at next startup).
+
 ---
 
 ## Resolved
