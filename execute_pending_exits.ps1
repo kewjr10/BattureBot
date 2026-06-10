@@ -82,6 +82,7 @@ $ConfigPath   = Join-Path $ScriptDir "config.py"
 $QueuePath    = Join-Path $ScriptDir "data\pending_exits.json"
 $StatePath    = Join-Path $ScriptDir "data\pending_exits.state.json"
 $ExitLogPath  = Join-Path $ScriptDir "data\exit_log.jsonl"
+$TradeLogPath = Join-Path $ScriptDir "data\trade_log.jsonl"
 $RunLogPath   = Join-Path $ScriptDir "logs\execute_pending_exits.log"
 
 # Retry cadence / multipliers -- mirror schema doc section 4.
@@ -460,6 +461,113 @@ function Cover-Notional-At-Worst($qty, $quote, $symbol) {
     return [double]($qty * $ask * $contractMult * $LimitMultBuySecond)
 }
 
+# ---------------------------------------------------------------- P&L helpers
+
+function Lookup-EntryPrice {
+    # Return the entry price for $Symbol by scanning logs.
+    # Priority: exit_log.jsonl action=open -> trade_log.jsonl action=entry.
+    # Returns $null if not found; never throws.
+    param([string]$Symbol)
+
+    # 1. exit_log.jsonl: most recent action=open record for this symbol.
+    if (Test-Path $ExitLogPath) {
+        try {
+            $lastOpen = $null
+            foreach ($line in (Get-Content $ExitLogPath -Encoding utf8 -ErrorAction SilentlyContinue)) {
+                if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                try {
+                    $r = $line | ConvertFrom-Json
+                    if ("$($r.symbol)".ToUpper() -eq $Symbol -and "$($r.action)".ToLower() -eq "open") {
+                        $lastOpen = $r
+                    }
+                } catch { }
+            }
+            if ($null -ne $lastOpen -and $null -ne $lastOpen.entry_price) {
+                return [double]$lastOpen.entry_price
+            }
+        } catch { }
+    }
+
+    # 2. trade_log.jsonl: most recent action=entry record for this symbol.
+    #    Field may be 'symbol' or 'ticker' depending on layer.
+    if (Test-Path $TradeLogPath) {
+        try {
+            $lastEntry = $null
+            foreach ($line in (Get-Content $TradeLogPath -Encoding utf8 -ErrorAction SilentlyContinue)) {
+                if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                try {
+                    $r = $line | ConvertFrom-Json
+                    $props = $r.PSObject.Properties.Name
+                    $recSym = if ("symbol" -in $props) { "$($r.symbol)".ToUpper() } `
+                              elseif ("ticker" -in $props) { "$($r.ticker)".ToUpper() } `
+                              else { "" }
+                    if ($recSym -ne $Symbol) { continue }
+                    if ("$($r.action)".ToLower() -eq "entry" -and "entry_price" -in $props) {
+                        $lastEntry = $r
+                    }
+                } catch { }
+            }
+            if ($null -ne $lastEntry -and $null -ne $lastEntry.entry_price) {
+                return [double]$lastEntry.entry_price
+            }
+        } catch { }
+    }
+
+    return $null
+}
+
+function Get-LastFilledOrder {
+    # Fetch fill details for a completed position exit.
+    # Tries $LastOrderId first; falls back to querying recent closed orders for $Symbol.
+    # Returns @{ fill_price; shares; side } or $null if no fill data found. Never throws.
+    param(
+        [hashtable]$Headers,
+        [string]$Symbol,
+        [string]$LastOrderId
+    )
+
+    # Helper: extract fill info from an order object.
+    function _ExtractFill($o) {
+        if ($null -eq $o) { return $null }
+        $fp = 0.0
+        $fq = 0
+        try { $fp = [double]$o.filled_avg_price } catch { }
+        try { $fq = [int]$o.filled_qty } catch { }
+        if ($fp -gt 0 -and $fq -gt 0) {
+            return @{ fill_price = $fp; shares = $fq; side = "$($o.side)" }
+        }
+        return $null
+    }
+
+    # 1. Try the specific order ID from state (not a dry-run placeholder).
+    if (-not [string]::IsNullOrEmpty($LastOrderId) -and -not $LastOrderId.StartsWith("DRYRUN-")) {
+        try {
+            $o = Invoke-Alpaca -Method GET -Uri "$TradingBase/v2/orders/$LastOrderId" -Headers $Headers
+            $info = _ExtractFill $o
+            if ($null -ne $info) { return $info }
+        } catch {
+            Write-RunLog ("  P&L: order fetch failed ($LastOrderId): {0}" -f $_.Exception.Message) "WARN"
+        }
+    }
+
+    # 2. Fallback: query the most recent closed orders for this symbol.
+    try {
+        $orders = Invoke-Alpaca -Method GET `
+            -Uri "$TradingBase/v2/orders?status=closed&symbols=$Symbol&limit=5&direction=desc" `
+            -Headers $Headers
+        if ($null -eq $orders) { return $null }
+        if ($orders -isnot [array]) { $orders = @($orders) }
+        foreach ($o in $orders) {
+            $info = _ExtractFill $o
+            if ($null -ne $info) { return $info }
+        }
+    } catch {
+        Write-RunLog ("  P&L: closed-orders query failed for $Symbol: {0}" -f $_.Exception.Message) "WARN"
+    }
+
+    return $null
+}
+
 # ---------------------------------------------------------------- per-entry execution
 function Execute-Entry {
     param(
@@ -505,6 +613,55 @@ function Execute-Entry {
         $rec = $logBase + @{ outcome = "COMPLETED_NO_POSITION" }
         Append-ExitLog ([pscustomobject]$rec)
         Write-RunLog ("  no broker position -- removing from queue") "INFO"
+
+        # ── Realized P&L record ──────────────────────────────────────────────
+        # Retrieve fill price from the last submitted order (or recent closed
+        # orders for the symbol); look up entry price from the log files.
+        # Cross-restart safe: never reads in-memory position state.
+        $lastOrderId = $null
+        if ($State.ContainsKey($key)) {
+            $lastOrderId = "$($State[$key].last_order_id)"
+        }
+        $fillInfo   = Get-LastFilledOrder -Headers $Headers -Symbol $symbol -LastOrderId $lastOrderId
+        $entryPrice = Lookup-EntryPrice -Symbol $symbol
+
+        $fillPrice  = if ($null -ne $fillInfo) { $fillInfo.fill_price } else { $null }
+        $fillShares = if ($null -ne $fillInfo) { $fillInfo.shares }     else { $null }
+        $fillSide   = if ($null -ne $fillInfo) { $fillInfo.side }       else { $null }
+
+        # side_multiplier: +1 for long close (sell-to-close),
+        #                  -1 for short cover (buy-to-cover).
+        # Source: filled order side; fallback to pending exit 'side' field.
+        $sideMult = $null
+        if (-not [string]::IsNullOrEmpty($fillSide)) {
+            $sideMult = if ($fillSide -eq "sell") { 1 } else { -1 }
+        } elseif (-not [string]::IsNullOrEmpty("$($Entry.side)")) {
+            $sideMult = if ("$($Entry.side)".ToLower() -eq "long") { 1 } else { -1 }
+        }
+
+        $realizedPnl = $null
+        if ($null -ne $fillPrice -and $null -ne $entryPrice -and
+            $null -ne $sideMult  -and $null -ne $fillShares) {
+            $realizedPnl = [Math]::Round($sideMult * ($fillPrice - $entryPrice) * $fillShares, 2)
+        }
+
+        if ($null -eq $entryPrice) {
+            Write-RunLog ("  P&L WARNING: no entry price found for $symbol in exit_log or trade_log") "WARN"
+        }
+
+        $pnlRec = [ordered]@{
+            timestamp    = (Get-Date).ToUniversalTime().ToString("o")
+            symbol       = $symbol
+            action       = "close"
+            fill_price   = $fillPrice
+            shares       = $fillShares
+            entry_price  = $entryPrice
+            realized_pnl = $realizedPnl
+        }
+        Append-ExitLog ([pscustomobject]$pnlRec)
+        Write-RunLog ("  P&L close: fill=$fillPrice entry=$entryPrice shares=$fillShares pnl=$realizedPnl") "INFO"
+        # ────────────────────────────────────────────────────────────────────
+
         # Free any per-entry retry state.
         if ($State.ContainsKey($key)) { $State.Remove($key) | Out-Null }
         return @{ remove = $true; bp_delta = 0.0 }
