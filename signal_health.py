@@ -37,6 +37,8 @@ Stale thresholds (minutes):
     news_sentiment 60 — multi-source RSS news sentiment
     polymarket   60   — Polymarket prediction markets (Gamma API)
     spr_sour     60   — EIA SPR sour-crude inventory
+    reddit_wsb   60   — Reddit/WSB public JSON API (r/wallstreetbets, r/investing, r/stocks)
+    macro_research 1440 — Institutional macro research RSS (LPL + FRED), daily refresh
 
 Any source not listed above uses the DEFAULT_THRESHOLD (60 min, conservative).
 Sources stale > 4 h are also escalated to logs/coordinator_queue.md.
@@ -76,6 +78,8 @@ STALE_THRESHOLDS: dict[str, int] = {
     "news_sentiment": 60,
     "polymarket":     60,
     "spr_sour":       60,
+    "reddit_wsb":     60,   # Reddit/WSB public JSON API (r/wallstreetbets, r/investing, r/stocks)
+    "macro_research": 1440,  # Institutional macro research RSS (LPL + FRED) — daily refresh
 }
 DEFAULT_THRESHOLD         = 60   # minutes — conservative default for unknown sources
 COORDINATOR_ESCALATION_MIN = 240  # 4 hours in minutes
