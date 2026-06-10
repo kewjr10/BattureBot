@@ -81,7 +81,10 @@
     "CVE",
     "CNQ",
     "BTE",
-    "OBE"
+    "OBE",
+    "AXON",
+    "GLW",
+    "ORCL"
   ],
   "_additions": [
     {
@@ -443,9 +446,9 @@
     }
   ],
   "_additions_canada_sour_2026_06_07": {
-    "_theme": "Canadian sour crude (WCS) producers — thematic extension of Hormuz energy thesis",
+    "_theme": "Canadian sour crude (WCS) producers \u2014 thematic extension of Hormuz energy thesis",
     "_coordinator_directive": "Coordinator-directed addition 2026-06-07. WCS (Western Canada Select) is a sour crude grade that directly substitutes for Middle Eastern sour crude cut off by the Hormuz disruption. SPR sour-crude runway depletion thesis. Extends existing energy holdings (VLO, MPC, PSX, USO, SLB, EQT). No PENDING_REVIEW required.",
-    "_alpaca_note": "CVE/CNQ on NYSE, BTE on NYSE, OBE on NYSE American — all verified as US-exchange-listed. TVE (TSX:TVE) and HWT (TSX:HWX) have no US listing and are routed to data/monitor_only.json.",
+    "_alpaca_note": "CVE/CNQ on NYSE, BTE on NYSE, OBE on NYSE American \u2014 all verified as US-exchange-listed. TVE (TSX:TVE) and HWT (TSX:HWX) have no US listing and are routed to data/monitor_only.json.",
     "CVE": {
       "added": "2026-06-07",
       "layer": "SWING",
@@ -456,8 +459,8 @@
       "est_30d_realized_vol_ann": "~30-35%",
       "hedge_required": false,
       "alpaca_tradable": true,
-      "thesis": "Canadian sour crude (WCS) producer — direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
-      "reason": "Cenovus Energy — integrated Canadian heavy oil producer, largest WCS producer by volume. Refinery integration provides crack-spread leverage alongside upstream WCS. NYSE listed, large-cap (~$50B USD), high avg daily volume. Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension."
+      "thesis": "Canadian sour crude (WCS) producer \u2014 direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
+      "reason": "Cenovus Energy \u2014 integrated Canadian heavy oil producer, largest WCS producer by volume. Refinery integration provides crack-spread leverage alongside upstream WCS. NYSE listed, large-cap (~$50B USD), high avg daily volume. Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension."
     },
     "CNQ": {
       "added": "2026-06-07",
@@ -469,8 +472,8 @@
       "est_30d_realized_vol_ann": "~25-30%",
       "hedge_required": false,
       "alpaca_tradable": true,
-      "thesis": "Canadian sour crude (WCS) producer — direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
-      "reason": "Canadian Natural Resources — largest Canadian E&P by production (~1.4 MMboe/day), dominant Athabasca oil sands operator. NYSE listed, mega-cap (~$95B USD), high avg daily volume. Lowest vol and most liquid of the Canadian names. Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension."
+      "thesis": "Canadian sour crude (WCS) producer \u2014 direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
+      "reason": "Canadian Natural Resources \u2014 largest Canadian E&P by production (~1.4 MMboe/day), dominant Athabasca oil sands operator. NYSE listed, mega-cap (~$95B USD), high avg daily volume. Lowest vol and most liquid of the Canadian names. Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension."
     },
     "BTE": {
       "added": "2026-06-07",
@@ -482,11 +485,11 @@
       "est_30d_realized_vol_ann": "~50% (borderline; weekly vol ~7%)",
       "hedge_required": false,
       "vol_watch": true,
-      "vol_watch_note": "Weekly realized vol ~7% annualizes to ~50% — under the 60% hedge threshold. However, WCS-thesis scenario could spike vol above 60% threshold during Hormuz escalation. Reassess at entry; apply hedge if realized vol exceeds 60% at time of order.",
+      "vol_watch_note": "Weekly realized vol ~7% annualizes to ~50% \u2014 under the 60% hedge threshold. However, WCS-thesis scenario could spike vol above 60% threshold during Hormuz escalation. Reassess at entry; apply hedge if realized vol exceeds 60% at time of order.",
       "alpaca_tradable": true,
       "liquidity_note": "Small-mid cap; avg daily vol adequate for paper trading but size conservatively",
-      "thesis": "Canadian sour crude (WCS) producer — direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
-      "reason": "Baytex Energy — pure-play Canadian heavy oil E&P (Peace River, Lloydminster, Peavine), significant WCS-price exposure. NYSE listed, ~$3.1B USD. Borderline vol (~50% annualized) — reassess at entry. Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension."
+      "thesis": "Canadian sour crude (WCS) producer \u2014 direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
+      "reason": "Baytex Energy \u2014 pure-play Canadian heavy oil E&P (Peace River, Lloydminster, Peavine), significant WCS-price exposure. NYSE listed, ~$3.1B USD. Borderline vol (~50% annualized) \u2014 reassess at entry. Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension."
     },
     "OBE": {
       "added": "2026-06-07",
@@ -499,12 +502,12 @@
       "hedge_required": true,
       "hedge_reason": "Small-cap (~$700M USD) WCS pure-play with estimated 30-day realized vol >60% annualized (price range implies high vol). Any entry must place a simultaneous hedge: protective put (>=1mo DTE, <=10% OTM), defined-risk spread, or cap size at 50% of normal lot.",
       "alpaca_tradable": true,
-      "liquidity_note": "Small cap on NYSE American; thin float — size at 25-50% of normal lot; verify Alpaca paper fill quality before sizing up",
-      "thesis": "Canadian sour crude (WCS) producer — direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
-      "reason": "Obsidian Energy — small-cap Alberta WCS/heavy oil producer (Peace River, Willesden Green, Viking). NYSE American listed since 2022-01-31. High beta to WCS price. HEDGE REQUIRED on entry (small cap, est. vol >60%). Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension.",
+      "liquidity_note": "Small cap on NYSE American; thin float \u2014 size at 25-50% of normal lot; verify Alpaca paper fill quality before sizing up",
+      "thesis": "Canadian sour crude (WCS) producer \u2014 direct substitute for Hormuz-disrupted Middle Eastern sour; SPR sour runway depletion thesis",
+      "reason": "Obsidian Energy \u2014 small-cap Alberta WCS/heavy oil producer (Peace River, Willesden Green, Viking). NYSE American listed since 2022-01-31. High beta to WCS price. HEDGE REQUIRED on entry (small cap, est. vol >60%). Coordinator-approved 2026-06-07 per WCS/Hormuz thematic extension.",
       "_routed_to_monitor_only": {
-        "TVE": "TSX:TVE only — Tamarack Valley Energy, no US listing. Routed to data/monitor_only.json. Express via CVE, BTE, OBE.",
-        "HWT": "TSX:HWX only — Headwater Exploration, no US listing. Coordinator used ticker HWT; TSX symbol is HWX (ticker discrepancy noted). Routed to data/monitor_only.json. Express via CVE, BTE, OBE."
+        "TVE": "TSX:TVE only \u2014 Tamarack Valley Energy, no US listing. Routed to data/monitor_only.json. Express via CVE, BTE, OBE.",
+        "HWT": "TSX:HWX only \u2014 Headwater Exploration, no US listing. Coordinator used ticker HWT; TSX symbol is HWX (ticker discrepancy noted). Routed to data/monitor_only.json. Express via CVE, BTE, OBE."
       }
     }
   },
@@ -534,84 +537,91 @@
       "added_by": "coordinator Pass 23 2026-06-05"
     }
   },
-    "_additions_killloop_isr_2026_06_05": {
+  "_additions_killloop_isr_2026_06_05": {
     "_theme": "Autonomous weapons / kill-loop / ISR pipeline",
     "_coordinator_directive": "Coordinator directed 'Monitor all relevant symbols' for the autonomous weapons / kill loop / ISR pipeline theme on 2026-06-05 (explicit sign-off to add to watchlist.json).",
     "_alpaca_verification": "All symbols verified live against Alpaca paper /v2/assets on 2026-06-05 (read-only GET, no orders). US equities and ETFs added below are tradable=True, status=active. OTC ADR (SAABF) routed to data/monitor_only.json instead.",
     "KTOS": {
-        "added": "2026-06-05",
-        "layer": "SWING",
-        "exchange": "NASDAQ",
-        "asset_class": "us_equity",
-        "reason": "Kratos Defense & Security — XQ-58 Valkyrie autonomous Collaborative Combat Aircraft (CCA). Core kill-loop / autonomous weapons name. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+      "added": "2026-06-05",
+      "layer": "SWING",
+      "exchange": "NASDAQ",
+      "asset_class": "us_equity",
+      "reason": "Kratos Defense & Security \u2014 XQ-58 Valkyrie autonomous Collaborative Combat Aircraft (CCA). Core kill-loop / autonomous weapons name. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
     },
     "AVAV": {
-        "added": "2026-06-05",
-        "layer": "SWING",
-        "exchange": "NASDAQ",
-        "asset_class": "us_equity",
-        "hedge_required": true,
-        "hedge_reason": "IV rank ~76 (> 75 threshold per CLAUDE.md high-volatility hedge rule). Any entry must place a simultaneous hedge: protective put (>=1mo DTE, <=10% OTM), defined-risk spread, or cap size at 50% of normal lot.",
-        "reason": "AeroVironment — Switchblade loitering munitions; loitering-munition autonomy is central to the kill-loop thesis. Alpaca verified tradable=True 2026-06-05. HEDGE REQUIRED on entry (IV rank ~76). Added by coordinator per autonomous-weapons theme directive."
+      "added": "2026-06-05",
+      "layer": "SWING",
+      "exchange": "NASDAQ",
+      "asset_class": "us_equity",
+      "hedge_required": true,
+      "hedge_reason": "IV rank ~76 (> 75 threshold per CLAUDE.md high-volatility hedge rule). Any entry must place a simultaneous hedge: protective put (>=1mo DTE, <=10% OTM), defined-risk spread, or cap size at 50% of normal lot.",
+      "reason": "AeroVironment \u2014 Switchblade loitering munitions; loitering-munition autonomy is central to the kill-loop thesis. Alpaca verified tradable=True 2026-06-05. HEDGE REQUIRED on entry (IV rank ~76). Added by coordinator per autonomous-weapons theme directive."
     },
     "RCAT": {
-        "added": "2026-06-05",
-        "layer": "SWING",
-        "exchange": "NASDAQ",
-        "asset_class": "us_equity",
-        "hedge_required": true,
-        "hedge_reason": "IV ~104 (well above the >75 IV-rank / >60% realized-vol hedge threshold per CLAUDE.md). Any entry must place a simultaneous hedge: protective put (>=1mo DTE, <=10% OTM), defined-risk spread, or cap size at 50% of normal lot.",
-        "reason": "Red Cat Holdings — SRR (Short Range Reconnaissance) military drones; ISR-pipeline name. Alpaca verified tradable=True 2026-06-05. HEDGE REQUIRED on entry (IV ~104, high-volatility). Added by coordinator per autonomous-weapons theme directive."
+      "added": "2026-06-05",
+      "layer": "SWING",
+      "exchange": "NASDAQ",
+      "asset_class": "us_equity",
+      "hedge_required": true,
+      "hedge_reason": "IV ~104 (well above the >75 IV-rank / >60% realized-vol hedge threshold per CLAUDE.md). Any entry must place a simultaneous hedge: protective put (>=1mo DTE, <=10% OTM), defined-risk spread, or cap size at 50% of normal lot.",
+      "reason": "Red Cat Holdings \u2014 SRR (Short Range Reconnaissance) military drones; ISR-pipeline name. Alpaca verified tradable=True 2026-06-05. HEDGE REQUIRED on entry (IV ~104, high-volatility). Added by coordinator per autonomous-weapons theme directive."
     },
     "LHX": {
-        "added": "2026-06-05",
-        "layer": "SWING",
-        "exchange": "NYSE",
-        "asset_class": "us_equity",
-        "reason": "L3Harris Technologies — Red Wolf autonomous weapon system + Shield AI partnership. Autonomous-weapons / kill-chain prime. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+      "added": "2026-06-05",
+      "layer": "SWING",
+      "exchange": "NYSE",
+      "asset_class": "us_equity",
+      "reason": "L3Harris Technologies \u2014 Red Wolf autonomous weapon system + Shield AI partnership. Autonomous-weapons / kill-chain prime. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
     },
     "RTX": {
-        "added": "2026-06-05",
-        "layer": "SWING",
-        "exchange": "NYSE",
-        "asset_class": "us_equity",
-        "reason": "RTX / Raytheon — Coyote Block 3 autonomous counter-drone system. Counter-UAS autonomy in the kill-loop theme. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+      "added": "2026-06-05",
+      "layer": "SWING",
+      "exchange": "NYSE",
+      "asset_class": "us_equity",
+      "reason": "RTX / Raytheon \u2014 Coyote Block 3 autonomous counter-drone system. Counter-UAS autonomy in the kill-loop theme. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
     },
     "NOC": {
-        "added": "2026-06-05",
-        "layer": "SWING",
-        "exchange": "NYSE",
-        "asset_class": "us_equity",
-        "reason": "Northrop Grumman — autonomous systems portfolio + likely Vantor acquirer (ISR-pipeline M&A angle). Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+      "added": "2026-06-05",
+      "layer": "SWING",
+      "exchange": "NYSE",
+      "asset_class": "us_equity",
+      "reason": "Northrop Grumman \u2014 autonomous systems portfolio + likely Vantor acquirer (ISR-pipeline M&A angle). Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
     },
     "LDOS": {
-        "added": "2026-06-05",
-        "layer": "SWING",
-        "exchange": "NYSE",
-        "asset_class": "us_equity",
-        "reason": "Leidos Holdings — likely Vantor acquirer; ISR / mission-software pipeline exposure. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+      "added": "2026-06-05",
+      "layer": "SWING",
+      "exchange": "NYSE",
+      "asset_class": "us_equity",
+      "reason": "Leidos Holdings \u2014 likely Vantor acquirer; ISR / mission-software pipeline exposure. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
     },
     "JEDI": {
-        "added": "2026-06-05",
-        "layer": "SWING",
-        "exchange": "ARCA",
-        "asset_class": "etf",
-        "reason": "Defiance Drone & Modern Warfare ETF — thematic ETF for the autonomous-weapons / drone-warfare thesis. Listed ETF on NYSE Arca, not leveraged/inverse. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive.",
-        "note": "shortable=False on Alpaca (long-only vehicle)."
+      "added": "2026-06-05",
+      "layer": "SWING",
+      "exchange": "ARCA",
+      "asset_class": "etf",
+      "reason": "Defiance Drone & Modern Warfare ETF \u2014 thematic ETF for the autonomous-weapons / drone-warfare thesis. Listed ETF on NYSE Arca, not leveraged/inverse. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive.",
+      "note": "shortable=False on Alpaca (long-only vehicle)."
     },
     "XAR": {
-        "added": "2026-06-05",
-        "layer": "SWING",
-        "exchange": "ARCA",
-        "asset_class": "etf",
-        "reason": "SPDR S&P Aerospace & Defense ETF — broad A&D vehicle for the kill-loop / defense thesis (equal-weight, includes KTOS/AVAV/LHX/NOC/RTX constituents). Listed ETF on NYSE Arca, not leveraged/inverse. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
+      "added": "2026-06-05",
+      "layer": "SWING",
+      "exchange": "ARCA",
+      "asset_class": "etf",
+      "reason": "SPDR S&P Aerospace & Defense ETF \u2014 broad A&D vehicle for the kill-loop / defense thesis (equal-weight, includes KTOS/AVAV/LHX/NOC/RTX constituents). Listed ETF on NYSE Arca, not leveraged/inverse. Alpaca verified tradable=True 2026-06-05. Added by coordinator per autonomous-weapons theme directive."
     },
     "_skipped_already_present": {
-        "PLTR": "Already in symbols array (added 2026-05-28, AI-infrastructure thesis). Palantir Maven Smart System / AI kill-chain software is the same name — no duplicate added; thesis now also covers kill-loop software.",
-        "SHLD": "Already in symbols array (added 2026-06-03, defense-tech ETF). Global X Defense Tech ETF — no duplicate added."
+      "PLTR": "Already in symbols array (added 2026-05-28, AI-infrastructure thesis). Palantir Maven Smart System / AI kill-chain software is the same name \u2014 no duplicate added; thesis now also covers kill-loop software.",
+      "SHLD": "Already in symbols array (added 2026-06-03, defense-tech ETF). Global X Defense Tech ETF \u2014 no duplicate added."
     },
     "_routed_to_monitor_only": {
-        "SAABF": "OTC — Saab foreign-ordinary (Vantor ISR partnership). Alpaca verified tradable=False, status=inactive 2026-06-05 — cannot be traded. Listed in data/monitor_only.json. (Note: sponsored ADR SAABY was moved to data/monitor_only.json per coordinator cleanup 2026-06-05; both Saab symbols are now monitor-only.)"
+      "SAABF": "OTC \u2014 Saab foreign-ordinary (Vantor ISR partnership). Alpaca verified tradable=False, status=inactive 2026-06-05 \u2014 cannot be traded. Listed in data/monitor_only.json. (Note: sponsored ADR SAABY was moved to data/monitor_only.json per coordinator cleanup 2026-06-05; both Saab symbols are now monitor-only.)"
     }
-}
+  },
+  "_additions_2026_06_10": [
+    {
+      "ticker": "ORCL",
+      "added": "2026-06-10",
+      "reason": "coordinator directive"
+    }
+  ]
 }
