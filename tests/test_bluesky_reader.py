@@ -3,7 +3,7 @@ test_bluesky_reader.py — Read-only Bluesky AT Protocol client tests.
 
 Covers:
   - search_posts returns [] on network error without raising
-  - search_posts parses a public.api.bsky.app response correctly
+  - search_posts parses an api.bsky.app response correctly
   - get_account_timeline parses author-feed payloads
   - scan_accounts_for_keywords filters by time window
   - check_ceasefire_bluesky returns well-formed dict when network fails

@@ -55,7 +55,10 @@ _WATCHLIST_PATH      = os.path.join(_REPO_ROOT, "watchlist.json")
 _NIGHT_QUEUE_PATH    = os.path.join(_REPO_ROOT, "agents", "agent_night_queue.md")
 _COWORK_LOG_PATH     = os.path.join(_REPO_ROOT, "agents", "agent_cowork_log.md")
 _DATA_DIR            = os.path.join(_REPO_ROOT, "data")
-_EQUITY_LOG_PATH     = os.path.join(_DATA_DIR, "equity_log.csv")
+_LOGS_DIR            = os.path.join(_REPO_ROOT, "logs")
+# Scan telemetry goes to its own file; equity_log.csv is owned by
+# performance_tracker.append_equity_snapshot and must stay clean.
+_SCAN_TELEMETRY_PATH = os.path.join(_LOGS_DIR, "scan_telemetry.csv")
 
 # ── sleep intervals (seconds) ─────────────────────────────────────────────────
 _SLEEP_MARKET_HOURS  = 120    # light sleep while live bot owns the session
@@ -76,7 +79,7 @@ _BLUESKY_FINANCE_HANDLES: List[str] = [
 _CREDIBILITY_DB_PATH = os.path.join(_DATA_DIR, "bluesky_credible_accounts.json")
 
 # AT Protocol public API base (unauthenticated, read-only)
-_BSKY_API_BASE = "https://public.api.bsky.app/xrpc"
+_BSKY_API_BASE = "https://api.bsky.app/xrpc"  # canonical AppView; `public.` alias WAF-blocks searchPosts (2026-06)
 _BSKY_USER_AGENT = "BattureBot/1.0 credibility-discovery (no-auth)"
 _BSKY_HTTP_TIMEOUT = 12
 
@@ -128,19 +131,26 @@ def _append_cowork_log(entry: str) -> None:
         logger.error(f"Failed to write cowork log: {exc}")
 
 
-def _append_equity_log(record: Dict[str, Any]) -> None:
-    """Append one CSV row to data/equity_log.csv (non-trading; research marker)."""
-    os.makedirs(_DATA_DIR, exist_ok=True)
-    write_header = not os.path.exists(_EQUITY_LOG_PATH)
+def _append_scan_telemetry(record: Dict[str, Any]) -> None:
+    """Append one CSV row to logs/scan_telemetry.csv (overnight cycle metrics).
+
+    Writes the header on first call (file absent or empty).
+    This function must NOT write to data/equity_log.csv — that file is owned
+    exclusively by performance_tracker.append_equity_snapshot and is read by
+    compute_sharpe().  Mixing scan telemetry into it corrupts the Sharpe series.
+    """
+    os.makedirs(_LOGS_DIR, exist_ok=True)
+    write_header = not os.path.exists(_SCAN_TELEMETRY_PATH) or \
+                   os.path.getsize(_SCAN_TELEMETRY_PATH) == 0
     try:
         import csv
-        with open(_EQUITY_LOG_PATH, "a", newline="", encoding="utf-8") as fh:
+        with open(_SCAN_TELEMETRY_PATH, "a", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(record.keys()))
             if write_header:
                 writer.writeheader()
             writer.writerow(record)
     except Exception as exc:
-        logger.warning(f"equity_log append failed: {exc}")
+        logger.warning(f"scan_telemetry append failed: {exc}")
 
 
 # ── market-mode detection (delegates to batture_time) ────────────────────────
@@ -740,6 +750,26 @@ def _queue_credibility_discoveries(discoveries: List[Dict[str, Any]]) -> None:
     _append_night_queue("\n".join(lines))
 
 
+# ── night-queue execution ────────────────────────────────────────────────────
+
+def _run_night_queue_tasks(max_tasks: int = 3) -> None:
+    """Fire eligible night-queue research tasks via the standalone runner.
+
+    Imported lazily so a problem in the runner module can never break import of
+    overnight_agent.  Fully guarded: any exception is logged and swallowed —
+    this step must never crash the overnight daemon (CLAUDE.md hard rule).
+    """
+    try:
+        sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
+        import night_queue_runner  # noqa: WPS433 (lazy import is intentional)
+
+        summary = night_queue_runner.run_night_queue(max_tasks=max_tasks)
+        logger.info(f"night_queue_runner: {summary}")
+        _append_cowork_log(f"night_queue_runner: {summary}")
+    except Exception as exc:
+        logger.error(f"night_queue_runner failed (non-fatal): {exc}")
+
+
 # ── main loop ─────────────────────────────────────────────────────────────────
 
 def run_overnight_loop(run_once: bool = False) -> None:
@@ -815,12 +845,20 @@ def run_overnight_loop(run_once: bool = False) -> None:
             credibility_discoveries = _discover_bluesky_credibles(seed_handles)
             _queue_credibility_discoveries(credibility_discoveries)
 
+            # 4b. Execute pending night-queue research tasks (N-016 …).
+            # These rotted silently before — overnight_agent only ran its own
+            # hard-coded scan steps and never read the queue. Capped at 3 tasks
+            # per cycle to stay inside the off-peak window. Fully guarded: the
+            # runner has its own off-peak gate and single-instance lock, and any
+            # failure here must never crash the overnight daemon.
+            _run_night_queue_tasks(max_tasks=3)
+
             # 5. Queue strong signals as PENDING_REVIEW
             _queue_strong_pre_market_signals(rescore_results, reddit_spikes, bluesky_hits)
 
-            # 6. Log to equity_log.csv and cowork log
+            # 6. Log to scan_telemetry.csv and cowork log
             cycle_secs = round(time.time() - cycle_start, 1)
-            _append_equity_log({
+            _append_scan_telemetry({
                 "timestamp":            _now_et_str(),
                 "mode":                 "off_peak_research",
                 "symbols_scanned":      len(symbols),

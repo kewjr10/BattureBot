@@ -3,8 +3,14 @@ bluesky_reader.py — Read-only Bluesky AT Protocol client for the macro layer.
 
 Used by the ceasefire-confirmation scoring algorithm to corroborate Tier 2/3
 signals with social posts from credible journalist/outlet accounts. Strictly
-read-only and unauthenticated — only the public `public.api.bsky.app` endpoints
-are touched, so no credentials live in the repo.
+read-only and unauthenticated — only the public `api.bsky.app` AppView
+endpoints are touched, so no credentials live in the repo.
+
+NOTE: host is `api.bsky.app`, NOT `public.api.bsky.app`. As of 2026-06 the
+`public.` alias started returning a 403 WAF block page for
+`app.bsky.feed.searchPosts` (while still serving getAuthorFeed). The canonical
+`api.bsky.app` AppView host serves both endpoints unauthenticated. Do not
+revert to the `public.` host — search will silently go dark again.
 
 Bluesky is the ONLY social platform admitted into ceasefire scoring. X/Twitter
 is excluded by architectural decision (see data/ceasefire_sources.json ->
@@ -46,7 +52,7 @@ _REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 _CACHE_DIR = os.path.join(_REPO_ROOT, "data")
 _SEARCH_CACHE_PATH = os.path.join(_CACHE_DIR, "bluesky_search_cache.json")
 
-_BASE_URL = "https://public.api.bsky.app/xrpc"
+_BASE_URL = "https://api.bsky.app/xrpc"
 _USER_AGENT = "BattureBot/1.0 (+research)"
 _HTTP_TIMEOUT = 15
 
