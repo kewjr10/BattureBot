@@ -206,6 +206,39 @@ class TestCloseWorthlessOptionsHalt:
 
         mock_broker.submit_options_order.assert_called_once()
 
+    def test_fallback_submit_skipped_when_halt_armed_midflight(
+        self, tmp_path, monkeypatch
+    ):
+        """TOCTOU guard: if the halt file appears DURING the first submit
+        attempt, the TypeError fallback submit must also be skipped.
+
+        The outer guard passes (no halt at entry); the first submit raises
+        TypeError (old broker signature) and arms the kill-switch as a side
+        effect; the fallback re-check must then block the market retry. Net:
+        submit_options_order is called exactly once (the first attempt).
+        """
+        halt = tmp_path / "halt_orders.txt"
+        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(halt))
+
+        def _raise_and_arm_halt(*args, **kwargs):
+            halt.write_text("armed mid-flight")
+            raise TypeError("broker lacks limit_price kw")
+
+        mock_broker = MagicMock()
+        mock_broker.submit_options_order = MagicMock(side_effect=_raise_and_arm_halt)
+        mock_broker.get_open_orders = MagicMock(return_value=[])
+        mock_broker.get_positions = MagicMock(return_value=[{
+            "symbol": "AAPL240119P00100000",
+            "qty": "1",
+            "market_value": "0.01",
+            "cost_basis": "200.00",
+        }])
+
+        close_worthless_options(mock_broker)
+
+        # Only the first (limit) attempt fired; the market fallback was halted.
+        assert mock_broker.submit_options_order.call_count == 1
+
 
 # ── TestDirectCloseWorthlessOptionHalt ───────────────────────────────────────
 
@@ -248,6 +281,32 @@ class TestDirectCloseWorthlessOptionHalt:
         assert result is True
         mock_broker.submit_options_order.assert_called_once()
 
+    def test_fallback_submit_skipped_when_halt_armed_midflight(
+        self, tmp_path, monkeypatch
+    ):
+        """TOCTOU guard: halt armed during the first submit attempt must block
+        the TypeError market fallback and return False."""
+        halt = tmp_path / "halt_orders.txt"
+        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(halt))
+
+        def _raise_and_arm_halt(*args, **kwargs):
+            halt.write_text("armed mid-flight")
+            raise TypeError("broker lacks limit_price kw")
+
+        mock_broker = MagicMock()
+        mock_broker.submit_options_order = MagicMock(side_effect=_raise_and_arm_halt)
+
+        result = _direct_close_worthless_option(
+            broker=mock_broker,
+            occ_symbol="AAPL240119P00100000",
+            position={"qty": "1"},
+            reason="WORTHLESS",
+        )
+
+        assert result is False
+        # Only the first (limit) attempt fired; the market fallback was halted.
+        assert mock_broker.submit_options_order.call_count == 1
+
 
 # ── TestPlaceHedgeHalt ────────────────────────────────────────────────────────
 
@@ -284,6 +343,31 @@ class TestPlaceHedgeHalt:
         # (broker.submit_options_order may or may not be called depending on
         # chain contents — the important thing is the halt path was not taken.)
         assert bot_mod._is_order_halted is not MagicMock  # guard not monkeypatched
+
+    def test_place_hedge_warns_when_no_tradable_contracts(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """Bug 2: _place_hedge must emit a clear WARNING (not fail silently)
+        when the options-chain lookup returns no tradable contracts — this is
+        the AAPL 2026-06-10 17:14 case where the hedge could not be placed.
+        """
+        import logging
+
+        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(tmp_path / "halt_orders.txt"))
+
+        b = _bot_bare()
+        b._has_existing_hedge = MagicMock(return_value=False)
+        b.broker.get_option_contracts = MagicMock(return_value=[])
+
+        with caplog.at_level(logging.WARNING, logger="swing_trading_bot_v2"):
+            result = b._place_hedge("AAPL", "BUY", 100, 180.0)
+
+        assert result is False
+        b.broker.submit_options_order.assert_not_called()
+        assert any(
+            "no tradable" in r.message and "AAPL" in r.message
+            for r in caplog.records
+        ), "Expected a WARNING naming the symbol when no tradable contracts found"
 
 
 # ── TestStartupClearsHaltFile ────────────────────────────────────────────────

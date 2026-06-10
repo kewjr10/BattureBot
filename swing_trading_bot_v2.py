@@ -869,6 +869,14 @@ def close_worthless_options(broker) -> int:
             # Retry without limit_price — submit a market sell. Less ideal
             # but still gets the position out.
             try:
+                # Kill-switch re-check: the halt file may have been armed during
+                # the first (failed) submit attempt, so re-verify immediately
+                # before the fallback submit per _is_order_halted's contract
+                # ("call immediately before every broker order submission").
+                if _is_order_halted(
+                    f"submit_options_order close_worthless_fallback {sym} sell qty={abs_qty}"
+                ):
+                    continue
                 order = broker.submit_options_order(
                     occ_symbol=sym,
                     qty=abs_qty,
@@ -988,6 +996,12 @@ def _direct_close_worthless_option(
     except TypeError:
         # Broker signature predates the limit_price kw — try market.
         try:
+            # Kill-switch re-check immediately before the fallback submit: the
+            # halt file may have appeared during the first attempt (TOCTOU).
+            if _is_order_halted(
+                f"submit_options_order _direct_close_worthless_fallback {occ_symbol} sell qty={abs_qty}"
+            ):
+                return False
             order = broker.submit_options_order(
                 occ_symbol=occ_symbol,
                 qty=abs_qty,
