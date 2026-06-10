@@ -3,6 +3,138 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-10 — HEDGE_LIFECYCLE_ON_EXIT: retain-vs-close hedge disposition
+
+**Tag:** HEDGE_LIFECYCLE_ON_EXIT
+**Status:** COMPLETED — 40/40 new tests pass; 104/104 hedge/position tests pass; no regressions (the 35 suite failures are pre-existing in unrelated subsystems — see Verification).
+**Coordinator gate:** No `config.py` and no live order-path changes; logic/tracking only. TDD throughout.
+
+### Rule implemented
+When an equity position closes, its protective put is dispositioned by exit reason:
+- **RETAIN → promote to standalone directional put** (do NOT release): stop / signal-reversal / macro-veto exits. The underlying went wrong-direction; the put was right and is now the trade.
+- **CLOSE → unwind alongside equity** (existing behaviour): take-profit / limit / max-hold exits.
+
+### Key design decision (surfaced)
+The spec's canonical exit-reason names (`stop_fill`, `trailing_stop`, `take_profit`, `limit_fill`, `max_hold_*`, `signal_below_threshold`) are NOT what the live bot emits. `monitor_positions` / `_reconcile_stop_fills` actually emit `stop_loss`, `grad_trail_stop`, `full_tp`, `time_stop`, `dead_money`, `break_even_stop_fill`, `stop_fill_reconciled`, `hold_trail_*`, `hold_spy_bear`. Mapping only the canonical names would make the feature dead-on-arrival. The classifier `_hedge_disposition_for_exit()` therefore recognises **both** vocabularies. Mapping:
+- RETAIN: `stop_fill`, `trailing_stop`, `signal_below_threshold`, `macro_veto_close`, `break_even_stop_fill`, `stop_fill_reconciled`, `stop_loss`, `grad_trail_stop`, `hold_spy_bear`, prefix `hold_trail_`.
+- CLOSE: `take_profit`, `limit_fill`, `max_hold`/`max_hold_*`, `full_tp`, `partial_tp`, `time_stop`, `dead_money`.
+- Unknown/empty → CLOSE (preserves pre-change behaviour; safe default).
+- `time_stop`/`dead_money` (flat exits) → CLOSE: the put is not clearly directional when the underlying never moved; aligns with the spec's `max_hold_*`→close intent.
+
+### Changes — `swing_trading_bot_v2.py`
+1. **`_hedge_disposition_for_exit(exit_reason) -> "retain"|"close"`** — module-level pure classifier (sets + prefix rules).
+2. **`mark_hedge_standalone(underlying, promoted_from_reason)`** — module-level; sets `standalone=True`, retags reason `standalone_directional`, records `promoted_from`/`promoted_at`, preserves symbol/qty/opened_at. False if no entry.
+3. **`score_standalone_put(macro_bias, unrealized_plpc, delta=None)`** — module-level pure directional score. Bearish bias aligned (+2.0) for a long put, bullish adverse (-2.0); optional delta scales conviction (deep-OTM muted); P&L momentum ±3.0. >0 favourable, <0 adverse.
+4. **`_close_position`** — branches on disposition. Retain → `_retain_hedge_as_standalone()` and SKIP `_release_hedges_for_underlying` + `_verify_hedge_release_complete` (the entry is supposed to remain). Close → existing release + completeness sweep. `close_worthless_options` still runs on both (only sweeps ~zero contracts).
+5. **`_retain_hedge_as_standalone(symbol, exit_reason)`** — sidecar-first promotion with a broker-walk fallback (`_adopt_broker_put_as_standalone`) so a missed `record_hedge` write can't strand a retained put for the startup orphan sweep.
+6. **`_score_standalone_puts()`** — scan-cycle method; scores every `standalone=True` entry vs live P&L + cached macro bias; logs `STANDALONE_PUT ...`. Wired into `_scan_market_body` right after macro biases load.
+7. **`_release_orphaned_options`** — now skips any contract flagged `standalone=True` (these intentionally have no equity; they must not be swept as orphans).
+8. **`_refresh_active_hedges`** — standalone entries documented as first-class: REMOVE keeps them while the contract is held (no equity required); ADD writes `standalone:false`; flag preserved across refresh.
+9. **`record_hedge`** — writes `standalone: false` on new/updated entries (forward consistency). Note: all reads use `rec.get("standalone") is True`, so pre-existing entries lacking the field are already treated as non-standalone (backward-compatible in code, not just data).
+
+### Tests — `tests/test_hedge_lifecycle.py` (new, 40 cases, TDD red→green)
+Classifier (both vocabularies + unknown/empty/case), `mark_hedge_standalone`, `score_standalone_put`, `_close_position` retain/close branches + broker-walk fallback, orphan-sweep skip of standalone, refresh preserve/remove of standalone, `_score_standalone_puts`.
+
+### Immediate application — DIVERGENCE FROM SPEC (surfaced, not silently followed)
+Spec said to mark the LUV $40P and DAL $75P `standalone=True` once close task `local_9a453b60` completed. **Live broker `/v2/positions` (verified fresh, equity $93,725) shows NO LUV or DAL put held and no in-flight order** — a *retained* put would still be in positions (retention only relabels, never sells), so their total absence means they were CLOSED, not retained. I did NOT fabricate standalone entries for non-existent contracts. The running bot's `_refresh_active_hedges` had already reconciled LUV/DAL out of the tracker. Final `data/active_hedges.json` = the two genuinely-held hedges (XOVR 20p, BAC 7p), each backfilled with `standalone: false` (spec item 4). If LUV/DAL puts are *meant* to be live, that's a broker-state issue upstream of this change — flagging for coordinator.
+
+### Verification
+- `python -m py_compile swing_trading_bot_v2.py` → OK.
+- `tests/test_hedge_lifecycle.py` → 40 passed.
+- Hedge/position regression set (test_refresh_active_hedges, test_bp_phantom_and_fill_status, test_duplicate_entry[_restart], test_stop_zero_atr_at_open, test_stop_distance + lifecycle) → 104 passed.
+- Full `pytest tests/` → 664 passed, 35 failed. ALL 35 are pre-existing and unrelated: `TestHedgeTenorSelection` references `SwingTradingBot._hedge_expiry_window`, which is absent from HEAD too (not introduced here); the other 30 (`test_corroboration_wiring`, `test_firms_strategic_xref`, `test_macro_sentinel_bluesky`, `test_sentinel_sar`) are untracked data_sources/macro tests that do not import `swing_trading_bot_v2`. Zero new failures.
+
+### Not done (requires bot restart — flagged)
+The live `BattureBot-Main` service is running OLD code; this new disposition logic only takes effect after a restart (`python restart_bot.py`). No restart performed from this research/codebase task. Until restart, real stop-out exits still release hedges as before.
+
+## 2026-06-09 — COST_REDUCTION_2026-06-09: 5-change API cost reduction
+
+**Tag:** COST_REDUCTION_2026-06-09  
+**Status:** COMPLETED — 355/355 tests pass  
+**Coordinator pre-approval:** Yes (config.py changes explicitly authorised)
+
+---
+
+### Change 1: Retry cap 48→3 + `--max-turns 30` cap
+
+**Files:** `agent_runner.ps1`
+
+- `$MAX_RETRIES` lowered 48→3. Each retry consumed a full session budget; 48-attempt loops were costing ~16× in worst-case rate-limit events. 3 retries is sufficient for rate-limit recovery.
+- Both claude invocations (`-p` initial and `--resume` continuation) now pass `"--max-turns", "30"`. Caps each session to 30 model turns; prevents runaway sessions consuming hundreds of turns and thousands of tokens.
+- Retry log line updated: `"=== Attempt $attempt of $MAX_RETRIES (MAX_RETRIES=3 since 2026-06-09) ==="` for observability.
+
+---
+
+### Change 2: Daily log summary script
+
+**Files:** `scripts/make_daily_summary.py` (new), `swing_trading_bot_v2.py`, `agent_runner.ps1`
+
+- `scripts/make_daily_summary.py`: reads `trading_bot_v2.log`, scans last 24h in reverse, filters to ERROR/CRITICAL/ENTRY/EXIT/TRADE/equity/score/claude/... lines, caps at 100 lines, writes `logs/daily_summary.txt`. Falls back to all recent non-empty lines if filter yields <10 matches.
+- `swing_trading_bot_v2.py`: added `_run_make_daily_summary()` function; scheduled at 16:15 ET daily (weekdays only) via `schedule.every().day.at("16:15")`.
+- `agent_runner.ps1`: macro agent prompt updated to read `logs/daily_summary.txt` instead of full `trading_bot_v2.log`. Per-call token savings: full log is hundreds of KB; summary is ~5 KB.
+
+---
+
+### Change 3: Edgar sentinel + codebase weekly + coordinator disabled
+
+**Files:** `scripts/edgar_sentinel.py` (new), `agent_runner.ps1`, `setup_agent_schedule.ps1`
+
+- `scripts/edgar_sentinel.py`: lightweight EDGAR filing checker. Loads watchlist, queries EFTS for 8-K / 8-K/A / 10-Q / 10-K / Form 4 / SC 13D / SC 13G / 424B4 filings since last check timestamp (per-symbol, stored in `data/last_edgar_check.json`). If new filings found: appends PENDING_REVIEW entries to `agents/agent_edgar_queue.md` and returns `filings_found > 0`. Takes < 5 seconds when quiet. 0.3s polite pacing per SEC API.
+- `agent_runner.ps1` macro prompt: added EDGAR SENTINEL section. Macro agent runs `python scripts/edgar_sentinel.py` at session start. If `filings_found == 0`: skips edgar analysis entirely. If `filings_found > 0`: reads `agent_edgar_queue.md`, analyses filings inline, writes HIGH-confidence setups to `agent_macro_log.md`. Edgar agent full capability preserved — activates on-demand via queue.
+- `setup_agent_schedule.ps1`:
+  - `kaizen-coordinator` task commented out (disabled nightly). Manual invocation: `.\agent_runner.ps1 -AgentName coordinator`.
+  - `kaizen-codebase` changed from `DAILY` to `WEEKLY Sunday 19:00`. Loop now supports `Weekly` property on task entries; if present, uses `New-ScheduledTaskTrigger -Weekly -DaysOfWeek $k.Weekly`.
+  - Net active nightly sessions: edgar, swing, hold, moonshot, wheel, macro (6 daily) + codebase (1 weekly). Down from 8 nightly.
+
+---
+
+### Change 4: Pre-filter gate in `scan_market()`
+
+**Files:** `swing_trading_bot_v2.py`
+
+- **Problem:** `decide_batch()` (Claude API call) was invoked every scan cycle even when no symbol passed the 7.80 entry threshold — wasted API tokens on quiet markets.
+- **Fix:** Restructured `_scan_market_body()`:
+  1. `self._cycle_signal_block` set BEFORE pre-filter loop (was set after `decide_batch`; scan_symbol uses it for macro bonuses).
+  2. Pre-filter loop: calls `scan_symbol()` for all watchlist symbols (pure Python, no API), caches results in `_prescore_cache`. Uses 0.1 s sleep (vs 0.5 s in main loop).
+  3. `_n_candidates` = count of non-None results.
+  4. **Decision:** if `swing_at_max` → call Claude as before (for halt-detection and macro_approved metadata). If `not swing_at_max` and `_n_candidates == 0` → skip `decide_batch()` and `escalate_candidates()`; log `"Pre-filter: 0 candidates cleared threshold … — skipping Claude API call"`. If `_n_candidates > 0` → log `"Pre-filter: {n} candidates cleared threshold, calling Claude"` then call normally.
+  5. Main loop reuses `_prescore_cache` results instead of re-calling `scan_symbol()` per symbol — each symbol scored exactly once per cycle.
+
+---
+
+### Change 5: Scan interval 5→4 min + cache hit/miss debug log
+
+**Files:** `swing_trading_bot_v2.py`, `trade_decider.py`
+
+- `swing_trading_bot_v2.py`: `schedule.every(5).minutes` → `schedule.every(4).minutes`. Ephemeral cache TTL is 5 minutes. 5-min scan was hitting the boundary and yielding ~16% cache hit rate; 4-min interval ensures the cache is still warm when the next scan fires.
+- `trade_decider.py` `_call_claude()`: added `logger.debug(f"Cache status: {'HIT' if _cache_read > 0 else 'MISS'}, input={_total_in}")` after the existing KAIZEN-014 info log. Per-call cache status visible at DEBUG level without cluttering INFO logs.
+
+---
+
+### Bug fix (discovered during work): `trade_decider.py` truncation
+
+**File:** `trade_decider.py`  
+**Severity:** HIGH (pre-existing; file was missing `return out` and two `except` clauses at EOF)
+
+The file was truncated at line 1430, cutting off the body of the `elif (side or "long").lower() == "short":` block, both outer `except` clauses (`ImportError`, `Exception`), and `return out`. The function `size_decision()` had no `return` statement, which would silently return `None` on any code path reaching the concentration-guard block when the short-side elif was evaluated.
+
+**Fix:** Restored the missing lines:
+```python
+                    logger.info(
+                        f"[CONCENTRATION] {symbol} SHORT side -- protective call deferred "
+                        f"to EOD enforcement on swing_trading_bot."
+                    )
+        except ImportError:
+            logger.debug("[CONCENTRATION] concentration_guard unavailable; skipping")
+        except Exception as e:
+            logger.warning(f"[CONCENTRATION] check failed for {symbol}: {e}")
+
+    return out
+```
+
+**Tests:** 355/355 pass.
+
+
 ## 2026-06-08 — COMPLETED: BP phantom-removal + fill_status persistence (C-BP-PHANTOM-001, C-TRADELOG-FILL-001)
 
 ### TASK C-BP-PHANTOM-001 (CRITICAL): BP ledger phantom-removal cleared confirmed open positions
@@ -7673,3 +7805,166 @@ try {
 
 _Session 8 C-000 complete. Task health: 12/15 GREEN, 1 ORANGE (recurring batture-overnight, C-P-080), 1 new proposal C-P-084 (edgar abort). C-014 verified CLOSED. Code health: import chain OK, smoke PASS, 376 tests pass. No files modified._
 
+
+---
+
+## 2026-06-10 — Coordinator-applied fixes: C-041 + C-045
+
+### C-041 DEPLOYED (coordinator, 2026-06-10)
+
+**backtester.py — MOONSHOT fixed-premium (Option A + Option C)**
+
+Two-line change:
+1. Line 605: `gross = max(-prem, min(5.0 * prem, MOON_LEVERAGE * underlying_pct * prem))` — caps time-exit gain at 5× premium
+2. Line 1028: `prem = starting_capital * MOON_ALLOC` — fixed dollar premium (non-compounding)
+
+Root cause: `prem = equity * MOON_ALLOC` caused MOONSHOT position size to grow with equity over 33 years. At $10B equity, a MOON_WIN (2×prem) paid $4B from a $1B bet — dwarfing all other layers. Option A alone didn't fix it because it only capped the time-exit `else` branch; WIN/LOSS exits also used the inflated premium. Option C fixes the root: premium is now a fixed amount anchored to starting capital.
+
+Post-fix backtest:
+- CAGR: 114.61% → 94.13%
+- Max DD: 36.6% → 4.2%
+- Sharpe: 0.35 → 0.43
+- Profit Factor: 1.32 → 2.68
+- py_compile: COMPILE OK | Smoke test: ALL SMOKE TESTS PASSED
+
+Rollback: `git checkout -- backtester.py` (reverts both lines)
+
+### C-045 SELF_APPLIED (self-apply lane — parser/URL fix, 2026-06-10)
+
+**scripts/edgar_sentinel.py — URL-encode spaces in forms parameter**
+
+Line 84 change:
+```python
+# BEFORE (breaks urllib3 — spaces in "SC 13D", "SC 13G", "SC 13G/A"):
+f"&forms={','.join(_HIGH_SIGNAL_FORMS)}"
+# AFTER:
+f"&forms={','.join(sorted(_HIGH_SIGNAL_FORMS)).replace(' ', '%20')}"
+```
+
+Verification: `10-K,10-Q,4,424B4,8-K,8-K/A,SC%2013D,SC%2013G,SC%2013G/A` — no spaces.
+py_compile: COMPILE OK. Rollback: `git checkout -- scripts/edgar_sentinel.py`
+
+
+---
+
+## NIGHT-QUEUE-EXECUTOR (off-peak queue gap closed, 2026-06-10)
+
+**Problem:** `agents/agent_night_queue.md` accumulated research tasks (N-016 … N-027)
+but nothing ever executed them. `overnight_agent.py` only ran its own hard-coded
+scan steps (rescore, reddit, bluesky, pre-earnings, credibility) and never read the
+queue. Every queued task rotted silently.
+
+**Built (coordinator sign-off granted via the task; off-peak direct-commit):**
+
+1. **`scripts/night_queue_runner.py`** — standalone executor.
+   - Parses `agent_night_queue.md` for `## N-###` tasks; extracts Status + Owner
+     (handles both `**Owner:** quant-analyst` and embedded `**Owner: \`quant-analyst\` agent.**`).
+   - Status model: `PENDING`/`PENDING_BACKTEST`/no-status → eligible; `IN_PROGRESS`/`COMPLETE`/
+     `BLOCKED`/`TIMEOUT`/`PENDING_REVIEW` → skip. Hygiene header (N-000) and `(archived)`
+     stubs (N-001…N-015) excluded (no Status line AND no Owner line → not a runnable task).
+   - Runs eligible tasks **sequentially** (no context collision). `quant-analyst`-owned
+     tasks get a prompt delegating to the quant-analyst subagent; others run as a code session.
+   - Per task: mark `IN_PROGRESS [ts]` → spawn `claude.exe -p … --max-turns 50
+     --dangerously-skip-permissions --output-format stream-json` → on exit 0 mark
+     `COMPLETE [date]`, on timeout mark `TIMEOUT`, on error **restore original status**
+     (retries next night). Status rewrite preserves the rest of the line (Owner tail intact).
+   - **Off-peak gate** (22:00–06:00 ET via `batture_time`; `--force` to override).
+   - **Restartable:** single-instance **lockfile** (`data/night_queue_runner.lock`, stale-aware)
+     prevents the scheduled task and the inline `overnight_agent` call from double-spawning;
+     a runner-written `IN_PROGRESS` stranded > 2× timeout is auto-reclaimed (date-only/human
+     markers are respected, not midnight-stale).
+   - Max runtime per task 45 min (`NIGHT_TASK_TIMEOUT_MINUTES`); cap 3 tasks/run (`NIGHT_MAX_TASKS`).
+   - Missing/unparseable queue → logs warning, returns cleanly (never crashes the caller).
+   - CLI: `--force`, `--max-tasks N`, `--timeout-minutes N`, `--dry-run`.
+
+2. **`overnight_agent.py`** — added `_run_night_queue_tasks(max_tasks=3)`, called in the
+   off_peak cycle after `credibility_discovery`. Lazy import + try/except: a runner failure
+   is logged and swallowed, never crashes the overnight daemon.
+
+3. **`setup_agent_schedule.ps1`** — new `night-queue-runner` task, DAILY 02:30 ET (after
+   batture-overnight 01:30 so the main cycle finishes first). Runs as kewjr/S4U (claude.exe
+   needs the kewjr profile/PATH; SYSTEM lacks it). ExecutionTimeLimit 3h, IgnoreNew.
+
+4. **Queue markers** — N-026 and N-027 marked `**Status:** IN_PROGRESS [2026-06-10]`
+   (N-026 running in a parallel session). N-016…N-025 left at `PENDING_BACKTEST` —
+   **none completed** (no completion tags in `agent_quant_log.md`, no `agent_night_log.md`),
+   so none marked COMPLETE.
+
+5. **`agents/agent_night_log.md`** — new sink; the runner appends a session header +
+   per-task START/COMPLETE/TIMEOUT/ERROR lines + a session summary.
+
+**Tests:** `tests/test_night_queue_runner.py` — 20 tests (parse, owner both formats,
+eligibility incl. archived/hygiene exclusion + stale-reclaim, status rewrite preserving
+tail, run loop: max-tasks cap / COMPLETE / TIMEOUT / error-restore / off-peak gate /
+missing-file safety / lock honored). **Full suite: 595 passed.**
+
+**Verification (dry-run, real queue):** `python scripts/night_queue_runner.py --force --dry-run`
+→ 10 eligible (N-016…N-025), would execute [N-016, N-017, N-018]; N-026/N-027 correctly
+skipped (IN_PROGRESS); N-000/archived/PENDING_REVIEW blocks excluded.
+
+**Note (not a regression):** `setup_agent_schedule.ps1` is UTF-8 **without BOM**. PS 5.1
+`[Parser]::ParseFile` misreads the pre-existing em-dashes (watchdog/NSSM comment blocks) as
+ANSI and reports false brace errors; decoded as UTF-8 it parses clean. My added block is
+ASCII (`--`, `x`) apart from the house-style `─` comment separators.
+
+Rollback: `git checkout -- overnight_agent.py setup_agent_schedule.ps1 agents/agent_night_queue.md`
+and `rm scripts/night_queue_runner.py tests/test_night_queue_runner.py agents/agent_night_log.md`.
+
+---
+
+## 2026-06-10 — STOP_FLOOR_AND_DUP_GUARD: two structural P&L bugs fixed
+
+**Tag:** STOP_FLOOR_AND_DUP_GUARD_2026-06-10
+**Status:** COMPLETED — 19 new tests pass; full suite 605 passed (35 pre-existing
+failures untouched: HedgeTenor `_hedge_expiry_window` missing, test_sentinel_sar
+known-red, and the untracked adsb/corroboration/firms/bluesky wiring files).
+**Authorization:** Direct user (coordinator) instruction to fix + restart; bug-fix
+of a broken protective-stop / order path (CLAUDE.md "service down → fix immediately").
+No `config.py` change; new constants live in `swing_trading_bot_v2.py`.
+
+### Bug 1 — Near-zero / NaN ATR collapsed the protective stop onto the entry
+
+**Root cause:** `TradeCalculator.calculate` set `stop_dist = 1.5 * atr` with **no lower
+floor**. `atr_val` came from `TechnicalAnalysis.atr(df).iloc[-1]`. A NaN ATR is rejected
+by the downstream `rr >= MIN_RR` guard, but a **near-zero-but-positive** ATR (degenerate /
+forward-filled / not-yet-loaded bars at the open where high≈low≈close) sails through:
+`MAX_ATR_PCT` only rejects ATR that's too *wide*, and the tiny risk makes `rr` enormous.
+Result: $0.00–$0.03 stops on $50–$750 names (logs/stop_autopsy_log.csv all TOO_TIGHT;
+SPY $0.02, BAC $0.00). At fill, `_check_fills` faithfully "preserved" the micro stop_dist.
+
+**Fix (`swing_trading_bot_v2.py`):**
+- New constants `SWING_STOP_ATR_MULT = 1.5` (extracted from the literal, value unchanged)
+  and `MIN_STOP_PCT = 0.005` (0.5%-of-price stop floor).
+- `TechnicalAnalysis.robust_atr(df, price, period=14, fallback_period=5)` — new: returns a
+  usable ATR (never NaN, never ≤0). 14d ATR → 5d ATR fallback → price floor
+  `(MIN_STOP_PCT/SWING_STOP_ATR_MULT)*price`. Logs a WARNING with the data state (row count,
+  last 3 OHLC bars) when the primary ATR is unusable, so the upstream Stooq/ATR issue stays
+  visible. `scan_symbol` now calls it instead of the raw `.atr().iloc[-1]`.
+- `TradeCalculator.calculate` floors `stop_dist` at `MIN_STOP_PCT*entry`; `not (stop_dist>0)`
+  catches NaN/zero/negative. Logs a WARNING naming the ATR + floored value. Stop is now
+  **never 0 and never < 0.5% of price** (defense-in-depth with robust_atr).
+
+### Bug 2 — Duplicate same-day entries (JPM 102+102, BAC 3x, XOVR 2x)
+
+**Root cause:** every de-dup layer (`open_positions` set, `_recently_opened` cooldown, churn
+breaker, `_get_existing_position_qty`) only sees **filled positions / in-memory session
+state**. Between placing a bracket and its fill — or after a restart that wipes in-memory
+state — a fresh scan sees no position and re-enters. The **pending order is invisible**.
+
+**Fix:**
+- `margin_ledger.symbol_encumbered(symbol) -> bool` — new read-only accessor.
+- `SwingTradingBot._duplicate_entry_blocked(symbol, action)` — new preflight, called
+  immediately before `place_bracket_order`. Blocks when: a **same-side** order is already
+  working at the broker (`get_open_orders()` — orders live at the broker, so this also covers
+  post-restart); OR a BP reservation exists with **no counted position** (in-flight bracket
+  the open-orders list hasn't surfaced); OR `get_open_orders()` raises (fail-safe block).
+  **Opposite-side** working orders (a long's protective SELL stop/TP legs) do NOT block, so
+  the documented scale-in top-up still works. Every block logs the `duplicate_entry_blocked`
+  tag. Never places or cancels orders.
+
+**Tests:** `tests/test_stop_distance.py` (9) + `tests/test_duplicate_entry.py` (10),
+written test-first (RED confirmed before implementing). Adjacent margin/hedge suites
+(test_bp_phantom_and_fill_status, test_refresh_active_hedges) still green.
+
+Rollback: `git checkout -- swing_trading_bot_v2.py margin_ledger.py` and
+`rm tests/test_stop_distance.py tests/test_duplicate_entry.py`.

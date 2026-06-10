@@ -175,6 +175,8 @@ def _halt_requested() -> bool:
 ATR_MULT_STOP     = 2.0
 ATR_MULT_VOLATILE = 3.5
 MAX_ATR_PCT       = 0.04    # skip entry when ATR > 4% of price (raised from 2.5% — post-catalyst vol)
+SWING_STOP_ATR_MULT = 1.5   # SWING hard stop = 1.5*ATR (validated OOS PF); named so the stop-floor guard reuses it
+MIN_STOP_PCT      = 0.005   # protective-stop floor: never place a stop tighter than 0.5% of price (2026-06-10 $0.00/$0.02 stop autopsy)
 MIN_SCORE_TREND   = 7.80   # walk-forward OOS-validated entry threshold (was 7.5; CLAUDE.md source of truth)
 PARTIAL_TARGET    = 0.06
 FULL_TARGET       = 0.12
@@ -516,6 +518,7 @@ def record_hedge(
             "qty":       new_qty,
             "opened_at": existing.get("opened_at", datetime.now().astimezone().isoformat()),
             "reason":    reason or existing.get("reason", "concentration_guard"),
+            "standalone": bool(existing.get("standalone", False)),
         }
     else:
         data[underlying] = {
@@ -523,6 +526,7 @@ def record_hedge(
             "qty":       int(qty),
             "opened_at": datetime.now().astimezone().isoformat(),
             "reason":    reason or "concentration_guard",
+            "standalone": False,
         }
     ok = _write_active_hedges(data)
     if ok:
@@ -555,6 +559,136 @@ def release_hedge_record(underlying: str) -> bool:
     if ok:
         logger.info(f"release_hedge_record: cleared {underlying}")
     return ok
+
+
+# ─────────────────────────────────────────────
+# Hedge lifecycle on equity exit (coordinator rule, 2026-06-10)
+# ─────────────────────────────────────────────
+# When an equity position closes, its protective put is dispositioned by the
+# exit reason:
+#   * STOP / SIGNAL-REVERSAL / MACRO-VETO exits  -> RETAIN the put. The
+#     underlying went the wrong direction; the put was right and becomes the
+#     standalone directional trade (promoted in active_hedges.json).
+#   * TAKE-PROFIT / LIMIT / MAX-HOLD exits        -> CLOSE the put alongside
+#     the equity (existing behaviour; thesis complete).
+#
+# The classifier recognises BOTH the forward-looking canonical names in the
+# coordinator spec AND the literals the live bot actually emits today
+# (stop_loss, grad_trail_stop, full_tp, time_stop, ...). Mapping only the
+# canonical names would make the feature dead-on-arrival in production, since
+# the monitor loop never emits them.
+
+# Exits where the underlying went the wrong way → the put is now the trade.
+_RETAIN_EXIT_REASONS = frozenset({
+    # canonical (spec)
+    "stop_fill", "trailing_stop", "signal_below_threshold",
+    "macro_veto_close", "break_even_stop_fill", "stop_fill_reconciled",
+    # live literals emitted by monitor_positions / _reconcile_stop_fills
+    "stop_loss", "grad_trail_stop", "hold_spy_bear",
+})
+# Reason prefixes that retain (HOLD-layer trailing exits: hold_trail_8pct ...).
+_RETAIN_EXIT_PREFIXES = ("hold_trail_",)
+
+# Exits where the thesis completed (profit) or the position simply timed out →
+# the now-orphaned hedge is closed.
+_CLOSE_EXIT_REASONS = frozenset({
+    # canonical (spec)
+    "take_profit", "limit_fill", "max_hold",
+    # live literals
+    "full_tp", "partial_tp", "time_stop", "dead_money",
+})
+_CLOSE_EXIT_PREFIXES = ("max_hold_",)
+
+
+def _hedge_disposition_for_exit(exit_reason) -> str:
+    """Return ``"retain"`` or ``"close"`` for a given equity ``exit_reason``.
+
+    ``"retain"`` → promote the protective put to a standalone directional
+    position. ``"close"`` → unwind the hedge alongside the equity.
+
+    Unknown / empty reasons default to ``"close"``, preserving the
+    pre-change behaviour (every exit released its hedge) — the safe,
+    least-surprising default. Case- and whitespace-insensitive.
+    """
+    r = (exit_reason or "").strip().lower()
+    if not r:
+        return "close"
+    if r in _RETAIN_EXIT_REASONS or r.startswith(_RETAIN_EXIT_PREFIXES):
+        return "retain"
+    if r in _CLOSE_EXIT_REASONS or r.startswith(_CLOSE_EXIT_PREFIXES):
+        return "close"
+    return "close"
+
+
+def mark_hedge_standalone(underlying: str, promoted_from_reason: str = "") -> bool:
+    """Promote an existing ``active_hedges.json`` entry from hedge to
+    standalone directional position.
+
+    Sets ``standalone=True`` and re-tags the reason to
+    ``standalone_directional`` while preserving the contract symbol, qty and
+    original ``opened_at``. Records ``promoted_from`` (the equity exit reason)
+    and ``promoted_at``. Returns False if no entry exists for ``underlying``
+    (nothing to promote) or on write error. Never raises.
+    """
+    if not underlying:
+        return False
+    underlying = underlying.upper()
+    data = _read_active_hedges()
+    rec = data.get(underlying)
+    if not isinstance(rec, dict):
+        return False
+    rec = dict(rec)
+    rec["standalone"] = True
+    rec["reason"] = "standalone_directional"
+    rec["promoted_from"] = promoted_from_reason or rec.get("promoted_from", "")
+    rec["promoted_at"] = datetime.now().astimezone().isoformat()
+    data[underlying] = rec
+    ok = _write_active_hedges(data)
+    if ok:
+        logger.info(
+            f"mark_hedge_standalone: {underlying} {rec.get('symbol')} promoted "
+            f"to standalone directional (from {promoted_from_reason or 'n/a'})."
+        )
+    return ok
+
+
+def score_standalone_put(macro_bias, unrealized_plpc, delta=None) -> float:
+    """Directional score for a retained standalone put. Pure function.
+
+    A long put profits from downside, so:
+      * macro alignment — a BEARISH underlying bias is aligned (+2.0), a
+        BULLISH bias is adverse (-2.0), neutral/unknown is 0.0.
+      * delta (optional) scales conviction — a near-ATM put (|delta|→1) carries
+        the directional view with full force; a deep-OTM put (|delta|→0) barely
+        tracks the underlying, so its alignment term is muted to half weight.
+      * P&L momentum — current unrealized return reinforces (or undercuts) the
+        thesis, scaled 3x and clamped to ±3.0.
+
+    Score > 0 → thesis favourable (hold the directional put); < 0 → adverse.
+    Never raises on bad input.
+    """
+    bias = (macro_bias or "")
+    bias = bias.lower() if isinstance(bias, str) else ""
+    if bias == "bearish":
+        align = 2.0
+    elif bias == "bullish":
+        align = -2.0
+    else:
+        align = 0.0
+
+    if delta is not None:
+        try:
+            conviction = 0.5 + min(abs(float(delta)), 1.0) * 0.5
+        except (TypeError, ValueError):
+            conviction = 1.0
+        align *= conviction
+
+    try:
+        pnl_term = max(-3.0, min(3.0, float(unrealized_plpc) * 3.0))
+    except (TypeError, ValueError):
+        pnl_term = 0.0
+
+    return round(align + pnl_term, 2)
 
 
 def _log_exit_event(event: dict) -> None:
@@ -1463,6 +1597,50 @@ class TechnicalAnalysis:
         return tr.rolling(period).mean()
 
     @staticmethod
+    def robust_atr(df: pd.DataFrame, price: float, period: int = 14,
+                   fallback_period: int = 5) -> float:
+        """Return a usable ATR for protective-stop sizing — never NaN, never ≤0.
+
+        The `period`-day ATR can be NaN (insufficient history) or near-zero
+        (flat / forward-filled / not-yet-loaded bars at the open where
+        high≈low≈close). Either collapses the stop onto the entry, so the first
+        tick stops the position out — the 2026-06-10 SPY $0.02 / BAC $0.00 stop
+        autopsy. Fall back to the shorter `fallback_period` ATR, then to a price
+        floor ((MIN_STOP_PCT / SWING_STOP_ATR_MULT) of price, so SWING_STOP_ATR_MULT
+        * atr clears the 0.5%-of-price stop floor). Logs the data state when the
+        primary ATR is unusable so the upstream (Stooq/ATR) data issue stays
+        visible rather than silently producing a micro-stop.
+        """
+        price = float(price)
+        atr_floor = (MIN_STOP_PCT * price) / SWING_STOP_ATR_MULT if price > 0 else 0.0
+
+        def _last(p: int) -> float:
+            try:
+                return float(TechnicalAnalysis.atr(df, p).iloc[-1])
+            except (IndexError, ValueError, TypeError):
+                return float("nan")
+
+        primary = _last(period)
+        # not-NaN and comfortably above the floor → use it unchanged
+        if primary == primary and primary > 0 and primary >= atr_floor:
+            return primary
+
+        fallback = _last(fallback_period)
+        try:
+            _tail = df[["high", "low", "close"]].tail(3).to_dict("records")
+        except Exception:
+            _tail = "unavailable"
+        logger.warning(
+            f"robust_atr: {period}d ATR unusable (={primary!r}) for price "
+            f"${price:.2f}; {fallback_period}d ATR={fallback!r}; rows={len(df)}; "
+            f"last_bars={_tail}. Falling back / flooring at {atr_floor:.4f}."
+        )
+        for cand in (primary, fallback):
+            if cand == cand and cand > 0:  # not-NaN and positive
+                return max(cand, atr_floor)
+        return atr_floor if atr_floor > 0 else 0.01
+
+    @staticmethod
     def rsi(df: pd.DataFrame, period: int = 14) -> pd.Series:
         delta = df["close"].diff()
         gain = delta.clip(lower=0).rolling(period).mean()
@@ -1909,7 +2087,26 @@ class TradeCalculator:
             return None
 
         # Change 2: 1.5x ATR hard stop (validated OOS PF improvement)
-        stop_dist = 1.5 * atr
+        stop_dist = SWING_STOP_ATR_MULT * atr
+
+        # Bug-1 guard (2026-06-10 SPY $0.02 / BAC $0.00 stop autopsy): a NaN /
+        # zero / near-zero ATR (degenerate, forward-filled, or not-yet-loaded
+        # data at the open) collapses the stop onto the entry, so the first tick
+        # stops the position out. A near-zero-but-positive ATR also sails past
+        # the rr>=MIN_RR guard below (the tiny risk makes rr enormous) instead
+        # of being rejected. Floor the stop distance at MIN_STOP_PCT of price
+        # and never allow a zero/NaN stop. `not (stop_dist > 0)` catches NaN
+        # (NaN>0 is False) as well as zero/negative.
+        min_stop_dist = MIN_STOP_PCT * entry
+        if not (stop_dist > 0) or stop_dist < min_stop_dist:
+            logger.warning(
+                f"{symbol or '?'}: computed stop_dist={stop_dist!r} "
+                f"({SWING_STOP_ATR_MULT}*ATR, ATR={atr!r}) is non-positive or "
+                f"< {MIN_STOP_PCT:.2%} of price (${min_stop_dist:.4f}) — "
+                f"flooring stop_dist to ${min_stop_dist:.4f}. Check upstream "
+                f"data freshness (Stooq/ATR load at the open)."
+            )
+            stop_dist = min_stop_dist
 
         if direction == "BUY":
             stop_loss  = entry - stop_dist
@@ -2162,6 +2359,75 @@ class SwingTradingBot:
 
         return 0, ""
 
+    def _duplicate_entry_blocked(self, symbol: str, action: str) -> bool:
+        """Pre-placement duplicate-entry guard (Bug-2, 2026-06-10).
+
+        The existing de-dup layers (the in-memory ``open_positions`` set, the
+        ``_recently_opened`` cooldown, the churn breaker, and
+        ``_get_existing_position_qty``) only see FILLED positions and in-memory
+        session state. Between placing a bracket order and its fill — or after a
+        restart that wipes the in-memory state — a fresh scan sees no position
+        and re-enters, producing the JPM 102+102 / BAC 3x / XOVR 2x stacks.
+
+        Block the entry for this cycle when:
+          * a SAME-SIDE order is already working at the broker for this symbol
+            (the pending-fill race — orders live at the broker so this also
+            covers the post-restart case), or
+          * a BP reservation exists for the symbol with NO counted position yet
+            (an in-flight bracket the open-orders list hasn't surfaced), or
+          * the open-orders lookup fails (fail-safe: skip rather than duplicate,
+            consistent with the KAIZEN-015 phantom-bypass guard).
+
+        Opposite-side working orders (a long's protective stop / take-profit
+        legs are SELL orders) do NOT block, so the documented scale-in top-up
+        still works. Every block is logged with the ``duplicate_entry_blocked``
+        tag. Never places or cancels orders.
+        """
+        want = "buy" if str(action).upper() == "BUY" else "sell"
+        try:
+            open_orders = self.broker.get_open_orders() or []
+        except Exception as e:
+            logger.warning(
+                f"duplicate_entry_blocked {symbol}: get_open_orders failed "
+                f"({e}) — blocking {action} entry fail-safe to avoid a duplicate."
+            )
+            return True
+
+        for o in open_orders:
+            osym = o.get("symbol") or (o.get("instrument") or {}).get("symbol", "")
+            if osym != symbol:
+                continue
+            oside = (o.get("side") or "").lower()
+            if not oside:  # Schwab leg shape uses 'instruction' (BUY/SELL_SHORT…)
+                instr = (o.get("instruction") or "").lower()
+                oside = "buy" if instr.startswith("buy") else ("sell" if instr.startswith("sell") else "")
+            if oside == want:
+                logger.warning(
+                    f"duplicate_entry_blocked {symbol}: same-side ({oside}) order "
+                    f"already working (id={o.get('id', '?')}, "
+                    f"status={o.get('status', '?')}) — skipping {action} entry "
+                    f"this cycle to avoid a duplicate/oversized position."
+                )
+                return True
+
+        # In-flight bracket: BP reserved but no counted position yet (the
+        # open-orders list may lag the reservation, or a restart landed
+        # mid-flight). A reservation alongside a live position is a normal
+        # protective-stop encumbrance for a scale-in top-up — do not block that.
+        try:
+            qty, _side = self._get_existing_position_qty(symbol)
+        except Exception:
+            qty = 0
+        if qty == 0 and margin_ledger.symbol_encumbered(symbol):
+            logger.warning(
+                f"duplicate_entry_blocked {symbol}: active BP reservation with "
+                f"no counted position — an in-flight bracket exists; skipping "
+                f"{action} entry this cycle."
+            )
+            return True
+
+        return False
+
     # ── Entry Gate: Timing Check ──────────────────────────────
     @staticmethod
     def _is_valid_trading_time() -> bool:
@@ -2272,8 +2538,11 @@ class SwingTradingBot:
             logger.debug(f"{symbol}: BUY blocked — SPY not in bull regime.")
             return None
 
-        atr_val = TechnicalAnalysis.atr(df).iloc[-1]
         entry   = df["close"].iloc[-1]
+        # Bug-1 fix: never let a NaN/zero/near-zero 14d ATR collapse the stop
+        # onto the entry. robust_atr falls back to the 5d ATR, then a price
+        # floor, and logs the data state when the primary ATR is unusable.
+        atr_val = TechnicalAnalysis.robust_atr(df, entry)
 
         # Defensive: reject sub-$5 entries regardless of confluence score.
         if entry < MIN_PRICE:
@@ -2627,6 +2896,14 @@ class SwingTradingBot:
             logger.warning(f"macro biases unavailable - proceeding without: {e}")
             self._cycle_macro_biases = {}
 
+        # Score any retained standalone directional puts (promoted from a hedge
+        # after a stop / reversal exit) now that macro biases are loaded.
+        # Best-effort: logs each as a held directional position with P&L.
+        try:
+            self._score_standalone_puts()
+        except Exception as e:
+            logger.warning(f"_score_standalone_puts crashed (continuing): {e}")
+
         # Macro signal block + Claude decision layer (once per scan cycle)
         decider = trade_decider.ClaudeDecider()
         try:
@@ -2966,6 +3243,14 @@ class SwingTradingBot:
                     )
                     logger.warning(msg)
                     _log_position_monitor_warning(msg)
+                    continue
+
+                # ── Duplicate-entry preflight (Bug-2, 2026-06-10) ───────────
+                # Final check before any order leaves: a same-side order already
+                # working at the broker, or an in-flight BP reservation with no
+                # counted position, means we are about to stack a duplicate
+                # (JPM 102+102, BAC 3x, XOVR 2x). Skip this cycle.
+                if self._duplicate_entry_blocked(signal.symbol, signal.action):
                     continue
 
                 result = self.broker.place_bracket_order(
@@ -4663,27 +4948,43 @@ class SwingTradingBot:
         if getattr(pos, "order_id", ""):
             margin_ledger.release(pos.order_id)
 
-        # Release any open option hedges whose underlying matches the
-        # closed stock. Two-pass design (active_hedges.json sidecar +
-        # broker walk by OCC prefix) so neither stale in-memory state
-        # nor a missed sidecar write can strand a contract. Best-effort.
-        try:
-            self._release_hedges_for_underlying(symbol)
-        except Exception as e:
-            logger.warning(
-                f"HEDGE_RELEASE: post-close release for {symbol} raised: {e}"
-            )
+        # Hedge lifecycle (coordinator rule, 2026-06-10): disposition the
+        # protective put by exit reason. A stop / signal-reversal / macro-veto
+        # exit means the underlying went the WRONG way — the put was right and
+        # is now the standalone directional trade, so RETAIN (promote) it
+        # rather than releasing it. A take-profit / limit / max-hold exit
+        # means the thesis completed — CLOSE the now-orphaned hedge as before.
+        _disposition = _hedge_disposition_for_exit(exit_reason)
+        if _disposition == "retain":
+            try:
+                self._retain_hedge_as_standalone(symbol, exit_reason)
+            except Exception as e:
+                logger.warning(
+                    f"HEDGE_RETAIN: promotion for {symbol} raised: {e}"
+                )
+        else:
+            # Release any open option hedges whose underlying matches the
+            # closed stock. Two-pass design (active_hedges.json sidecar +
+            # broker walk by OCC prefix) so neither stale in-memory state
+            # nor a missed sidecar write can strand a contract. Best-effort.
+            try:
+                self._release_hedges_for_underlying(symbol)
+            except Exception as e:
+                logger.warning(
+                    f"HEDGE_RELEASE: post-close release for {symbol} raised: {e}"
+                )
 
-        # Fix C: completeness check. If active_hedges.json still has any
-        # entry for this underlying, something in the release path failed
-        # silently. Log CRITICAL and sweep all worthless options as a
-        # last-resort safety net.
-        try:
-            self._verify_hedge_release_complete(symbol)
-        except Exception as e:
-            logger.warning(
-                f"HEDGE_RELEASE: completeness check raised for {symbol}: {e}"
-            )
+            # Fix C: completeness check. If active_hedges.json still has any
+            # entry for this underlying, something in the release path failed
+            # silently. Log CRITICAL and sweep all worthless options as a
+            # last-resort safety net. (Retain path skips this — the entry is
+            # SUPPOSED to remain.)
+            try:
+                self._verify_hedge_release_complete(symbol)
+            except Exception as e:
+                logger.warning(
+                    f"HEDGE_RELEASE: completeness check raised for {symbol}: {e}"
+                )
 
         # Fix A (call site b): sweep any options that have already gone
         # to ~zero — runs after every close so a stranded contract on
@@ -5081,6 +5382,24 @@ class SwingTradingBot:
         if not option_legs:
             return 0
 
+        # Standalone directional puts (promoted from a hedge after a stop /
+        # reversal exit) intentionally have NO underlying equity — they are
+        # the trade now. They must NOT be swept as orphans. Read the sidecar
+        # once and skip any contract flagged standalone=True.
+        try:
+            _records = _read_active_hedges()
+            standalone_occs = {
+                str((r or {}).get("symbol", "")).upper()
+                for r in _records.values()
+                if isinstance(r, dict) and r.get("standalone") is True
+            }
+        except Exception as e:
+            logger.warning(
+                f"_release_orphaned_options: sidecar read failed "
+                f"(no standalone guard this pass): {e}"
+            )
+            standalone_occs = set()
+
         released = 0
         for op in option_legs:
             occ = (op.get("symbol") or "").upper()
@@ -5088,6 +5407,12 @@ class SwingTradingBot:
             if not m:
                 continue
             underlying = m.group(1)
+            if occ in standalone_occs:
+                logger.debug(
+                    f"_release_orphaned_options: {occ} is a retained standalone "
+                    f"directional put — not an orphan, skipping."
+                )
+                continue
             if underlying in equity_underlyings:
                 continue  # matched equity is still open — hedge stays.
             try:
@@ -5230,6 +5555,14 @@ class SwingTradingBot:
             can find it by underlying. Standalone puts with no underlying
             equity are directional positions and are left alone.
 
+        Standalone entries (``standalone=True``, promoted from a hedge after a
+        stop / reversal exit) are first-class here: the REMOVE pass keeps them
+        as long as the CONTRACT is still held — they do NOT require a matching
+        equity position to remain valid (the whole point is the equity is
+        gone). The ADD pass never re-adopts them as concentration hedges (the
+        ``underlying in after`` guard), and ``after = dict(before)`` preserves
+        the ``standalone`` flag across the refresh.
+
         Read-only broker calls. Best-effort: any error logs a warning and
         leaves the existing file untouched — it never raises and never blocks
         the scan cycle. Returns True only when the file was rewritten.
@@ -5310,6 +5643,7 @@ class SwingTradingBot:
                 "qty": live_put_qty.get(occ, 0),
                 "opened_at": datetime.now().astimezone().isoformat(),
                 "reason": "concentration_guard",
+                "standalone": False,
             }
             added.append((underlying, occ))
 
@@ -5334,6 +5668,168 @@ class SwingTradingBot:
                 f"{[f'{u}:{o}' for u, o in added]} (untracked live hedge)."
             )
         return True
+
+    # ── Hedge → Standalone Promotion (coordinator rule, 2026-06-10) ──
+    def _retain_hedge_as_standalone(self, symbol: str, exit_reason: str) -> bool:
+        """Promote the protective put for ``symbol`` to a standalone
+        directional position instead of releasing it.
+
+        Called from ``_close_position`` when the equity exit reason indicates
+        the underlying went the wrong direction (stop / signal-reversal /
+        macro-veto). The put was the correct directional bet and is now the
+        trade on its own.
+
+        Sidecar-first (``active_hedges.json`` recorded at placement), with a
+        broker-walk fallback: if a missed ``record_hedge`` write left the put
+        untracked, adopt the live long put directly so the startup orphan
+        sweep (``_release_orphaned_options``) does not close it on the next
+        restart. Best-effort; never raises. Returns True when a put was
+        promoted/adopted.
+        """
+        target = (symbol or "").upper()
+        if not target:
+            return False
+
+        promoted = False
+        try:
+            promoted = mark_hedge_standalone(target, promoted_from_reason=exit_reason)
+        except Exception as e:
+            logger.warning(
+                f"HEDGE_RETAIN: mark_hedge_standalone failed for {target}: {e}"
+            )
+
+        if not promoted:
+            # Sidecar missed it — try to adopt a live long put from the broker.
+            try:
+                promoted = self._adopt_broker_put_as_standalone(target, exit_reason)
+            except Exception as e:
+                logger.warning(
+                    f"HEDGE_RETAIN: broker-walk adopt failed for {target}: {e}"
+                )
+
+        if promoted:
+            logger.info(
+                f"HEDGE_RETAIN: {target} hedge promoted to standalone directional "
+                f"put (equity exited {exit_reason!r}); underlying was "
+                f"wrong-direction, the put is now the trade. NOT releasing."
+            )
+        else:
+            logger.info(
+                f"HEDGE_RETAIN: no protective put found to retain for {target} "
+                f"(exit_reason={exit_reason!r}) — nothing to promote."
+            )
+        return promoted
+
+    def _adopt_broker_put_as_standalone(self, target: str, exit_reason: str) -> bool:
+        """Record a live long put on ``target`` as a standalone entry when the
+        sidecar has no record for it. Returns True on success. Best-effort."""
+        try:
+            raw = self.broker.get_positions()
+        except Exception as e:
+            logger.warning(
+                f"HEDGE_RETAIN: get_positions failed adopting {target}: {e}"
+            )
+            return False
+
+        positions: list = []
+        if isinstance(raw, dict):
+            for sym, p in raw.items():
+                if isinstance(p, dict):
+                    positions.append({"symbol": sym, **p})
+        elif isinstance(raw, list):
+            positions = list(raw)
+
+        for bp in positions:
+            occ = (bp.get("symbol") or "").upper()
+            m = _OCC_PREFIX_RE.match(occ)
+            if not m or m.group(1) != target:
+                continue
+            if occ[len(m.group(1)) + 6] != "P":   # protective puts only
+                continue
+            try:
+                qty = int(float(bp.get("qty", 0) or 0))
+            except Exception:
+                qty = 0
+            if qty <= 0:
+                continue
+            record_hedge(target, occ, qty, reason="standalone_directional")
+            return mark_hedge_standalone(target, promoted_from_reason=exit_reason)
+        return False
+
+    # ── Standalone Put Scoring (each scan cycle) ──────────────
+    def _score_standalone_puts(self) -> list:
+        """Score every retained standalone put against current macro bias and
+        live P&L. Runs each scan cycle (after macro biases are loaded).
+
+        For each ``active_hedges.json`` entry flagged ``standalone=True`` we
+        read the live broker P&L, read the cached macro bias for the
+        underlying, compute a directional score (``score_standalone_put``), and
+        log it as a held directional position with P&L tracked. Returns the
+        list of per-put result dicts (for monitoring/tests). Best-effort;
+        never raises and never blocks the scan cycle.
+        """
+        results: list = []
+        try:
+            records = _read_active_hedges()
+        except Exception as e:
+            logger.warning(f"_score_standalone_puts: read failed: {e}")
+            return results
+
+        standalone = {
+            u: r for u, r in records.items()
+            if isinstance(r, dict) and r.get("standalone") is True
+        }
+        if not standalone:
+            return results
+
+        try:
+            raw = self.broker.get_positions()
+        except Exception as e:
+            logger.warning(
+                f"_score_standalone_puts: get_positions failed — scoring "
+                f"without live P&L: {e}"
+            )
+            raw = []
+
+        by_occ: dict = {}
+        if isinstance(raw, dict):
+            for sym, p in raw.items():
+                if isinstance(p, dict):
+                    by_occ[(sym or "").upper()] = {"symbol": sym, **p}
+        elif isinstance(raw, list):
+            for p in raw:
+                if isinstance(p, dict):
+                    by_occ[(p.get("symbol") or "").upper()] = p
+
+        biases = getattr(self, "_cycle_macro_biases", {}) or {}
+        for underlying, rec in standalone.items():
+            occ = (rec.get("symbol") or "").upper()
+            pos = by_occ.get(occ, {})
+            try:
+                plpc = float(pos.get("unrealized_plpc") or 0.0)
+            except Exception:
+                plpc = 0.0
+            try:
+                upl = float(pos.get("unrealized_pl") or 0.0)
+            except Exception:
+                upl = 0.0
+            bias = biases.get(underlying) or ""
+            score = score_standalone_put(bias, plpc)
+            logger.info(
+                f"STANDALONE_PUT {underlying} {occ}: macro_bias="
+                f"{bias or 'none'} unrealized_plpc={plpc:+.2%} "
+                f"pnl=${upl:+.2f} directional_score={score:+.2f}"
+            )
+            results.append({
+                "underlying":      underlying,
+                "symbol":          occ,
+                "qty":             rec.get("qty"),
+                "macro_bias":      bias,
+                "unrealized_plpc": plpc,
+                "unrealized_pl":   upl,
+                "score":           score,
+            })
+        return results
 
     # ── Options Hedge Helper ──────────────────────────────────
     def _place_hedge(self, symbol: str, action: str, shares: int, entry_price: float) -> bool:
