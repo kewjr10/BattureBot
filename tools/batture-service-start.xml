@@ -25,12 +25,13 @@
     <WakeToRun>false</WakeToRun>
     <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
   </Settings>
-  <Triggers />
-  <Actions Context="Author">
-    <Exec>
-      <Command>C:\Users\kewjr\BattureBot\tools\nssm.exe</Command>
-      <Arguments>start BattureBot-Main</Arguments>
-      <WorkingDirectory>C:\Users\kewjr\BattureBot</WorkingDirectory>
-    </Exec>
-  </Actions>
-</Task>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-06-10T09:28:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek>
+        <WeeksInterval>1</WeeksInterval>
+        <DaysOfWeek>
+          <Monday />
+          <Tuesday />
+          <Wednesday />
