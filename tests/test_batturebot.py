@@ -1562,39 +1562,81 @@ class TestEntryBlockedConcentrationAlert:
 
 
 # ===========================================================================
-# CONCENTRATION_EXEMPT — coordinator-approved cap-bypass list (2026-06-10)
+# CONCENTRATION_EXEMPT — one-time position-instance bypass (2026-06-10)
 # ===========================================================================
 
 class TestConcentrationExempt:
-    """Symbols in config.CONCENTRATION_EXEMPT bypass the CONCENTRATION_REJECT
-    guard. `_is_concentration_exempt` is the membership gate the entry loop
-    consults; it must be case-insensitive and safe on empty input."""
+    """A held position whose symbol is in data/concentration_exempt_positions.json
+    bypasses the CONCENTRATION_REJECT guard for the life of that instance, then
+    the flag is cleared when the position exits. No config/ticker-level rule."""
 
-    def test_member_is_exempt(self):
-        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", {"XOVR"}):
-            assert SwingTradingBot._is_concentration_exempt("XOVR") is True
+    def _set_store(self, tmp_path, mapping):
+        f = str(tmp_path / "concentration_exempt_positions.json")
+        with open(f, "w", encoding="utf-8") as fh:
+            json.dump(mapping, fh)
+        return f
 
-    def test_membership_is_case_insensitive(self):
-        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", {"XOVR"}):
-            assert SwingTradingBot._is_concentration_exempt("xovr") is True
+    def test_present_symbol_is_exempt(self, tmp_path):
+        f = self._set_store(tmp_path, {"XOVR": {"concentration_exempt": True}})
+        with patch.object(bot_mod, "_CONCENTRATION_EXEMPT_FILE", f):
+            assert bot_mod._position_concentration_exempt("XOVR") is True
 
-    def test_non_member_not_exempt(self):
-        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", {"XOVR"}):
-            assert SwingTradingBot._is_concentration_exempt("AAPL") is False
+    def test_membership_is_case_insensitive(self, tmp_path):
+        f = self._set_store(tmp_path, {"XOVR": {"concentration_exempt": True}})
+        with patch.object(bot_mod, "_CONCENTRATION_EXEMPT_FILE", f):
+            assert bot_mod._position_concentration_exempt("xovr") is True
 
-    def test_empty_list_exempts_nobody(self):
-        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", set()):
-            assert SwingTradingBot._is_concentration_exempt("XOVR") is False
+    def test_absent_symbol_not_exempt(self, tmp_path):
+        f = self._set_store(tmp_path, {"XOVR": {"concentration_exempt": True}})
+        with patch.object(bot_mod, "_CONCENTRATION_EXEMPT_FILE", f):
+            assert bot_mod._position_concentration_exempt("AAPL") is False
 
-    def test_empty_symbol_is_safe(self):
-        with patch.object(bot_mod, "CONCENTRATION_EXEMPT", {"XOVR"}):
-            assert SwingTradingBot._is_concentration_exempt("") is False
+    def test_explicit_false_is_not_exempt(self, tmp_path):
+        f = self._set_store(tmp_path, {"XOVR": {"concentration_exempt": False}})
+        with patch.object(bot_mod, "_CONCENTRATION_EXEMPT_FILE", f):
+            assert bot_mod._position_concentration_exempt("XOVR") is False
 
-    def test_module_constant_is_a_set_sourced_from_config(self):
-        # Built from config via getattr(default []) at import time; the test
-        # stub omits the attr, so the live value is an (empty) set here. What
-        # matters is the type/contract — the deployed config.py supplies XOVR.
-        assert isinstance(bot_mod.CONCENTRATION_EXEMPT, set)
+    def test_missing_file_exempts_nobody(self, tmp_path):
+        missing = str(tmp_path / "does_not_exist.json")
+        with patch.object(bot_mod, "_CONCENTRATION_EXEMPT_FILE", missing):
+            assert bot_mod._position_concentration_exempt("XOVR") is False
+
+    def test_empty_symbol_is_safe(self, tmp_path):
+        f = self._set_store(tmp_path, {"XOVR": {"concentration_exempt": True}})
+        with patch.object(bot_mod, "_CONCENTRATION_EXEMPT_FILE", f):
+            assert bot_mod._position_concentration_exempt("") is False
+
+    def test_revoke_removes_flag_so_future_entries_are_normal(self, tmp_path):
+        # The flag exits with the position: after revoke, the symbol is no longer
+        # exempt, so a future entry follows normal concentration rules.
+        f = self._set_store(tmp_path, {"XOVR": {"concentration_exempt": True},
+                                       "KEEP": {"concentration_exempt": True}})
+        with patch.object(bot_mod, "_CONCENTRATION_EXEMPT_FILE", f):
+            assert bot_mod._position_concentration_exempt("XOVR") is True
+            bot_mod._revoke_concentration_exempt("XOVR")
+            assert bot_mod._position_concentration_exempt("XOVR") is False
+            # other instances are untouched
+            assert bot_mod._position_concentration_exempt("KEEP") is True
+
+    def test_revoke_missing_symbol_is_noop(self, tmp_path):
+        f = self._set_store(tmp_path, {"XOVR": {"concentration_exempt": True}})
+        with patch.object(bot_mod, "_CONCENTRATION_EXEMPT_FILE", f):
+            bot_mod._revoke_concentration_exempt("NOPE")  # must not raise
+            assert bot_mod._position_concentration_exempt("XOVR") is True
+
+    def test_position_dataclass_carries_the_flag(self):
+        # The in-memory open_positions entry carries the flag per the design.
+        pos = bot_mod.Position(
+            symbol="XOVR", action="BUY", entry_price=20.0, stop_loss=18.75,
+            take_profit_partial=21.2, take_profit_full=22.4, position_size=100,
+            concentration_exempt=True,
+        )
+        assert pos.concentration_exempt is True
+        # default is False (un-exempt) when not set
+        assert bot_mod.Position(
+            symbol="AAPL", action="BUY", entry_price=200.0, stop_loss=190.0,
+            take_profit_partial=212.0, take_profit_full=224.0, position_size=10,
+        ).concentration_exempt is False
 
 
 # ===========================================================================

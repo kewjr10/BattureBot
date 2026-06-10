@@ -242,16 +242,6 @@ MIN_LOT_SHARES        = 100
 MIN_LOT_VALUE_PCT     = 0.01      # min un-hedged lot value = 1% of equity ...
 MIN_LOT_VALUE_USD     = 2_000.0   # ... or $2,000, whichever is greater
 
-# Coordinator-approved concentration-cap exemptions (config.CONCENTRATION_EXEMPT).
-# A symbol on this list bypasses the post-sizing CONCENTRATION_REJECT guard
-# entirely — it may enter a hedged round lot whose notional exceeds the 20% cap.
-# Sourced from config with a getattr default so the bot still runs when config
-# predates the flag; normalized to an uppercase set for O(1), case-insensitive
-# membership. A deliberate risk-control override — each bypass logs one INFO line.
-CONCENTRATION_EXEMPT = {
-    str(_s).upper() for _s in (getattr(config, "CONCENTRATION_EXEMPT", []) or [])
-}
-
 # Churn circuit-breaker: a SWING position should never be entered and flattened
 # repeatedly on the same symbol. The 300s cooldown caps re-entry at ~12/hr; this
 # is the harder backstop. If a symbol is entered CHURN_MAX_ENTRIES times within
@@ -307,12 +297,76 @@ class Position:
     order_id: str = ""           # Alpaca order ID used by _check_fills() to match fill events
     stop_order_id: str = ""      # Alpaca order ID of the active GTC stop leg (Fix 1)
     tp_order_id: str = ""        # Alpaca order ID of the active GTC take-profit leg (compliance scan)
+    concentration_exempt: bool = False  # one-time position-instance bypass of the concentration-cap reject
 
 
 # ─────────────────────────────────────────────
 # Trade log
 # ─────────────────────────────────────────────
 _TRADE_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "trade_log.jsonl")
+
+# ─────────────────────────────────────────────
+# Position-instance concentration exemptions
+# ─────────────────────────────────────────────
+# A ONE-TIME, per-position override (not a ticker- or config-level rule): a held
+# position whose symbol is present here bypasses the post-sizing
+# CONCENTRATION_REJECT guard for the life of THAT position instance. Persisted
+# under data/ (runtime state, gitignored) so it survives restarts; the entry is
+# removed by _revoke_concentration_exempt when the position exits (see
+# _close_position), so the flag exits with the position. A future entry of the
+# same symbol is subject to normal concentration rules once the prior instance
+# has exited. Shape: { "<SYMBOL>": { "concentration_exempt": true, ... } }.
+_CONCENTRATION_EXEMPT_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "data", "concentration_exempt_positions.json"
+)
+
+
+def _load_concentration_exempt_positions() -> dict:
+    """Return the position-instance exemption map (uppercase symbol -> entry).
+
+    Missing/corrupt file -> empty dict (no exemptions). Never raises.
+    """
+    try:
+        with open(_CONCENTRATION_EXEMPT_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _position_concentration_exempt(symbol: str) -> bool:
+    """True when *symbol* has an active position-instance concentration
+    exemption. Case-insensitive; safe on a missing/empty symbol. Presence of
+    the symbol grants the exemption unless its ``concentration_exempt`` value is
+    explicitly falsy.
+    """
+    if not symbol:
+        return False
+    entry = _load_concentration_exempt_positions().get(str(symbol).upper())
+    return bool(entry) and bool(entry.get("concentration_exempt", True))
+
+
+def _revoke_concentration_exempt(symbol: str) -> None:
+    """Drop *symbol*'s position-instance exemption (called when its position
+    exits, so the flag exits with the position). Best-effort; never raises.
+    """
+    if not symbol:
+        return
+    key = str(symbol).upper()
+    try:
+        data = _load_concentration_exempt_positions()
+        if key in data:
+            data.pop(key, None)
+            os.makedirs(os.path.dirname(_CONCENTRATION_EXEMPT_FILE), exist_ok=True)
+            with open(_CONCENTRATION_EXEMPT_FILE, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+            logger.info(
+                f"CONCENTRATION_EXEMPT: cleared {key} position-instance exemption "
+                f"on exit — future {key} entries follow normal concentration rules."
+            )
+    except Exception:
+        # Persistence must never break the exit path.
+        pass
 
 # ─────────────────────────────────────────────
 # Stop-trail / autopsy log paths (ASCII-only)
@@ -2568,6 +2622,7 @@ class SwingTradingBot:
                 fill_status="open",
                 stop_order_id=stop_order_id,
                 tp_order_id=tp_order_id,
+                concentration_exempt=_position_concentration_exempt(symbol),
             )
             hydrated.append(symbol)
 
@@ -2757,15 +2812,6 @@ class SwingTradingBot:
             return 0
         min_value = max(MIN_LOT_VALUE_PCT * equity, MIN_LOT_VALUE_USD)
         return max(1, int(min_value / price))
-
-    @staticmethod
-    def _is_concentration_exempt(symbol: str) -> bool:
-        """True when *symbol* is on the coordinator-approved
-        ``config.CONCENTRATION_EXEMPT`` list and may therefore bypass the
-        post-sizing CONCENTRATION_REJECT guard. Case-insensitive; safe on a
-        missing/empty symbol.
-        """
-        return bool(symbol) and str(symbol).upper() in CONCENTRATION_EXEMPT
 
     # ── Core Scan ────────────────────────────────────────────
     def scan_symbol(
@@ -3528,14 +3574,17 @@ class SwingTradingBot:
                         _rounded_notional > equity * CONCENTRATION_CAP_PCT
                         and self._min_lot_exceeds_cap(float(signal.entry_price), float(equity))
                     )
-                    if _busts_cap and self._is_concentration_exempt(signal.symbol):
-                        # Coordinator-approved override: symbols in
-                        # config.CONCENTRATION_EXEMPT skip the concentration-cap
-                        # reject entirely and are allowed to enter the hedged round
-                        # lot even though its notional exceeds the 20% cap.
+                    if _busts_cap and _position_concentration_exempt(signal.symbol):
+                        # One-time, position-instance override: this specific held
+                        # position carries a concentration_exempt flag (data/
+                        # concentration_exempt_positions.json), so it skips the
+                        # concentration-cap reject and enters the hedged round lot
+                        # even though its notional exceeds the 20% cap. The flag is
+                        # cleared when the position exits (_close_position); a future
+                        # entry of the same symbol follows normal concentration rules.
                         logger.info(
                             f"CONCENTRATION_EXEMPT: {signal.symbol} bypasses the "
-                            f"concentration-cap reject (config.CONCENTRATION_EXEMPT) — "
+                            f"concentration-cap reject (position-instance exemption) — "
                             f"entering {_rounded_qty} sh @ "
                             f"${float(signal.entry_price):,.2f} (notional "
                             f"${_rounded_notional:,.2f} > {CONCENTRATION_CAP_PCT:.0%} cap "
@@ -3667,6 +3716,7 @@ class SwingTradingBot:
                         fill_status="open" if is_confirmed else "pending_fill",
                         order_id=result.get("id", ""),
                         stop_order_id=_stop_order_id,
+                        concentration_exempt=_position_concentration_exempt(signal.symbol),
                     )
                     logger.info(
                         f"Position opened: {signal.symbol} {signal.action} "
@@ -5364,6 +5414,11 @@ class SwingTradingBot:
             )
 
         del self.open_positions[symbol]
+
+        # The flag exits with the position: drop any one-time position-instance
+        # concentration exemption so a future entry of this symbol follows normal
+        # concentration rules. No-op when the symbol was never exempt.
+        _revoke_concentration_exempt(symbol)
 
         # Portfolio daily loss circuit breaker (-5% of starting equity)
         if (
