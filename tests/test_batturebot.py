@@ -1408,6 +1408,158 @@ class TestConcentrationEntryFilter:
 
 
 # ===========================================================================
+# DOLLAR-BASED MINIMUM LOT (2026-06-10 JPM CONCENTRATION_REJECT autopsy)
+# ===========================================================================
+
+class TestDollarMinLot:
+    """Fix 1 — un-hedged entries size off a dollar floor, not a 100-share lot.
+
+    JPM (~$310) scored 10.0 yet sat blocked for two days: the fresh-entry
+    half-position used the *uncapped* risk size (full_shares // 2 = ~166 sh),
+    whose ~$51K notional tripped the >20%-cap hedge path, which then rounded to
+    a 100-share lot ($31K) and rejected it as exceeding the cap. The fix sizes
+    the un-hedged half off the cap-respecting target and floors it at a dollar
+    minimum lot = max(1% equity, $2,000), so JPM enters a small, cap-respecting
+    lot and never reaches the hedge/round-lot path.
+    """
+
+    # ── _dollar_min_lot_shares helper ───────────────────────────────────────
+    def test_dollar_floor_uses_2000_when_one_pct_is_smaller(self):
+        # 1% of $93,162 = $932 < $2,000 → floor is $2,000 → 6 sh @ $310.43.
+        assert SwingTradingBot._dollar_min_lot_shares(310.43, 93_162.53) == 6
+
+    def test_dollar_floor_uses_one_pct_when_larger(self):
+        # 1% of $300,000 = $3,000 > $2,000 → floor is $3,000 → 30 sh @ $100.
+        assert SwingTradingBot._dollar_min_lot_shares(100.0, 300_000.0) == 30
+
+    def test_dollar_floor_at_least_one_share(self):
+        # A name pricier than the whole floor still gets 1 share, never 0.
+        assert SwingTradingBot._dollar_min_lot_shares(5_000.0, 93_162.0) == 1
+
+    def test_dollar_floor_nonpositive_inputs_return_zero(self):
+        assert SwingTradingBot._dollar_min_lot_shares(0.0, 93_162.0) == 0
+        assert SwingTradingBot._dollar_min_lot_shares(310.0, 0.0) == 0
+        assert SwingTradingBot._dollar_min_lot_shares(-1.0, 93_162.0) == 0
+
+    # ── scan_symbol sizing integration ──────────────────────────────────────
+    @staticmethod
+    def _priced_df(last_close: float):
+        df = _make_trending_df()
+        scale = last_close / float(df["close"].iloc[-1])
+        for col in ("open", "high", "low", "close"):
+            df[col] = df[col] * scale
+        return df
+
+    def _scan_sized(self, symbol, last_close, equity, full_shares, high_iv):
+        """Drive scan_symbol with a fixed risk-size (full_shares) and a known
+        high-IV verdict, returning the produced TradeSignal."""
+        b = _make_bot_with_sim_broker()
+        b.api.get_market_data.return_value = self._priced_df(last_close)
+        calc_return = {
+            "stop_loss": round(last_close * 0.95, 2),
+            "partial_tp": round(last_close * 1.06, 2),
+            "full_tp": round(last_close * 1.12, 2),
+            "position_size": full_shares,
+            "risk_reward": 2.4,
+            "stop_dist_pct": 5.0,
+            "risk_pct": 0.025,
+        }
+        with patch.object(bot_mod.SignalScorer, "score_trending",
+                          return_value=(10.0, "BUY", ["EMA bullish alignment"])), \
+             patch.object(bot_mod.RegimeDetector, "detect", return_value="TRENDING"), \
+             patch.object(bot_mod.EarningsChecker, "is_near_earnings", return_value=False), \
+             patch.object(bot_mod.TradeCalculator, "calculate", return_value=calc_return), \
+             patch.object(SwingTradingBot, "_is_high_iv", return_value=high_iv), \
+             patch.object(SwingTradingBot, "_get_existing_position_qty",
+                          return_value=(0, None)), \
+             patch("contrarian_monitor.contrarian_threshold_bump", return_value=0.0), \
+             patch("execution_score.execution_threshold_bump", return_value=0.0):
+            return b.scan_symbol(symbol, equity=equity, spy_bull=True)
+
+    def test_jpm_enters_capped_unhedged_lot(self):
+        # JPM $310.43 on $93,162.53: uncapped risk size 332 sh, NOT high-IV.
+        #   notional_cap_shares = int(0.20*93162.53/310.43) = 60
+        #   target_total        = min(332, 60) = 60
+        #   initial             = min(60, max(60//2=30, dollar_floor=6)) = 30
+        sig = self._scan_sized("JPM", 310.43, 93_162.53, full_shares=332, high_iv=False)
+        assert sig is not None, "JPM must no longer be rejected"
+        assert sig.position_size == 30
+        # Scale-in tops up to the cap-respecting target (60), never past it.
+        assert sig.half_shares == 30
+        # The initial leg stays under the 20% cap, so it never trips the hedge
+        # path that produced the old CONCENTRATION_REJECT.
+        assert sig.position_size * sig.entry_price <= 0.20 * 93_162.53
+
+    def test_high_iv_name_keeps_uncapped_half_for_round_lot_path(self):
+        # A high-IV name is unchanged: initial = full_shares // 2, so the
+        # entry-loop round-lot guard still does the 100-share quantization.
+        sig = self._scan_sized("NVDA", 140.0, 93_162.53, full_shares=200, high_iv=True)
+        assert sig is not None
+        assert sig.position_size == 100
+        assert sig.half_shares == 100
+
+    def test_dollar_floor_binds_on_small_account(self):
+        # equity $16,000, $300 name (values chosen off integer boundaries so the
+        # _priced_df sub-cent drift can't flip an int()):
+        #   notional_cap_shares = int(0.20*16000/300) = int(10.67) = 10
+        #   target_total        = min(50, 10) = 10, half_of_target = 5
+        #   dollar_floor        = max(160, 2000)/300 = int(6.67) = 6  → floor wins
+        #   initial             = min(10, max(5, 6)) = 6
+        sig = self._scan_sized("PRICEY", 300.0, 16_000.0, full_shares=50, high_iv=False)
+        assert sig is not None
+        assert sig.position_size == 6      # dollar floor (6) lifted it above the half (5)
+        assert sig.half_shares == 4        # tops up to the cap target (10)
+
+
+# ===========================================================================
+# SURFACE CONCENTRATION_REJECT ALERTS (2026-06-10)
+# ===========================================================================
+
+class TestEntryBlockedConcentrationAlert:
+    """Fix 2 — a CONCENTRATION_REJECT on a signal scored >= the entry threshold
+    is broadcast to alerts.log (tag ENTRY_BLOCKED_CONCENTRATION) so Dispatch
+    sees it immediately rather than discovering it days later."""
+
+    def setup_method(self):
+        bot_mod.notifier.send_alert.reset_mock()
+
+    def test_alert_fires_for_high_score_block(self):
+        bot_mod._alert_entry_blocked_concentration(
+            "HIIV", 9.4, "CONCENTRATION_REJECT: HIIV minimum lot exceeds cap.",
+            MIN_SCORE_TREND,
+        )
+        bot_mod.notifier.send_alert.assert_called_once()
+        args, _kwargs = bot_mod.notifier.send_alert.call_args
+        msg, level = args[0], args[1]
+        assert "ENTRY_BLOCKED_CONCENTRATION" in msg
+        assert "HIIV" in msg
+        assert "score=9.4" in msg
+        assert "CONCENTRATION_REJECT" in msg  # reason carried through
+        assert level == "WARNING"
+
+    def test_no_alert_below_threshold(self):
+        bot_mod._alert_entry_blocked_concentration(
+            "LOWS", 6.0, "CONCENTRATION_REJECT: LOWS minimum lot exceeds cap.",
+            MIN_SCORE_TREND,
+        )
+        bot_mod.notifier.send_alert.assert_not_called()
+
+    def test_alert_at_exact_threshold_fires(self):
+        bot_mod._alert_entry_blocked_concentration(
+            "EDGE", MIN_SCORE_TREND, "reason", MIN_SCORE_TREND,
+        )
+        bot_mod.notifier.send_alert.assert_called_once()
+
+    def test_alert_never_raises(self):
+        # A notifier blow-up must never propagate into the trade loop.
+        with patch.object(bot_mod.notifier, "send_alert",
+                          side_effect=RuntimeError("slack down")):
+            bot_mod._alert_entry_blocked_concentration(
+                "BOOM", 10.0, "reason", MIN_SCORE_TREND,
+            )  # must not raise
+
+
+# ===========================================================================
 # BUG 1 — Conviction / threshold_tie exit fully removed
 # ===========================================================================
 
@@ -1786,3 +1938,95 @@ class TestEscalateCandidatesBatch:
             last_msg = params['messages'][-1]
             assert last_msg['role'] == 'assistant'
             assert last_msg['content'] == '{'
+
+
+# ---------------------------------------------------------------------------
+# HEDGE TENOR SELECTION (HIGH IV -> 60-90 DTE protective put)
+# ---------------------------------------------------------------------------
+class TestHedgeTenorSelection:
+    """Hedge-tenor selection (XOVR/AAPL lesson, 2026-06-09).
+
+    NORMAL-IV positions keep the nearest-monthly (~30 DTE) protective put.
+    HIGH-IV positions (30-day realized vol > 60% annualized OR IV rank > 75)
+    must use a 60-90 DTE put so theta on a high-IV name does not burn out
+    when the stock trends away from the strike.
+
+    The expiry-window math is a pure (static) helper so it can be tested
+    without a broker, mirroring TestConcentrationEntryFilter."""
+
+    _TODAY = date(2026, 6, 9)  # a Tuesday; deterministic anchor
+
+    # ── third-Friday helper ─────────────────────────────────────────────────
+    def test_third_friday_on_or_after_returns_a_friday(self):
+        tf = SwingTradingBot._third_friday_on_or_after(date(2026, 6, 9))
+        assert tf.weekday() == 4                      # Friday
+        assert tf == date(2026, 6, 19)                # June 2026 third Friday
+
+    def test_third_friday_rolls_to_next_month_when_past(self):
+        # June third Friday is the 19th; asking on the 20th rolls to July.
+        tf = SwingTradingBot._third_friday_on_or_after(date(2026, 6, 20))
+        assert tf == date(2026, 7, 17)
+
+    # ── NORMAL-IV window (unchanged behavior) ────────────────────────────────
+    def test_normal_iv_window_is_near_month(self):
+        target, lo, hi = SwingTradingBot._hedge_expiry_window(self._TODAY, False)
+        # ~30 DTE third Friday (July 17, 2026 == 38 DTE) with the historical
+        # [-14d, +21d] search window.
+        assert target == "2026-07-17"
+        assert lo == "2026-07-03"
+        assert hi == "2026-08-07"
+
+    # ── HIGH-IV window (60-90 DTE) ───────────────────────────────────────────
+    def test_high_iv_window_is_60_to_90_dte(self):
+        target, lo, hi = SwingTradingBot._hedge_expiry_window(self._TODAY, True)
+        # Search window clamped to [today+60, today+90].
+        assert lo == "2026-08-08"
+        assert hi == "2026-09-07"
+        # Target expiry is the monthly third Friday inside [60, 90] DTE,
+        # closest to 75 DTE: Aug 21, 2026 == 73 DTE.
+        assert target == "2026-08-21"
+        target_dte = (date.fromisoformat(target) - self._TODAY).days
+        assert 60 <= target_dte <= 90
+
+    def test_high_iv_target_always_within_60_90_across_anchors(self):
+        # Property check across a year of anchor dates: the high-IV target
+        # expiry never lands outside [60, 90] DTE.
+        d = date(2026, 1, 1)
+        for _ in range(366):
+            target, lo, hi = SwingTradingBot._hedge_expiry_window(d, True)
+            dte = (date.fromisoformat(target) - d).days
+            assert 60 <= dte <= 90, f"anchor {d} -> target {target} ({dte} DTE)"
+            d += timedelta(days=1)
+
+    # ── high-IV classifier ───────────────────────────────────────────────────
+    def test_is_high_iv_true_on_high_realized_vol(self):
+        b = SwingTradingBot.__new__(SwingTradingBot)
+        with patch.object(SwingTradingBot, "_realized_vol_30d", return_value=0.72):
+            assert b._is_high_iv("XOVR") is True
+
+    def test_is_high_iv_true_on_high_iv_rank(self):
+        b = SwingTradingBot.__new__(SwingTradingBot)
+        fake_broker = MagicMock()
+        fake_broker.get_iv_rank.return_value = 88.0
+        b._iv_broker = fake_broker
+        with patch.object(SwingTradingBot, "_realized_vol_30d", return_value=0.30):
+            assert b._is_high_iv("AAPL") is True
+
+    def test_is_high_iv_false_on_normal_inputs(self):
+        b = SwingTradingBot.__new__(SwingTradingBot)
+        fake_broker = MagicMock()
+        fake_broker.get_iv_rank.return_value = 50.0
+        b._iv_broker = fake_broker
+        with patch.object(SwingTradingBot, "_realized_vol_30d", return_value=0.30):
+            assert b._is_high_iv("KO") is False
+
+    def test_is_high_iv_defaults_high_on_data_failure(self):
+        # Realized-vol None + IV-rank lookup raising -> treat as HIGH IV
+        # (conservative: data unavailable means assume hedge required,
+        # not assume safe.  A network failure must never silently skip a hedge.)
+        b = SwingTradingBot.__new__(SwingTradingBot)
+        fake_broker = MagicMock()
+        fake_broker.get_iv_rank.side_effect = RuntimeError("yf down")
+        b._iv_broker = fake_broker
+        with patch.object(SwingTradingBot, "_realized_vol_30d", return_value=None):
+            assert b._is_high_iv("ZZZZ") is True

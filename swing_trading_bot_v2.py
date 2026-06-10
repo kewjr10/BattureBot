@@ -110,6 +110,31 @@ def _log_night_queue_pending_review(tag: str, message: str) -> None:
     except Exception:
         # Logging must never break the trade loop.
         pass
+
+
+def _alert_entry_blocked_concentration(
+    symbol: str, score: float, reason: str, threshold: float
+) -> None:
+    """Surface a CONCENTRATION_REJECT on a high-conviction signal to alerts.log.
+
+    When the concentration guard blocks a signal whose confluence score is at or
+    above the entry threshold, broadcast a WARNING-level alert (tag
+    ``ENTRY_BLOCKED_CONCENTRATION``) so Dispatch sees the block immediately
+    rather than discovering it days later (2026-06-10 JPM: scored 10.0 yet sat
+    blocked for two days with no alert). No-op for sub-threshold scores so the
+    channel only carries blocks that were genuinely tradeable on score.
+    """
+    try:
+        if float(score) < float(threshold):
+            return
+        notifier.send_alert(
+            f"ENTRY_BLOCKED_CONCENTRATION: {symbol} score={float(score):.1f} "
+            f"blocked — {reason}",
+            "WARNING",
+        )
+    except Exception:
+        # Alerting must never break the trade loop.
+        pass
 # ── Broker selection ──────────────────────────────────────────────────────────
 # Controlled by config.BROKER_MODE.  Options:
 #   "BACKTEST"     → SimBroker       (in-memory, no network — for backtests only)
@@ -195,6 +220,20 @@ MIN_PRICE         = 5.0     # defensive: reject penny / sub-$5 entries (aligns w
 # guard. Keep these as the only place the cap/lot are defined.
 CONCENTRATION_CAP_PCT = 0.20
 MIN_LOT_SHARES        = 100
+
+# Dollar-based minimum lot for UNHEDGED entries. The 100-share MIN_LOT_SHARES
+# above is the smallest tradeable unit only for HEDGED positions, because one
+# protective put hedges exactly 100 shares — it is an option-contract
+# constraint, not a sizing floor. For un-hedged names that constraint does not
+# apply, so forcing a 100-share lot needlessly blocked high-priced tickers:
+# JPM (~$310) needs $31K for 100 shares, which busts the 20% cap on a ~$93K
+# account, so JPM scored 10.0 yet sat blocked for two days (2026-06-10 autopsy).
+# Un-hedged entries instead size off a DOLLAR floor — the initial lot is worth
+# at least max(MIN_LOT_VALUE_PCT * equity, MIN_LOT_VALUE_USD) at the current
+# price — and are still capped at CONCENTRATION_CAP_PCT of equity. This keeps
+# risk-based sizing in control while letting high-priced names enter small.
+MIN_LOT_VALUE_PCT     = 0.01      # min un-hedged lot value = 1% of equity ...
+MIN_LOT_VALUE_USD     = 2_000.0   # ... or $2,000, whichever is greater
 
 # Churn circuit-breaker: a SWING position should never be entered and flattened
 # repeatedly on the same symbol. The 300s cooldown caps re-entry at ~12/hr; this
@@ -2519,6 +2558,23 @@ class SwingTradingBot:
             return False
         return MIN_LOT_SHARES * price > CONCENTRATION_CAP_PCT * equity
 
+    @staticmethod
+    def _dollar_min_lot_shares(price: float, equity: float) -> int:
+        """Smallest un-hedged entry lot, in whole shares, worth at least
+        ``max(MIN_LOT_VALUE_PCT * equity, MIN_LOT_VALUE_USD)`` at *price*.
+
+        Replaces the implicit 100-share minimum for names that do not require a
+        hedge, so high-priced tickers (JPM ~$310) enter a small, cap-respecting
+        lot instead of being forced to a 100-share lot that busts the 20%
+        concentration cap. Returns at least 1 share for any positive price;
+        returns 0 for a non-positive price/equity so a bad read never invents a
+        position out of thin air.
+        """
+        if price <= 0 or equity <= 0:
+            return 0
+        min_value = max(MIN_LOT_VALUE_PCT * equity, MIN_LOT_VALUE_USD)
+        return max(1, int(min_value / price))
+
     # ── Core Scan ────────────────────────────────────────────
     def scan_symbol(
         self,
@@ -2668,16 +2724,40 @@ class SwingTradingBot:
         if existing_qty > 0:
             # Top up to the full risk-sized target; no further scale-in needed.
             initial = target_total - existing_qty
+            scale_in_shares = initial  # unused once scale_in_done is True
             scale_in_done_flag = True
             logger.info(
                 f"ADD to existing {symbol} {existing_side}: +{initial}sh "
                 f"(existing {existing_qty}sh, total will be {existing_qty + initial}sh, "
                 f"target {target_total}sh)"
             )
-        else:
+        elif self._is_high_iv(symbol):
+            # Hedged lane: a high-IV name must carry a protective put, and one
+            # put hedges exactly 100 shares, so the position trades in 100-share
+            # lots. Size exactly as before — the entry-loop round-lot guard does
+            # the 100-lot quantization and the min-1-contract / unhedgeable
+            # rejection. (Left unchanged so the hedged path cannot regress.)
             initial = max(1, full_shares // 2)
+            scale_in_shares = initial
             scale_in_done_flag = False
-            logger.info(f"OPEN {symbol} {direction}: {initial}sh (half-position)")
+            logger.info(f"OPEN {symbol} {direction}: {initial}sh (half-position, hedged lane)")
+        else:
+            # Un-hedged lane: half of the cap-respecting target, floored at the
+            # DOLLAR minimum lot (max(1% equity, $2,000) in shares) and capped at
+            # the 20% target. High-priced names (JPM ~$310) enter a small lot
+            # under the cap instead of being forced to a 100-share lot that busts
+            # it (2026-06-10 JPM CONCENTRATION_REJECT autopsy). The half-position
+            # comes off target_total, not the uncapped risk size, so the initial
+            # leg can never exceed the cap and trip the hedge/round-lot path.
+            _dollar_min_lot = self._dollar_min_lot_shares(entry, equity)
+            _half_of_target = max(1, target_total // 2)
+            initial = min(target_total, max(_half_of_target, _dollar_min_lot))
+            scale_in_shares = max(0, target_total - initial)
+            scale_in_done_flag = False
+            logger.info(
+                f"OPEN {symbol} {direction}: {initial}sh (half-position; "
+                f"target {target_total}sh, dollar-floor {_dollar_min_lot}sh)"
+            )
 
         # 21-day realized volatility — used for risk-adjusted ranking (not for entry gate)
         _daily_rets = df["close"].pct_change().dropna()
@@ -2700,7 +2780,7 @@ class SwingTradingBot:
             signals_triggered=signals,
             atr=round(atr_val, 4),
             risk_reward=levels["risk_reward"],
-            half_shares=initial,
+            half_shares=scale_in_shares,
             realized_vol=round(_vol_21d, 4),
             risk_adj_score=_risk_adj_score,
             scale_in_done=scale_in_done_flag,
@@ -3257,6 +3337,11 @@ class SwingTradingBot:
                         )
                         logger.warning(_msg)
                         _log_position_monitor_warning(_msg)
+                        # Surface high-conviction blocks to alerts.log so Dispatch
+                        # sees them immediately instead of days later.
+                        _alert_entry_blocked_concentration(
+                            signal.symbol, signal.confluence_score, _msg, MIN_SCORE_TREND
+                        )
                         continue
                     if _rounded_qty != int(signal.position_size):
                         logger.info(
