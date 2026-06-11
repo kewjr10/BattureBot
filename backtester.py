@@ -602,7 +602,7 @@ def _close_trade(t: Trade, dt: date, price: float, reason: str,
             gross = -prem
         else:
             underlying_pct = price / t.entry_price - 1
-            gross = max(-prem, MOON_LEVERAGE * underlying_pct * prem)
+            gross = max(-prem, min(5.0 * prem, MOON_LEVERAGE * underlying_pct * prem))   # C-041/C-046: cap time-exit gain at 5x premium
     elif t.layer == "WHEEL":
         # t.entry_price = CSP strike; t.score = total premium collected (repurposed field)
         # t.position_dollar = notional committed (underlying value of shares covered)
@@ -1025,7 +1025,7 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                 if score < MOON_SCORE_MIN + e_bump + c_bump:
                     continue
 
-                prem = equity * MOON_ALLOC
+                prem = starting_capital * MOON_ALLOC   # C-041/C-046: fixed premium anchored to starting capital (non-compounding)
                 if allocated + prem > equity * MAX_EQUITY_USE:
                     continue
                 if ts not in ts_idx.get(sym, {}):
@@ -1104,6 +1104,7 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                 )
                 open_trades[sym] = t
                 allocated  += notional
+                equity     -= notional   # C-023: reserve CSP collateral (matches equity += t.position_dollar at close)
                 wheel_open += 1
 
         # ── SWING entries (regular + dividend capture) ─────────────────────────
