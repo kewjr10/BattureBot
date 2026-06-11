@@ -136,9 +136,10 @@ EARNINGS BLACKOUT — MANDATORY RULE:
 
   TIME-BOXED CATALYSTS: Dated, expiring catalysts (AI-complex score credits,
   ADP/NFP event updates, single-name conviction windows, post-earnings resets)
-  are supplied per-cycle in the user message under "CURRENT CATALYSTS." Apply
-  any that are active for the current session; ignore expired ones. They live
-  there, not here, so this protocol stays cache-stable as catalysts rotate.
+  are supplied in a separate "CURRENT CATALYSTS" section of the system context.
+  Apply any that are active for the current session; ignore expired ones. They
+  live in their own cache block, not here, so this protocol stays cache-stable
+  as catalysts rotate.
 
 For reddit_trading_sentiment: treat wsb_extreme_bullish=true as a contrarian
 bearish signal (retail euphoria precedes reversals). Use top_tickers to
@@ -397,10 +398,11 @@ parse failure. Emit only the JSON object — nothing else.
 # CURRENT_CATALYSTS — time-boxed, frequently-edited catalysts (KAIZEN-005)
 # ─────────────────────────────────────────────────────────────────────────────
 # These are dated, expiring events whose wording changes almost every session.
-# They are deliberately kept OUT of SYSTEM_PROMPT (which is sent with
-# cache_control=ephemeral) so that editing a catalyst does NOT bust the prompt
-# cache. They are injected into the per-cycle user message instead. Edit freely;
-# prune expired entries. Keep SYSTEM_PROMPT static.
+# They are kept OUT of SYSTEM_PROMPT and sent as their OWN cache_control block
+# (see ClaudeDecider._cached_system) so editing a catalyst re-writes only the
+# small catalyst delta — the SYSTEM_PROMPT block before it stays a cache READ —
+# while still being cached instead of paid as full-price input on every cycle.
+# Edit freely; prune expired entries. Keep SYSTEM_PROMPT static.
 CURRENT_CATALYSTS = """\
   COMPUTEX 2026 AI CATALYST (applies June 3-4 sessions only):
   Nvidia CEO Jensen Huang delivered a COMPUTEX 2026 keynote on June 2 announcing Vera CPUs
@@ -610,13 +612,28 @@ class ClaudeDecider:
         cache READ. A 1-hour TTL keeps the static prefix warm across the trading
         session — one write per ~hour of activity, reads on every cycle between.
         ``type`` stays ``ephemeral``; only the TTL window changes.
+
+        Two cache breakpoints:
+          [0] base_system (SYSTEM_PROMPT) — frozen protocol; never changes at runtime.
+          [1] CURRENT_CATALYSTS — time-boxed, edited ~daily. Sent as its OWN cache
+              block so rotating a catalyst re-writes only the small catalyst delta
+              (block [0] stays a cache READ), while keeping catalysts OUT of the
+              per-cycle user turn where they were full-price input on every cycle.
         """
         return [
             {
                 "type": "text",
                 "text": base_system,
                 "cache_control": {"type": "ephemeral", "ttl": SYSTEM_CACHE_TTL},
-            }
+            },
+            {
+                "type": "text",
+                "text": (
+                    "CURRENT CATALYSTS (time-boxed; apply only those active for the "
+                    "current session, then disregard):\n" + CURRENT_CATALYSTS
+                ),
+                "cache_control": {"type": "ephemeral", "ttl": SYSTEM_CACHE_TTL},
+            },
         ]
 
     def _call_claude(
@@ -715,12 +732,12 @@ class ClaudeDecider:
         # to count + sample, and serialize compact (no indent whitespace). Together
         # these cut signal-block token burn 25-40% with no loss of decision signal.
         summarized_block = self._summarize_signal_block(signal_block)
+        # CURRENT CATALYSTS now live in the cached system context (see
+        # _cached_system); only the volatile signal block goes in the user turn.
         user_message = (
             "Analyse the following signal block and apply the 6-step macro protocol. "
             "Return ONLY the JSON decision block -- your entire response must be parseable "
             "by json.loads() with no preamble, no markdown fences, and no trailing prose.\n\n"
-            "CURRENT CATALYSTS (time-boxed; apply only those active for the current "
-            f"session, then disregard):\n{CURRENT_CATALYSTS}\n\n"
             f"SIGNAL BLOCK:\n{json.dumps(summarized_block, separators=(',', ':'), default=str)}"
         )
 
@@ -738,24 +755,21 @@ class ClaudeDecider:
                         f"raw={raw[:300]!r}"
                     )
 
-            # Retry once with an even stricter system prompt addition.
+            # Retry once with stricter emphasis. Keep SYSTEM_PROMPT byte-identical
+            # so the retry reuses the warm prompt cache — the extra strictness goes
+            # in the (uncached) user turn instead of being appended to the system
+            # prompt, which would force a full cache rewrite on every retry.
             if decision is None:
-                stricter_system = (
-                    SYSTEM_PROMPT
-                    + "\n\n"
-                    + "CRITICAL: Your response MUST be raw JSON only. Begin your response "
-                    + "with { and end with }. Any text before or after the JSON will cause "
-                    + "a system failure and waste money."
-                )
                 stricter_user = (
                     "OUTPUT JSON ONLY. Your previous response was not valid JSON. "
                     "Respond with a single JSON object and NOTHING else - no prose, no "
                     "markdown fences, no opener like 'Looking at...'. The first character "
-                    "of your response must be { and the last must be }.\n\n"
+                    "of your response MUST be { and the last MUST be }. Any text before or "
+                    "after the JSON will cause a parse failure and waste money.\n\n"
                     + user_message
                 )
                 retry_raw = self._call_claude(
-                    stricter_user, stricter_system, prefill="{", high_conviction=high_conviction
+                    stricter_user, SYSTEM_PROMPT, prefill="{", high_conviction=high_conviction
                 )
                 if retry_raw:
                     decision = self._parse_decision(retry_raw)
@@ -823,8 +837,7 @@ class ClaudeDecider:
             '"macro_conviction": <1-10 float>, '
             '"rationale": "<one sentence combining macro thesis + technical expectation>", '
             '"primary_risk": "<one sentence on what invalidates the thesis>" }\n\n'
-            "CURRENT CATALYSTS (time-boxed; apply only those active for the "
-            f"current session, then disregard):\n{CURRENT_CATALYSTS}\n\n"
+            # CURRENT CATALYSTS now live in the cached system context (_cached_system).
             "FIRST-PASS CANDIDATE:\n"
             f"{json.dumps(candidate, separators=(',', ':'), default=str)}\n\n"
             "SIGNAL BLOCK:\n"
