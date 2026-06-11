@@ -1788,18 +1788,70 @@ _CONFLICT_ALERT_KW = [
 ]
 
 
-def _fetch_wsb_public_directional() -> dict:
+# C-007: directional-sentiment subreddit set. WSB stays on hot+new (highest-volume
+# retail equity flow); the forex / futures / algo subs use hot only and are tagged so
+# downstream scoring can weight them differently from the WSB firehose.
+# (subreddit_label, endpoint_url)
+_DIRECTIONAL_SUBREDDIT_ENDPOINTS = (
+    ("wallstreetbets", "https://www.reddit.com/r/wallstreetbets/hot.json"),
+    ("wallstreetbets", "https://www.reddit.com/r/wallstreetbets/new.json"),
+    ("ForexStrategy",  "https://www.reddit.com/r/ForexStrategy/hot.json"),
+    ("Forex",          "https://www.reddit.com/r/Forex/hot.json"),
+    ("FuturesTrading", "https://www.reddit.com/r/FuturesTrading/hot.json"),
+    ("algotrading",    "https://www.reddit.com/r/algotrading/hot.json"),
+)
+
+
+def _score_reddit_post(d: dict, subreddit: str) -> tuple:
     """
-    Pull r/wallstreetbets hot + new posts via Reddit's public .json endpoint.
-    No OAuth credentials required — same transport as fetch_reddit_conflict_signals(),
-    which is proven working in production. Replaces the dead Tradestie API.
+    Classify a single Reddit post-data dict against _BULLISH_KW / _BEARISH_KW.
+
+    Returns (post_dict, sentiment) where post_dict carries the standard keys
+    (title, score, comments, tickers, sentiment, subreddit). Shared by the
+    subreddit fetch and the user-feed fetch so scoring stays identical.
+    """
+    title = d.get("title", "")
+    flair = (d.get("link_flair_text") or "").lower()
+    lower = title.lower() + " " + flair
+
+    bull_hits = sum(1 for kw in _BULLISH_KW if kw in lower)
+    bear_hits = sum(1 for kw in _BEARISH_KW if kw in lower)
+
+    if bull_hits > bear_hits:
+        sentiment = "bullish"
+    elif bear_hits > bull_hits:
+        sentiment = "bearish"
+    else:
+        sentiment = "neutral"
+
+    post = {
+        "title":     title,
+        "score":     d.get("score", 0),
+        "comments":  d.get("num_comments", 0),
+        "tickers":   _TICKER_RE.findall(title),
+        "sentiment": sentiment,
+        "subreddit": subreddit,
+    }
+    return post, sentiment
+
+
+def _fetch_reddit_trading_directional() -> dict:
+    """
+    Pull directional trading posts via Reddit's public .json endpoints across the
+    trading subreddit set (_DIRECTIONAL_SUBREDDIT_ENDPOINTS): r/wallstreetbets
+    (hot + new) plus r/ForexStrategy, r/Forex, r/FuturesTrading, r/algotrading
+    (hot only). No OAuth credentials required — same transport as
+    fetch_reddit_conflict_signals(), which is proven working in production.
+    Replaces the dead Tradestie API (C-006) and broadens equity-only coverage to
+    forex/futures/algo flow (C-007).
 
     Applies _BULLISH_KW / _BEARISH_KW keyword analysis on each post title + flair
-    to classify posts as bullish / bearish / neutral.
+    to classify posts as bullish / bearish / neutral. Every post is tagged with its
+    source `subreddit` so downstream scoring can weight subs differently.
 
     Returns:
         {
-            "posts":         list of {title, score, comments, tickers, sentiment},
+            "posts":         list of {title, score, comments, tickers, sentiment, subreddit},
             "bullish_count": int,
             "bearish_count": int,
             "total":         int,
@@ -1810,10 +1862,7 @@ def _fetch_wsb_public_directional() -> dict:
     bullish_count = 0
     bearish_count = 0
 
-    for endpoint in (
-        "https://www.reddit.com/r/wallstreetbets/hot.json",
-        "https://www.reddit.com/r/wallstreetbets/new.json",
-    ):
+    for subreddit, endpoint in _DIRECTIONAL_SUBREDDIT_ENDPOINTS:
         try:
             resp = requests.get(
                 endpoint,
@@ -1826,31 +1875,12 @@ def _fetch_wsb_public_directional() -> dict:
                 continue
             children = resp.json().get("data", {}).get("children", [])
             for child in children:
-                d = child.get("data", {})
-                title = d.get("title", "")
-                flair = (d.get("link_flair_text") or "").lower()
-                lower = title.lower() + " " + flair
-
-                bull_hits = sum(1 for kw in _BULLISH_KW if kw in lower)
-                bear_hits = sum(1 for kw in _BEARISH_KW if kw in lower)
-
-                if bull_hits > bear_hits:
-                    sentiment = "bullish"
+                post, sentiment = _score_reddit_post(child.get("data", {}), subreddit)
+                if sentiment == "bullish":
                     bullish_count += 1
-                elif bear_hits > bull_hits:
-                    sentiment = "bearish"
+                elif sentiment == "bearish":
                     bearish_count += 1
-                else:
-                    sentiment = "neutral"
-
-                tickers = _TICKER_RE.findall(title)
-                posts_out.append({
-                    "title":     title,
-                    "score":     d.get("score", 0),
-                    "comments":  d.get("num_comments", 0),
-                    "tickers":   tickers,
-                    "sentiment": sentiment,
-                })
+                posts_out.append(post)
             time.sleep(1)
         except Exception as e:
             logger.warning(f"Reddit public .json fetch error ({endpoint}): {e}")
@@ -1862,6 +1892,43 @@ def _fetch_wsb_public_directional() -> dict:
         "total":         len(posts_out),
         "source":        "reddit_public",
     }
+
+
+def _fetch_user_trading_signals(username: str) -> list:
+    """
+    Pull a Reddit user's recent submissions via the public
+    user/{username}/submitted.json endpoint (limit=25, no OAuth) and score each
+    post directionally, identical to the subreddit fetch (_score_reddit_post).
+
+    Used to track high-signal individual posters (e.g. u/frankzforexflips) whose
+    flips are not surfaced by the subreddit hot/new firehose.
+
+    Returns:
+        list of {title, score, comments, tickers, sentiment, subreddit, username}
+        where subreddit is "u/{username}". Returns [] on any error / non-200.
+    """
+    posts_out: list = []
+    url = f"https://www.reddit.com/user/{username}/submitted.json"
+    label = f"u/{username}"
+    try:
+        resp = requests.get(
+            url,
+            headers=_REDDIT_HEADERS,
+            params={"limit": 25},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            logger.warning(f"Reddit user feed {label}: HTTP {resp.status_code}")
+            return posts_out
+        children = resp.json().get("data", {}).get("children", [])
+        for child in children:
+            post, _ = _score_reddit_post(child.get("data", {}), label)
+            post["username"] = username
+            posts_out.append(post)
+    except Exception as e:
+        logger.warning(f"Reddit user feed fetch error ({label}): {e}")
+
+    return posts_out
 
 
 def fetch_reddit_trading_sentiment() -> dict:
@@ -1901,7 +1968,7 @@ def fetch_reddit_trading_sentiment() -> dict:
     # Keyword scoring via _BULLISH_KW / _BEARISH_KW (already defined in this module).
     _wsb_error: Optional[str] = None
     try:
-        wsb_data = _fetch_wsb_public_directional()
+        wsb_data = _fetch_reddit_trading_directional()
         wsb_posts = wsb_data["posts"]
         wsb_bullish = wsb_data["bullish_count"]
         wsb_total = wsb_data["total"]
@@ -1921,7 +1988,23 @@ def fetch_reddit_trading_sentiment() -> dict:
             _wsb_error = "Reddit public .json returned 0 posts"
     except Exception as e:
         _wsb_error = str(e)[:120]
-        logger.warning(f"Reddit WSB public directional fetch error: {e}")
+        logger.warning(f"Reddit trading directional fetch error: {e}")
+
+    # ── Source 1b: individual high-signal poster feed (C-007) ──────────────
+    # u/frankzforexflips publishes directional forex flips that the subreddit
+    # hot/new firehose does not surface. Merge into the same sentiment/ticker
+    # aggregates and let the user feed count toward directional availability.
+    try:
+        user_posts = _fetch_user_trading_signals("frankzforexflips")
+        for post in user_posts:
+            result["sentiment_summary"][post["sentiment"]] += 1
+            for ticker in post.get("tickers", []):
+                ticker_mentions[ticker] = ticker_mentions.get(ticker, 0) + post.get("score", 0)
+        result["subreddits"]["u_frankzforexflips"] = user_posts
+        if user_posts:
+            result["directional_sentiment_available"] = True
+    except Exception as e:
+        logger.warning(f"Reddit user feed (frankzforexflips) fetch error: {e}")
 
     # Surface directional-sentiment health on the SignalHealth dashboard.
     # directional_sentiment_available is the source of truth.
@@ -3715,4 +3798,55 @@ def get_signal_block(symbols: list) -> dict:
         f"{len(eca.get('earnings_in_3_days', []))} earnings blackout tickers, "
         f"{len(results.get('google_trends', []))} Google Trends spikes, "
         f"fragrance={frg.get('signal', 'NEUTRAL')}, "
-        f"reddit_sentiment
+        f"reddit_sentiment_posts={len((results.get('reddit_signals') or {}).get('trend', {}).get('posts', []))}, "
+        f"{len(si.get('flagged', []))} short-interest flags, "
+        f"{len(ar.get('flagged', []))} analyst-revision flags, "
+        f"credit_regime={cr.get('regime', 'NEUTRAL')}, "
+        f"{len(ivr.get('flagged', []))} IV-rank flags, "
+        f"fed_tone={fed.get('net_tone', 'NEUTRAL')}, "
+        f"{len(pm)} prediction-market signals, "
+        f"{len(kb)} Kpler blog signals, "
+        f"{len(ci.get('insider_signals', []))} CrowdIntel insider signals "
+        f"({'active' if ci.get('insider_signals') or ci.get('market_movers') or ci.get('top_edge_wallets') else 'standby'})"
+    )
+    signal_block = {
+        "timestamp":                datetime.utcnow().isoformat() + "Z",
+        "risk_score":               risk_score,
+        "symbols":                  symbols,
+        "geopolitical_events":      all_events,
+        "aviation_anomalies":       results.get("adsb", []),
+        "maritime_anomalies":       results.get("ais", []),
+        "satellite_intelligence":   results.get("satellite", {}),
+        "infrastructure_alerts":    results.get("infrastructure", {}),
+        "news_sentiment":           results.get("news", {}),
+        "gps_jamming_zones":        results.get("gps_jamming", []),
+        "acled_conflicts":          results.get("acled_conflicts", []),
+        "eia_energy":               results.get("eia_energy", {}),
+        "fred_indicators":          results.get("fred_indicators", {}),
+        "cloudflare_outages":       results.get("cloudflare_outages", []),
+        "reddit_trading_sentiment": rt,
+        "reddit_conflict_signals":  rc,
+        "unusual_options_flow":     ofl,
+        "earnings_calendar":        eca,
+        "google_trends":            results.get("google_trends", []),
+        "fragrance_trend":          frg,
+        "reddit_sentiment":         results.get("reddit_signals", {"trend": {}, "top_symbol_scans": {}, "subreddits_covered": []}),
+        "short_interest":           si,
+        "analyst_ratings":          ar,
+        "credit_regime":            cr,
+        "iv_rank":                  ivr,
+        "fed_communications":       fed,
+        "prediction_markets":       pm,
+        "crowdintel_insider_signals":   ci.get("insider_signals", []),
+        "crowdintel_market_movers":     ci.get("market_movers", {}),
+        "crowdintel_top_edge_wallets":  ci.get("top_edge_wallets", []),
+        "kpler_blog_signals":           kb,
+    }
+
+    # Shared signal cache -- macro_sentinel is the single fetcher; all other
+    # agents (swing, hold, moonshot, wheel) read from this file instead of
+    # re-fetching upstream APIs. Cache lifetime is whatever cadence the
+    # macro agent runs at (currently ~5 min during market hours).
+    _write_signal_cache(signal_block)
+
+    return signal_block

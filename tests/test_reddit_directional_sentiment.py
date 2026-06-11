@@ -53,13 +53,15 @@ def test_bullish_posts_classified_correctly():
     posts = [
         {"title": "NVDA calls printing — moon time, yolo!", "score": 500},
         {"title": "Bought the dip on AAPL, feeling bullish"},
-        {"title": "GME short squeeze incoming"},
+        # NOTE: avoid "short squeeze" here — "short" is a _BEARISH_KW and "squeeze"
+        # a _BULLISH_KW, so it scores as a keyword tie (neutral), not bullish.
+        {"title": "GME gamma squeeze breakout incoming"},
     ]
     mock_resp = _make_reddit_response(posts)
     # hot returns posts; new returns empty to keep it simple
     mock_empty = _make_reddit_response([])
     with patch("requests.get", side_effect=[mock_resp, mock_empty]):
-        result = ms._fetch_wsb_public_directional()
+        result = ms._fetch_reddit_trading_directional()
 
     assert result["total"] == 3
     assert result["bullish_count"] == 3
@@ -76,7 +78,7 @@ def test_bearish_posts_classified_correctly():
     mock_resp = _make_reddit_response(posts)
     mock_empty = _make_reddit_response([])
     with patch("requests.get", side_effect=[mock_resp, mock_empty]):
-        result = ms._fetch_wsb_public_directional()
+        result = ms._fetch_reddit_trading_directional()
 
     assert result["bearish_count"] == 2
     assert result["bullish_count"] == 0
@@ -91,7 +93,7 @@ def test_neutral_posts_when_no_keywords():
     mock_resp = _make_reddit_response(posts)
     mock_empty = _make_reddit_response([])
     with patch("requests.get", side_effect=[mock_resp, mock_empty]):
-        result = ms._fetch_wsb_public_directional()
+        result = ms._fetch_reddit_trading_directional()
 
     assert result["total"] == 2
     assert result["bullish_count"] == 0
@@ -104,7 +106,7 @@ def test_ticker_extraction():
     mock_resp = _make_reddit_response(posts)
     mock_empty = _make_reddit_response([])
     with patch("requests.get", side_effect=[mock_resp, mock_empty]):
-        result = ms._fetch_wsb_public_directional()
+        result = ms._fetch_reddit_trading_directional()
 
     assert result["total"] == 1
     tickers = result["posts"][0]["tickers"]
@@ -117,7 +119,7 @@ def test_http_error_returns_empty():
     mock_err = MagicMock()
     mock_err.status_code = 503
     with patch("requests.get", return_value=mock_err):
-        result = ms._fetch_wsb_public_directional()
+        result = ms._fetch_reddit_trading_directional()
 
     assert result["total"] == 0
     assert result["bullish_count"] == 0
@@ -128,7 +130,7 @@ def test_network_exception_returns_empty():
     """Connection error on both endpoints returns empty, does not raise."""
     import requests as req
     with patch("requests.get", side_effect=req.exceptions.ConnectionError("proxy blocked")):
-        result = ms._fetch_wsb_public_directional()
+        result = ms._fetch_reddit_trading_directional()
 
     assert result["total"] == 0
     assert result["source"] == "reddit_public"
@@ -150,7 +152,7 @@ def test_flair_contributes_to_sentiment():
     mock.json.return_value = payload
     mock_empty = _make_reddit_response([])
     with patch("requests.get", side_effect=[mock, mock_empty]):
-        result = ms._fetch_wsb_public_directional()
+        result = ms._fetch_reddit_trading_directional()
 
     assert result["bullish_count"] == 1
 
@@ -279,3 +281,95 @@ def test_no_tradestie_url_called(tmp_path, monkeypatch):
     assert not any("tradestie" in u for u in called_urls), (
         f"Tradestie URL unexpectedly called: {called_urls}"
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tests: C-007 — expanded subreddit tagging + u/frankzforexflips user feed
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_user_feed_scores_tags_and_extracts():
+    """_fetch_user_trading_signals scores, tags u/{username}, and extracts tickers."""
+    posts = [
+        {"title": "$AAPL long setup — bullish breakout, buy"},
+        {"title": "$TSLA short — bearish, sell the rip"},
+        {"title": "Weekend chart review thread"},
+    ]
+    mock_resp = _make_reddit_response(posts)
+    with patch("requests.get", return_value=mock_resp):
+        out = ms._fetch_user_trading_signals("frankzforexflips")
+
+    assert len(out) == 3
+    # Every post carries the user handle as subreddit + the raw username.
+    assert all(p["subreddit"] == "u/frankzforexflips" for p in out)
+    assert all(p["username"] == "frankzforexflips" for p in out)
+    assert [p["sentiment"] for p in out] == ["bullish", "bearish", "neutral"]
+    assert "AAPL" in out[0]["tickers"]
+    assert "TSLA" in out[1]["tickers"]
+
+
+def test_user_feed_http_error_returns_empty():
+    """Non-200 from the user endpoint returns [] and does not raise."""
+    mock_err = MagicMock()
+    mock_err.status_code = 404
+    with patch("requests.get", return_value=mock_err):
+        out = ms._fetch_user_trading_signals("frankzforexflips")
+    assert out == []
+
+
+def test_user_feed_network_exception_returns_empty():
+    """Connection error on the user endpoint returns [], does not raise."""
+    import requests as req
+    with patch("requests.get", side_effect=req.exceptions.ConnectionError("blocked")):
+        out = ms._fetch_user_trading_signals("frankzforexflips")
+    assert out == []
+
+
+def test_subreddit_tagging_on_directional_fetch():
+    """Every post from the directional fetch carries its source subreddit label."""
+    # Endpoint order: wsb hot, wsb new, ForexStrategy, Forex, FuturesTrading, algotrading
+    mock_wsb = _make_reddit_response([{"title": "yolo calls moon"}])
+    mock_forex = _make_reddit_response([{"title": "GBP bullish breakout, buy"}])
+    mock_empty = _make_reddit_response([])
+    with patch("requests.get", side_effect=[
+        mock_wsb, mock_empty, mock_forex, mock_empty, mock_empty, mock_empty,
+    ]):
+        result = ms._fetch_reddit_trading_directional()
+
+    assert result["total"] == 2
+    assert all("subreddit" in p for p in result["posts"])
+    subs = {p["subreddit"] for p in result["posts"]}
+    assert "wallstreetbets" in subs
+    assert "ForexStrategy" in subs
+
+
+def test_user_feed_merged_into_trading_sentiment(tmp_path, monkeypatch):
+    """u/frankzforexflips posts merge into subreddits, sentiment_summary, and tickers."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+
+    mock_empty = _make_reddit_response([])
+    mock_user = _make_reddit_response(
+        [{"title": "$AAPL bullish breakout — buy calls", "score": 300}]
+    )
+    mock_ape = MagicMock()
+    mock_ape.status_code = 200
+    mock_ape.json.return_value = {"results": []}
+
+    def route(url, **kwargs):
+        if "/user/frankzforexflips/" in url:
+            return mock_user
+        if "apewisdom" in url:
+            return mock_ape
+        return mock_empty  # all subreddit endpoints empty
+
+    with patch("requests.get", side_effect=route):
+        result = ms.fetch_reddit_trading_sentiment()
+
+    assert "u_frankzforexflips" in result["subreddits"]
+    user_posts = result["subreddits"]["u_frankzforexflips"]
+    assert len(user_posts) == 1
+    assert user_posts[0]["username"] == "frankzforexflips"
+    assert result["sentiment_summary"]["bullish"] >= 1
+    assert "AAPL" in result["top_tickers"]
+    # User feed alone supplies directional data when subreddits are dark.
+    assert result["directional_sentiment_available"] is True
