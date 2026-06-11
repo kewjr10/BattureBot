@@ -1197,15 +1197,36 @@ def fetch_military_departure_surges() -> list:
 def fetch_ais_anomalies() -> list:
     """
     Pull vessel positions from AISstream.io WebSocket API at strategic chokepoints.
+
+    Tanker-aware upgrade (MAC-AIS-002, 2026-06-11):
+      - Subscribes to ShipStaticData in addition to PositionReport to classify vessel types.
+      - Persists MMSI→ship_type map across sessions (data/ais_vessel_types.json).
+      - Tracks tanker count per chokepoint with rolling 72-scan (~6h) baseline.
+      - Fires GEO_TANKER_DIVERSION when tanker count drops >35% below baseline:
+        tanker operators divert BEFORE public announcements — this is the leading
+        signal for crude supply disruption / Hormuz or Bab el-Mandeb closure risk.
+
+    Tanker detection: IMO ship type 80–89 (crude oil, product, chemical, gas, LNG).
+    A dark AIS feed (no key, no connection) returns DATA_UNAVAILABLE sentinel, not
+    empty list, so the scorer can distinguish "feed dark" from "no vessels flagged" (C-003).
+
     AISstream.io is WebSocket-only: wss://stream.aisstream.io/v0/stream
     Requires AIS_API_KEY in config.py.
     Cache: data/ais_cache.json, 10-minute TTL.
-
-    On any source-unavailable condition (no key, missing client lib, DNS/connection
-    failure) returns a DATA_UNAVAILABLE sentinel rather than [] so the scorer can
-    distinguish "feed dark" from "no vessels flagged" (C-003).
     """
-    CACHE_PATH = "data/ais_cache.json"
+    CACHE_PATH        = "data/ais_cache.json"
+    TYPE_CACHE_PATH   = "data/ais_vessel_types.json"
+    TANKER_BL_PATH    = "data/ais_tanker_baseline.json"
+    TANKER_SHIP_TYPES = set(range(80, 90))   # IMO: crude, product, chemical, gas, LNG tankers
+    AVOIDANCE_THRESH  = 0.35                 # 35% below baseline = diversion alert
+    # Per-chokepoint static floor (tankers per 15s scan window) used before history builds
+    STATIC_TANKER_BL  = {
+        "Strait of Hormuz": 4,
+        "Bab el-Mandeb":    2,
+        "Suez Canal":       2,
+        "Taiwan Strait":    1,
+    }
+
     cached = _load_cache(CACHE_PATH, 600)
     if cached is not None:
         return cached
@@ -1225,6 +1246,20 @@ def fetch_ais_anomalies() -> list:
         logger.warning("websocket-client not installed - pip install websocket-client")
         return _ais_unavailable("websocket_client_missing")
 
+    # ── Load persistent vessel-type cache (MMSI → ship_type int) ─────────────
+    try:
+        with open(TYPE_CACHE_PATH) as f:
+            vessel_types: dict = json.load(f)
+    except Exception:
+        vessel_types = {}
+
+    # ── Load tanker rolling baseline ──────────────────────────────────────────
+    try:
+        with open(TANKER_BL_PATH) as f:
+            tanker_bl: dict = json.load(f)
+    except Exception:
+        tanker_bl = {}
+
     # Build bounding boxes from all chokepoints in one subscription
     bounding_boxes = [
         [[bounds["lat"][0], bounds["lon"][0]], [bounds["lat"][1], bounds["lon"][1]]]
@@ -1233,6 +1268,7 @@ def fetch_ais_anomalies() -> list:
 
     flagged = []
     seen_mmsi: set = set()
+    tanker_counts: dict = {cp: 0 for cp in _CHOKEPOINTS}
 
     try:
         ws = _ws_lib.create_connection(
@@ -1242,12 +1278,12 @@ def fetch_ais_anomalies() -> list:
         ws.send(json.dumps({
             "APIKey":             AIS_API_KEY,
             "BoundingBoxes":      bounding_boxes,
-            "FilterMessageTypes": ["PositionReport"],
+            "FilterMessageTypes": ["PositionReport", "ShipStaticData"],
         }))
 
-        # Collect for up to 12 seconds then close
+        # Collect for 15 seconds (extra 3s vs. v1 to capture ShipStaticData messages)
         ws.settimeout(3)
-        deadline = time.time() + 12
+        deadline = time.time() + 15
         while time.time() < deadline:
             try:
                 raw = ws.recv()
@@ -1258,16 +1294,27 @@ def fetch_ais_anomalies() -> list:
             except Exception:
                 continue
 
-            if data.get("MessageType") != "PositionReport":
+            msg_type = data.get("MessageType")
+            meta     = data.get("MetaData", {})
+            mmsi     = meta.get("MMSI")
+            if not mmsi:
                 continue
 
-            meta = data.get("MetaData", {})
-            pos  = data.get("Message", {}).get("PositionReport", {})
-            mmsi = meta.get("MMSI")
-            if not mmsi or mmsi in seen_mmsi:
+            # ── ShipStaticData: update vessel-type cache ───────────────────
+            if msg_type == "ShipStaticData":
+                ssd       = data.get("Message", {}).get("ShipStaticData", {})
+                ship_type = ssd.get("Type")
+                if ship_type is not None:
+                    vessel_types[str(mmsi)] = int(ship_type)
+                continue
+
+            if msg_type != "PositionReport":
+                continue
+            if mmsi in seen_mmsi:
                 continue
             seen_mmsi.add(mmsi)
 
+            pos   = data.get("Message", {}).get("PositionReport", {})
             lat   = pos.get("Latitude")
             lon   = pos.get("Longitude")
             speed = pos.get("Sog", 0)
@@ -1281,10 +1328,18 @@ def fetch_ais_anomalies() -> list:
                     chokepoint_name = cp
                     break
 
+            ship_type_id = vessel_types.get(str(mmsi))
+            is_tanker    = (ship_type_id is not None
+                            and int(ship_type_id) in TANKER_SHIP_TYPES)
+
+            if is_tanker and chokepoint_name in tanker_counts:
+                tanker_counts[chokepoint_name] += 1
+
             flagged.append({
                 "mmsi":         mmsi,
                 "name":         meta.get("ShipName", "Unknown").strip(),
-                "type":         "Unknown",
+                "type":         ship_type_id,
+                "is_tanker":    is_tanker,
                 "lat":          lat,
                 "lon":          lon,
                 "chokepoint":   chokepoint_name,
@@ -1310,8 +1365,70 @@ def fetch_ais_anomalies() -> list:
             pass
         return _ais_unavailable(reason)
 
+    # ── Persist updated vessel-type cache ─────────────────────────────────────
+    try:
+        with open(TYPE_CACHE_PATH, "w") as f:
+            json.dump(vessel_types, f)
+    except Exception as e:
+        logger.warning(f"AIS: failed to write vessel type cache: {e}")
+
+    # ── Update tanker baseline and check for avoidance events ─────────────────
+    now_ts = datetime.utcnow().isoformat()
+    diversion_count = 0
+    for cp, count in tanker_counts.items():
+        history: list = tanker_bl.get(cp, [])
+        history.append({"ts": now_ts, "count": count})
+        tanker_bl[cp] = history[-288:]   # ~24h at 5-min scan cycles
+
+        if len(history) >= 6:
+            rolling_mean = sum(h["count"] for h in history[-72:]) / min(len(history), 72)
+            floor        = STATIC_TANKER_BL.get(cp, 1)
+            effective_bl = max(floor, rolling_mean)
+            avoidance    = 1.0 - (count / effective_bl) if effective_bl > 0 else 0.0
+
+            if avoidance >= AVOIDANCE_THRESH and effective_bl >= floor:
+                cp_bounds = _CHOKEPOINTS[cp]
+                mid_lat   = (cp_bounds["lat"][0] + cp_bounds["lat"][1]) / 2
+                mid_lon   = (cp_bounds["lon"][0] + cp_bounds["lon"][1]) / 2
+                event = {
+                    "event_type":    "GEO_TANKER_DIVERSION",
+                    "chokepoint":    cp,
+                    "tanker_count":  count,
+                    "baseline_mean": round(rolling_mean, 1),
+                    "avoidance_pct": round(avoidance * 100, 1),
+                    "threshold_pct": AVOIDANCE_THRESH * 100,
+                    "region":        _classify_region(mid_lat, mid_lon),
+                    "interpretation": (
+                        f"Tanker traffic through {cp} is {avoidance*100:.0f}% below "
+                        f"rolling baseline ({count} vs {rolling_mean:.1f} expected). "
+                        f"Operators routing around chokepoint — leading indicator of "
+                        f"crude supply disruption. Cape of Good Hope re-route adds "
+                        f"~14 days transit time."
+                    ),
+                    "timestamp": now_ts,
+                    "source":    "aisstream.io",
+                }
+                flagged.append(event)
+                diversion_count += 1
+                logger.warning(
+                    f"AIS GEO_TANKER_DIVERSION [{cp}]: {count} tankers vs "
+                    f"baseline {rolling_mean:.1f} ({avoidance*100:.0f}% below) — "
+                    f"CRUDE SUPPLY DISRUPTION RISK"
+                )
+
+    # Persist tanker baseline
+    try:
+        with open(TANKER_BL_PATH, "w") as f:
+            json.dump(tanker_bl, f)
+    except Exception as e:
+        logger.warning(f"AIS: failed to write tanker baseline: {e}")
+
+    total_tankers = sum(tanker_counts.values())
     _save_cache(CACHE_PATH, flagged)
-    logger.info(f"AIS: {len(flagged)} vessels flagged at chokepoints")
+    logger.info(
+        f"AIS: {len(flagged)} vessels at chokepoints ({total_tankers} tankers classified); "
+        f"{diversion_count} tanker diversion events"
+    )
     try:
         import signal_health as _sh
         _sh.update_signal_health("ais", "ok")
@@ -3956,114 +4073,3 @@ def get_signal_block(symbols: list) -> dict:
         "crowdintel": {"insider_signals": [], "market_movers": {}, "top_edge_wallets": []},
         "kpler_blog": [],
     }
-
-    results: dict = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(fetchers)) as executor:
-        future_map = {executor.submit(fn): key for key, fn in fetchers.items()}
-        done, _ = concurrent.futures.wait(future_map.keys(), timeout=90)
-        for future in future_map:
-            key = future_map[future]
-            if future in done:
-                try:
-                    results[key] = future.result()
-                except Exception as e:
-                    logger.warning(f"Signal block - {key} result error: {e}")
-                    results[key] = _empty_defaults.get(key, [])
-            else:
-                logger.warning(f"Signal block - {key} timed out")
-                results[key] = _empty_defaults.get(key, [])
-
-    all_events = []
-    for src in ("gdelt", "firms", "reddit", "edgar"):
-        for ev in results.get(src, []):
-            all_events.append({
-                "source":      ev.source,
-                "description": ev.description,
-                "score":       ev.score,
-                "region":      ev.region,
-                "sectors":     ev.sectors,
-                "opportunity": ev.opportunity,
-            })
-
-    # MAC-E009: compute risk_score here so futures_layer (and any other caller
-    # of get_signal_block) receives the correct macro overlay instead of zero.
-    risk_score = _compute_risk_score(all_events)
-
-    rt  = results.get("reddit_trading", {})
-    rc  = results.get("reddit_conflict", [])
-    ofl = results.get("options_flow", {})
-    eca = results.get("earnings_calendar", {})
-    frg = results.get("fragrance_trend", dict(_FRAGRANCE_NEUTRAL_RESULT))
-    si  = results.get("short_interest", {})
-    ar  = results.get("analyst_ratings", {})
-    cr  = results.get("credit_regime", {})
-    ivr = results.get("iv_rank", {})
-    fed = results.get("fed_communications", {})
-    pm  = results.get("prediction_markets", {})
-    ci  = results.get("crowdintel", {}) or {}
-    kb  = results.get("kpler_blog", []) or []
-    logger.info(
-        f"Signal block assembled: {len(all_events)} macro events, "
-        f"{len(results.get('adsb', []))} ADS-B, "
-        f"{len(results.get('ais', []))} AIS vessels, "
-        f"{len(results.get('gps_jamming', []))} GPS jamming zones, "
-        f"{len(results.get('cloudflare_outages', []))} Cloudflare anomalies, "
-        f"{len(rt.get('top_tickers', {}))} Reddit tickers, "
-        f"{len(rc)} Reddit conflict flags, "
-        f"{len(ofl.get('unusual_activity', []))} unusual options contracts, "
-        f"{len(eca.get('earnings_in_3_days', []))} earnings blackout tickers, "
-        f"{len(results.get('google_trends', []))} Google Trends spikes, "
-        f"fragrance={frg.get('signal', 'NEUTRAL')}, "
-        f"reddit_sentiment_posts={len((results.get('reddit_signals') or {}).get('trend', {}).get('posts', []))}, "
-        f"{len(si.get('flagged', []))} short-interest flags, "
-        f"{len(ar.get('flagged', []))} analyst-revision flags, "
-        f"credit_regime={cr.get('regime', 'NEUTRAL')}, "
-        f"{len(ivr.get('flagged', []))} IV-rank flags, "
-        f"fed_tone={fed.get('net_tone', 'NEUTRAL')}, "
-        f"{len(pm)} prediction-market signals, "
-        f"{len(kb)} Kpler blog signals, "
-        f"{len(ci.get('insider_signals', []))} CrowdIntel insider signals "
-        f"({'active' if ci.get('insider_signals') or ci.get('market_movers') or ci.get('top_edge_wallets') else 'standby'})"
-    )
-    signal_block = {
-        "timestamp":                datetime.utcnow().isoformat() + "Z",
-        "risk_score":               risk_score,
-        "symbols":                  symbols,
-        "geopolitical_events":      all_events,
-        "aviation_anomalies":       results.get("adsb", []),
-        "military_base_surges":     results.get("adsb_surge", []),
-        "maritime_anomalies":       results.get("ais", []),
-        "satellite_intelligence":   results.get("satellite", {}),
-        "infrastructure_alerts":    results.get("infrastructure", {}),
-        "news_sentiment":           results.get("news", {}),
-        "gps_jamming_zones":        results.get("gps_jamming", []),
-        "acled_conflicts":          results.get("acled_conflicts", []),
-        "eia_energy":               results.get("eia_energy", {}),
-        "fred_indicators":          results.get("fred_indicators", {}),
-        "cloudflare_outages":       results.get("cloudflare_outages", []),
-        "reddit_trading_sentiment": rt,
-        "reddit_conflict_signals":  rc,
-        "unusual_options_flow":     ofl,
-        "earnings_calendar":        eca,
-        "google_trends":            results.get("google_trends", []),
-        "fragrance_trend":          frg,
-        "reddit_sentiment":         results.get("reddit_signals", {"trend": {}, "top_symbol_scans": {}, "subreddits_covered": []}),
-        "short_interest":           si,
-        "analyst_ratings":          ar,
-        "credit_regime":            cr,
-        "iv_rank":                  ivr,
-        "fed_communications":       fed,
-        "prediction_markets":       pm,
-        "crowdintel_insider_signals":   ci.get("insider_signals", []),
-        "crowdintel_market_movers":     ci.get("market_movers", {}),
-        "crowdintel_top_edge_wallets":  ci.get("top_edge_wallets", []),
-        "kpler_blog_signals":           kb,
-    }
-
-    # Shared signal cache -- macro_sentinel is the single fetcher; all other
-    # agents (swing, hold, moonshot, wheel) read from this file instead of
-    # re-fetching upstream APIs. Cache lifetime is whatever cadence the
-    # macro agent runs at (currently ~5 min during market hours).
-    _write_signal_cache(signal_block)
-
-    return signal_block
