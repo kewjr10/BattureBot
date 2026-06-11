@@ -1826,6 +1826,7 @@ def fetch_reddit_trading_sentiment() -> dict:
     ticker_mentions: dict = {}
 
     # ── Source 1: Tradestie ──────────────────────────────────────────────
+    _tradestie_error = None
     try:
         resp = requests.get(
             "https://api.tradestie.com/v1/apps/reddit",
@@ -1865,8 +1866,28 @@ def fetch_reddit_trading_sentiment() -> dict:
                 result["directional_sentiment_available"] = True
             if total_count > 0 and bullish_count / total_count >= 0.7:
                 result["wsb_extreme_bullish"] = True
+            if total_count == 0:
+                _tradestie_error = "HTTP 200 but no directional rows"
+        else:
+            _tradestie_error = f"HTTP {resp.status_code}"
     except Exception as e:
+        _tradestie_error = str(e)[:120]
         logger.warning(f"Tradestie fetch error: {e}")
+
+    # C-004: surface Tradestie (the sole bull/bear directional source) health so a
+    # dark source is visible on the SignalHealth dashboard, not just in logs. The
+    # directional_sentiment_available flag (set above) is the source of truth.
+    try:
+        import signal_health as _sh
+        if result["directional_sentiment_available"]:
+            _sh.update_signal_health("reddit_directional", "ok")
+        else:
+            _sh.update_signal_health(
+                "reddit_directional", "error",
+                _tradestie_error or "Tradestie returned no directional data (source dark)",
+            )
+    except Exception:
+        pass
 
     # ── Source 2: ApeWisdom ──────────────────────────────────────────────
     try:

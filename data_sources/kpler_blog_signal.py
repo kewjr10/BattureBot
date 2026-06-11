@@ -133,18 +133,16 @@ _DATE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Matches /blog/{slug} or /resources/blog/{slug} — kpler.com migrated blog URLs
-# to /resources/blog/ in 2026; keep both patterns for backward compatibility.
+# Matches /blog/{slug} (relative) or full kpler.com/blog/{slug} (absolute)
 _HREF_RE = re.compile(
-    r'href="((?:https?://(?:www\.)?kpler\.com)?(/(?:resources/)?blog/([a-z0-9][a-z0-9_-]{3,})))"',
+    r'href="((?:https?://(?:www\.)?kpler\.com)?(/blog/([a-z0-9][a-z0-9_-]{3,})))"',
     re.IGNORECASE,
 )
 
 # Match an anchor block: <a ...href="...blog/slug"...>...</a>
 # Non-greedy, limited to avoid catastrophic backtracking on large HTML
-# Handles both /blog/{slug} and /resources/blog/{slug} URL structures.
 _ANCHOR_RE = re.compile(
-    r'<a\s[^>]{0,500}href="((?:https?://(?:www\.)?kpler\.com)?/(?:resources/)?blog/([a-z0-9][a-z0-9_-]{3,}))"'
+    r'<a\s[^>]{0,500}href="((?:https?://(?:www\.)?kpler\.com)?/blog/([a-z0-9][a-z0-9_-]{3,}))"'
     r'[^>]{0,200}>((?:(?!</a>).){0,3000})</a>',
     re.DOTALL | re.IGNORECASE,
 )
@@ -534,4 +532,14 @@ def fetch_kpler_blog_signals(force_refresh: bool = False) -> List[Dict[str, Any]
 
 
 def slug_to_title(slug: str) -> str:
-    """Convert a URL slug to a human-readable title (fal
+    """Convert a URL slug to a human-readable title (fallback)."""
+    return slug.replace("-", " ").title()
+
+
+__all__ = [
+    "fetch_kpler_blog_signals",
+    "BLOG_LISTING_URL",
+    "FILTER_KEYWORDS",
+    "CACHE_TTL",
+    "LOOKBACK_DAYS",
+]
