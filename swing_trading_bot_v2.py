@@ -3402,17 +3402,22 @@ class SwingTradingBot:
         except Exception as e:
             logger.warning(f"_score_standalone_puts crashed (continuing): {e}")
 
-        # Macro signal block + Claude decision layer (once per scan cycle)
+        # Macro signal block + Claude decision layer (once per scan cycle).
+        # Gated by trade_decider.CLAUDE_INVOCATION_MODE (default "disabled"):
+        # in "disabled"/"high_conviction_only" decide_batch() returns [] WITHOUT
+        # an API call (no per-cycle Sonnet screen, no halt), so the 6-signal
+        # technical score governs entries. The signal_block is still built — its
+        # macro-source bonuses feed score_trending below regardless of the mode.
         decider = trade_decider.ClaudeDecider()
         try:
             signal_block = macro_sentinel.get_signal_block(self.watchlist)
             claude_candidates = decider.decide_batch(signal_block)
 
-            # Opus escalation: focused second pass for high-conviction candidates
-            # (confluence_score OR macro_conviction >= HIGH_CONVICTION_SCORE).
-            # Sonnet does the batch screen; Opus is reserved for the final
-            # conviction read on the strongest setups. See
-            # trade_decider.ClaudeDecider.escalate_candidates.
+            # Opus escalation: focused second pass for high-conviction candidates.
+            # No-op unless escalation is enabled (mode "high_conviction_only"/"full").
+            # In "full", Sonnet supplies the candidates; in "high_conviction_only"
+            # the per-cycle screen is off, so the rare >= 9.5 technical setups are
+            # fed in after the per-symbol scan (see the high-conviction hook below).
             claude_candidates = decider.escalate_candidates(signal_block, claude_candidates)
         except Exception as e:
             logger.error(f"Macro/Claude layer error — proceeding without macro filter: {e}")
@@ -3485,6 +3490,43 @@ class SwingTradingBot:
 
             signals.sort(key=lambda s: s.risk_adj_score, reverse=True)
             available_slots = self.max_positions - len(self.open_positions)
+
+            # ── high_conviction_only Claude hook ─────────────────────────────
+            # In this cost mode the per-cycle Sonnet screen is OFF, so only the
+            # rare technical setups clearing the strict threshold (>= 9.5) earn a
+            # focused Opus read (0-1 calls/day vs 288). Advisory only: it enriches
+            # macro_approved tagging for those symbols; it never blocks, sizes, or
+            # places an order — the technical score remains the decision. Guarded
+            # so any failure leaves the technical flow untouched.
+            if (
+                trade_decider.CLAUDE_INVOCATION_MODE == "high_conviction_only"
+                and signals
+            ):
+                try:
+                    _hc_candidates = [
+                        {
+                            "symbol": s.symbol,
+                            "action": s.action,
+                            "confluence_score": s.confluence_score,
+                            "macro_conviction": s.confluence_score,
+                        }
+                        for s in signals[:available_slots]
+                        if (s.confluence_score or 0)
+                        >= trade_decider.HIGH_CONVICTION_SCORE_STRICT
+                    ]
+                    if _hc_candidates:
+                        logger.info(
+                            f"high_conviction_only: escalating {len(_hc_candidates)} "
+                            f">= {trade_decider.HIGH_CONVICTION_SCORE_STRICT} setup(s) to Opus "
+                            f"({[c['symbol'] for c in _hc_candidates]})"
+                        )
+                        for _rc in decider.escalate_candidates(signal_block, _hc_candidates):
+                            if isinstance(_rc, dict) and _rc.get("symbol"):
+                                macro_approved[_rc["symbol"]] = _rc
+                except Exception as _hc_exc:
+                    logger.warning(
+                        f"high_conviction_only escalation hook skipped: {_hc_exc}"
+                    )
 
             for signal in signals[:available_slots]:
                 # Same-day re-entry block: never re-enter a symbol that already
