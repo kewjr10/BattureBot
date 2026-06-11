@@ -39,6 +39,7 @@ Stale thresholds (minutes):
     spr_sour     60   — EIA SPR sour-crude inventory
     reddit_wsb   60   — Reddit/WSB public JSON API (r/wallstreetbets, r/investing, r/stocks)
     macro_research 1440 — Institutional macro research RSS (LPL + FRED), daily refresh
+    truth_social  10   — @realDonaldTrump Truth Social posts (5-min poll loop)
 
 Any source not listed above uses the DEFAULT_THRESHOLD (60 min, conservative).
 Sources stale > 4 h are also escalated to logs/coordinator_queue.md.
@@ -80,6 +81,7 @@ STALE_THRESHOLDS: dict[str, int] = {
     "spr_sour":       60,
     "reddit_wsb":     60,   # Reddit/WSB public JSON API (r/wallstreetbets, r/investing, r/stocks)
     "macro_research": 1440,  # Institutional macro research RSS (LPL + FRED) — daily refresh
+    "truth_social":   10,    # @realDonaldTrump posts — 5-min poll, 10-min stale window
 }
 DEFAULT_THRESHOLD         = 60   # minutes — conservative default for unknown sources
 COORDINATOR_ESCALATION_MIN = 240  # 4 hours in minutes
