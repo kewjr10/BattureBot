@@ -2335,7 +2335,7 @@ class SwingTradingBot:
         client_secret: str,
         account_id: str,
         watchlist: Optional[List[str]] = None,
-        max_positions: int = 3,
+        max_positions: int = 5,
         capital_per_trade: float = 750.0,
     ):
         self.api = SchwabAPI(client_id, client_secret, account_id)
@@ -2561,12 +2561,64 @@ class SwingTradingBot:
                     f"reconstructing stops without live legs: {e}"
                 )
 
+        # Build layer map from trade_log so non-SWING positions (FUTURES, SCALP,
+        # etc.) are not counted against the SWING position cap (KAIZEN-fix-2026-06-11).
+        # Each layer manages its own dup-guard; only SWING positions belong here.
+        _trade_log_layers: dict = {}
+        try:
+            with open(_TRADE_LOG_PATH, encoding="utf-8") as _tl_fh:
+                for _raw in _tl_fh:
+                    _raw = _raw.strip()
+                    if not _raw:
+                        continue
+                    try:
+                        _rec = json.loads(_raw)
+                        _sym = (_rec.get("symbol") or "").upper()
+                        _act = (_rec.get("action") or "").lower()
+                        if _sym and _act == "entry":
+                            _trade_log_layers[_sym] = (_rec.get("layer") or "SWING").upper()
+                        elif _sym and _act == "exit":
+                            _trade_log_layers.pop(_sym, None)
+                    except Exception:
+                        pass
+        except Exception as _tl_e:
+            logger.debug(f"_hydrate_open_positions: trade_log layer lookup failed: {_tl_e}")
+
+        # KAIZEN-fix-2026-06-11b: Also read futures_positions.json so positions
+        # placed by FuturesLayer (which writes trade_log DURING the first scan,
+        # AFTER hydration runs at startup) are still excluded from the SWING book.
+        # futures_positions.json is written synchronously at order placement time
+        # and therefore reliably reflects live FUTURES positions at startup.
+        _futures_pos_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "data", "futures_positions.json"
+        )
+        try:
+            with open(_futures_pos_path, encoding="utf-8") as _fp_fh:
+                for _fp_rec in json.load(_fp_fh):
+                    _fp_sym = (_fp_rec.get("etf") or _fp_rec.get("symbol") or "").upper()
+                    if _fp_sym:
+                        _trade_log_layers[_fp_sym] = "FUTURES"
+        except Exception as _fp_ex:
+            logger.debug(
+                f"_hydrate_open_positions: futures_positions.json lookup failed: {_fp_ex}"
+            )
+
         hydrated: list = []
         for p in positions:
             symbol = (p.get("symbol")
                       or (p.get("instrument") or {}).get("symbol") or "").upper()
             if not symbol or _OCC_PREFIX_RE.match(symbol):
                 continue  # option legs handled by _refresh_active_hedges
+            # Non-SWING layers (FUTURES, SCALP, HOLD, etc.) have their own layer
+            # managers with separate position tracking — don't add to open_positions
+            # or they inflate the SWING slot count (line 3219 check).
+            _pos_layer = _trade_log_layers.get(symbol, "SWING")
+            if _pos_layer != "SWING":
+                logger.info(
+                    f"_hydrate_open_positions: {symbol} is {_pos_layer} layer — "
+                    f"skipping swing book (tracked by its own layer manager)"
+                )
+                continue
             if symbol in self.open_positions:
                 continue  # never clobber an already-tracked position
             try:
@@ -7038,7 +7090,7 @@ def _load_macro_biases(watchlist: Optional[List[str]] = None) -> Dict[str, str]:
     try:
         if not os.path.exists(_MACRO_LOG_FILE):
             return biases
-        with open(_MACRO_LOG_FILE, encoding="utf-8") as fh:
+        with open(_MACRO_LOG_FILE, encoding="utf-8", errors="replace") as fh:
             lines = fh.readlines()
     except Exception as e:
         logger.warning(f"macro biases load error: {e}")
