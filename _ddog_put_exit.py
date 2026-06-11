@@ -10,9 +10,12 @@ import re
 import json
 import requests
 
-from config import ALPACA_API_KEY, ALPACA_SECRET_KEY, BROKER_MODE
+from config import ALPACA_API_KEY, ALPACA_SECRET_KEY
+from alpaca_endpoint import resolve_alpaca_base, assert_live_order_path
 
-BASE = "https://paper-api.alpaca.markets" if BROKER_MODE != "LIVE" else "https://api.alpaca.markets"
+# Double-guard: live (real-money) endpoint requires BOTH BROKER_MODE == "LIVE"
+# AND TRADING_MODE == "LIVE"; otherwise the paper endpoint is forced.
+BASE = resolve_alpaca_base()
 HEADERS = {
     "APCA-API-KEY-ID":     ALPACA_API_KEY,
     "APCA-API-SECRET-KEY": ALPACA_SECRET_KEY,
@@ -43,6 +46,9 @@ print(f"Long DDOG puts: {len(ddog_puts)} | already covered: {len(covered)} | "
       f"to place: {len(need_order)}\n")
 
 # --- 3. Place sell-to-close LIMIT 0.01 GTC ----------------------------------
+# Pre-flight: if BASE resolved to the live endpoint, TRADING_MODE must be LIVE.
+assert_live_order_path(BASE)
+
 placed = []
 for p in need_order:
     body = {

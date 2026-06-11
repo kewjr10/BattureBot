@@ -79,6 +79,16 @@ class AlpacaBroker:
     BASE_URL = "https://paper-api.alpaca.markets"
 
     def __init__(self):
+        # Safety invariant: AlpacaBroker is the PAPER broker ONLY. Live
+        # (real-money) routing goes exclusively through SchwabBroker, which
+        # enforces its own TRADING_MODE == "LIVE" double-guard. Asserting the
+        # paper host here makes it impossible for a future edit (or a
+        # misconfigured BROKER_MODE) to silently point AlpacaBroker at the live
+        # Alpaca endpoint without that guard.
+        assert "paper-api.alpaca.markets" in self.BASE_URL, (
+            "AlpacaBroker must use the Alpaca paper endpoint; live routing is "
+            "Schwab-only and requires config.TRADING_MODE == 'LIVE'."
+        )
         self._headers = {
             "APCA-API-KEY-ID":     getattr(config, "ALPACA_API_KEY",    ""),
             "APCA-API-SECRET-KEY": getattr(config, "ALPACA_SECRET_KEY", ""),

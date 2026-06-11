@@ -11,8 +11,12 @@ import re
 import requests
 
 from config import ALPACA_API_KEY, ALPACA_SECRET_KEY, BROKER_MODE
+from alpaca_endpoint import resolve_alpaca_base
 
-BASE = "https://paper-api.alpaca.markets" if BROKER_MODE != "LIVE" else "https://api.alpaca.markets"
+# Read-only inventory. Double-guard endpoint resolution so a misconfigured
+# BROKER_MODE can never point this at the live account: live requires BOTH
+# BROKER_MODE == "LIVE" AND TRADING_MODE == "LIVE".
+BASE = resolve_alpaca_base()
 HEADERS = {
     "APCA-API-KEY-ID":     ALPACA_API_KEY,
     "APCA-API-SECRET-KEY": ALPACA_SECRET_KEY,
