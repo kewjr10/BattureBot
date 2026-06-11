@@ -12431,3 +12431,57 @@ paths to `logs/alerts.log` so they can be cleared by the user from the Windows s
 5. JPM hold status; XOM holding above $134; BAC put expired 06/10 — rolled or naked?
 
 _agent_macro · run complete · 2026-06-10 (night)_
+
+## FOREX-G002 - generalized spike/reversal bypass (TESTED_REJECTED, detectors retained) - 2026-06-10
+
+Builds on FOREX-G001/N-027. Goal: (1) generalize the gold-only spike detector to all
+instruments, (2) add a post-spike mean-reversion (reversal) detector, (3) let a spike bypass
+trend-alignment for LONGs and a reversal bypass it for SHORTs in forex_bot._gate(), for ALL
+instruments.
+
+WHAT SHIPPED (forex_bot.py):
+- _gold_in_spike_window(daily) -> _in_spike_window(daily, thresh=GEO_SPIKE_THRESH,
+  window=GEO_SPIKE_WINDOW_BARS). Same logic, parameterized, instrument-agnostic name.
+- NEW _in_reversal_window(daily, spike_thresh, rev_thresh=0.010, spike_window, rev_window=3):
+  True when a spike occurred in the last spike_window bars AND price has dropped >= rev_thresh
+  off the local high over the last rev_window bars ((high-close)/high >= rev_thresh).
+- Metals DXY-bypass block in _gate() now calls the renamed _in_spike_window (FOREX-G001
+  behavior unchanged).
+
+WHAT WAS REVERTED:
+- The _gate() restructure that applied spike->LONG / reversal->SHORT trend bypass.
+
+VALIDATION (source-of-truth forex_backtester.py, XAU_USD daily walk-forward):
+The backtester reimplements the gate independently (it does NOT import forex_bot), and had no
+spike/reversal bypass - so an unmodified run cannot measure the live change. I mirrored the
+bypass into the backtester gate behind env flag G002_BYPASS, confirmed flag-off reproduced the
+baseline byte-for-byte, ran flag-on, then reverted the backtester scaffold (not committed).
+
+Result - treatment == baseline (0 new trades):
+  OOS Sharpe 0.907 -> 0.907   (gate >= x1.05 = 0.952: FAIL)
+  OOS MDD   -99.6% -> -99.6%  (gate <= baseline: neutral PASS)
+  OOS ret   -15.9% -> -15.9%  (gate CAGR >= x0.98: neutral PASS)
+  OOS trades 4 (all LONG) -> 4 (all LONG)
+
+ROOT CAUSE (design insight): the EMA200 anchor runs BEFORE the bypass (per spec ordering), so a
+post-spike SHORT - which by definition happens while price is still ABOVE EMA200 - is rejected
+by the EMA200 short-anchor before the reversal bypass is ever reached. And spike-LONGs that
+escape trend-alignment are still blocked by the second-touch filter (264 OOS blocks dominate).
+The reversal-SHORT path is structurally inert unless the EMA200 anchor is ALSO relaxed in the
+reversal window - a change to a risk control that needs its own backtest + coordinator sign-off.
+
+DECISION: per the task's failure path, reverted the _gate() bypass, kept both detectors for
+future use. Tests: tests/test_forex_geo_reversal.py 8/8 (detector truth tables + a guard that
+reversal-window SHORTs remain trend-blocked in the shipped gate). Existing
+tests/test_forex_futures_bots.py 44/44 still green.
+
+NOTE for codebase/coordinator: HEAD's forex_bot.py was committed TRUNCATED - it ends mid-function
+at `_acquire_single_instance_lock` (`try:` then EOF = SyntaxError). The working tree already held
+the repair (completed lock fns + main()); the G002 commit lands that repair alongside the rename,
+because the working-tree version is the only syntactically-valid one. Flagging so the truncation
+source is understood.
+
+FOLLOW-UP (needs sign-off): build a real reversal-SHORT path that relaxes the EMA200 anchor
+inside the reversal window, then backtest it. Detectors are in place.
+
+_agent_macro / FOREX-G002 / 2026-06-10_

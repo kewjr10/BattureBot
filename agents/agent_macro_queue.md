@@ -117,6 +117,48 @@ The DXY inverse-correlation filter in `forex_bot.py` (`_gate()`, lines 642–647
 
 ---
 
+## Task FOREX-G002: TESTED_REJECTED (gate fail) — generalized spike/reversal bypass; detectors retained ✓
+
+**Logged + tested:** 2026-06-10.
+**Builds on:** FOREX-G001 / N-027 (`_gold_in_spike_window`).
+**Full findings:** `agents/agent_macro_log.md` → entry "FOREX-G002 — generalized spike/reversal bypass".
+
+### Scope
+
+1. Generalize `_gold_in_spike_window()` → `_in_spike_window(daily, thresh, window)` (works for any instrument). **SHIPPED.**
+2. Add `_in_reversal_window(daily, ...)` — detects a post-spike mean-reversion drop (spike in last `spike_window` bars AND ≥`rev_thresh` drop off the local high over `rev_window` bars). **SHIPPED (retained for future use).**
+3. Apply both in `_gate()` for all instruments: spike→LONG and reversal→SHORT bypass trend-alignment. **PROTOTYPED then REVERTED.**
+
+### Backtest validation (source-of-truth `forex_backtester.py`, XAU_USD daily walk-forward)
+
+Mirrored the bypass into the backtester gate behind an env flag (`G002_BYPASS`) to measure; flag-off reproduced baseline byte-for-byte (sanity check passed). Backtester scaffold reverted after measurement — not committed.
+
+| Metric (OOS 2024-01→2026-06) | Baseline | Treatment | Gate | Verdict |
+|---|---|---|---|---|
+| Sharpe | 0.907 | 0.907 | ≥ ×1.05 (0.952) | ❌ FAIL |
+| MDD | -99.6% | -99.6% | ≤ baseline | ✅ neutral |
+| Total return | -15.9% | -15.9% | CAGR ≥ ×0.98 | ✅ neutral |
+| Trades | 4 (all LONG) | 4 (all LONG) | — | 0 new |
+
+**The bypass is metrics-neutral: 0 new trades.** Root cause — the EMA200 anchor runs *before* the bypass (per spec), so a post-spike SHORT taken while price is still above EMA200 is rejected by the anchor; and bypassed spike-LONGs are still caught by the second-touch filter. The reversal-SHORT path is structurally dead unless the EMA200 anchor is also relaxed (a larger change needing its own backtest + sign-off).
+
+(Caveat: G001's headline Sharpe 3.217→3.586 came from a separate, more aggressive study harness, not the default `forex_backtester.py`. G002 was measured on the default committed backtester for a clean relative comparison; the 0-new-trades result is harness-independent since no signal survived the EMA200 anchor.)
+
+### Decision (per task failure path)
+
+- **Reverted** the `_gate()` bypass (back to baseline trend-align + EMA200).
+- **Kept** `_in_spike_window` (rename) and `_in_reversal_window` (new) for future use.
+- **Kept** the FOREX-G001 metals DXY-bypass call, updated to the renamed `_in_spike_window` (behavior identical).
+- Tests: `tests/test_forex_geo_reversal.py` — 8/8 pass (detectors + a guard that reversal-window SHORTs remain trend-blocked in the shipped gate).
+
+### Follow-up for coordinator (NOT applied — needs sign-off)
+
+A genuine post-spike reversal-SHORT requires relaxing the EMA200 short-anchor inside the reversal window (the mean-reversion happens while price is still above the slow MA). That is a strategy-parameter change to a risk control → backtest + sign-off required before any deploy. Detectors are in place to build it.
+
+**Status:** TESTED_REJECTED (Sharpe gate). Detectors retained. Commit: see below.
+
+---
+
 ## Task C-007: DEPLOYED — Expand Reddit coverage (forex subs + u/frankzforexflips user feed) ✓
 
 **Logged & Deployed:** 2026-06-10 by macro agent.

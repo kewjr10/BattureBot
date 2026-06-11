@@ -311,23 +311,64 @@ GEO_SPIKE_THRESH       = 0.020   # +2.0% daily gold return = geopolitical shock
 GEO_SPIKE_WINDOW_BARS  = 4       # override window duration (daily bars)
 
 
-def _gold_in_spike_window(daily: pd.DataFrame) -> bool:
-    """True if gold has had a geopolitical spike (>= +2% 1-bar return) in the
-    last GEO_SPIKE_WINDOW_BARS bars.
+def _in_spike_window(
+    daily: pd.DataFrame,
+    thresh: float = GEO_SPIKE_THRESH,
+    window: int = GEO_SPIKE_WINDOW_BARS,
+) -> bool:
+    """True if the instrument has had a geopolitical spike (>= +`thresh` 1-bar
+    return) in the last `window` bars.
 
-    During an acute geopolitical shock, safe-haven demand drives gold regardless
-    of DXY direction — the inverse correlation decouples. The window stays open
-    for 4 bars so that both the spike-day entry and the next 3 continuation bars
-    are allowed through the DXY filter.
+    Generalized from the gold-only `_gold_in_spike_window` (FOREX-G001). During
+    an acute geopolitical shock, safe-haven / supply-shock demand drives price
+    regardless of the usual trend-following or DXY filters — the normal
+    correlation decouples. The window stays open for `window` bars so that both
+    the spike-day entry and the continuation bars are allowed through.
 
-    Backtest confirmed (2020-2026 OOS): 58 override trades, mean +1.70% 5d return,
-    77.6% win rate. Walk-forward gates: all three PASS.
+    Backtest confirmed for gold (2020-2026 OOS): 58 override trades, mean +1.70%
+    5d return, 77.6% win rate. Walk-forward gates: all three PASS.
     """
     if daily is None or len(daily) < 2:
         return False
     rets = daily["Close"].pct_change().dropna()
-    recent = rets.iloc[-GEO_SPIKE_WINDOW_BARS:]
-    return bool((recent >= GEO_SPIKE_THRESH).any())
+    recent = rets.iloc[-window:]
+    return bool((recent >= thresh).any())
+
+
+def _in_reversal_window(
+    daily: pd.DataFrame,
+    spike_thresh: float = GEO_SPIKE_THRESH,
+    rev_thresh: float = 0.010,
+    spike_window: int = GEO_SPIKE_WINDOW_BARS,
+    rev_window: int = 3,
+) -> bool:
+    """True when a post-spike mean-reversion drop is underway.
+
+    The asymmetry of geopolitical events: price spikes UP on the shock, then
+    mean-reverts DOWN as the premium bleeds out. This detector catches that
+    drop so a SHORT can be taken even though the daily/weekly trend is still
+    nominally UP (it lags the spike).
+
+    Returns True when BOTH:
+      - a spike (>= +`spike_thresh` 1-bar return) occurred in the last
+        `spike_window` bars (delegated to `_in_spike_window`), AND
+      - within the last `rev_window` bars price has dropped >= `rev_thresh`
+        from the local high in that window:
+        (high - current_close) / high >= rev_thresh.
+    """
+    if daily is None or len(daily) < 2:
+        return False
+    if not _in_spike_window(daily, thresh=spike_thresh, window=spike_window):
+        return False
+    closes = daily["Close"].dropna()
+    if len(closes) < 1:
+        return False
+    recent = closes.iloc[-rev_window:]
+    local_high = float(recent.max())
+    if local_high <= 0:
+        return False
+    current_close = float(closes.iloc[-1])
+    return bool((local_high - current_close) / local_high >= rev_thresh)
 
 
 # ── State persistence ─────────────────────────────────────────────────────────
@@ -646,6 +687,16 @@ class ForexBot:
         if is_blackout(today):
             return "news/Friday blackout"
 
+        # NOTE (FOREX-G002): a generalized geopolitical spike/reversal bypass was
+        # prototyped here (spike→LONG and reversal→SHORT bypass trend-alignment).
+        # It was TESTED_REJECTED on the source-of-truth backtester: the bypass is
+        # metrics-neutral on XAU_USD (0 new trades, OOS Sharpe unchanged at 0.907,
+        # < the KAIZEN ×1.05 gate). Reason: the EMA200 anchor (below) runs before
+        # any bypass, so a post-spike SHORT — taken while price is still above
+        # EMA200 — is rejected by the anchor; and bypassed spike-LONGs are still
+        # caught by the second-touch filter. The detectors `_in_spike_window` /
+        # `_in_reversal_window` are retained for future use (e.g. a reversal path
+        # that also relaxes the EMA200 anchor — needs its own backtest + sign-off).
         d_trend = str(last.get("daily_trend", "NEUTRAL"))
         w_trend = str(last.get("weekly_trend", "NEUTRAL"))
         if sig == "LONG" and not (d_trend == "UP" and w_trend == "UP"):
@@ -670,7 +721,7 @@ class ForexBot:
         # The 4-bar window self-expires; trend-following resumes automatically.
         if inst.is_metal:
             dxy = get_dxy_trend_live()
-            in_spike_window = _gold_in_spike_window(daily)
+            in_spike_window = _in_spike_window(daily)
             if in_spike_window:
                 logger.info(
                     "scan: %s geo spike window active — DXY filter bypassed "
@@ -876,4 +927,56 @@ def _acquire_single_instance_lock() -> bool:
     """
     if PID_FILE.exists():
         try:
-          
+            existing = int(PID_FILE.read_text(encoding="utf-8").strip())
+        except (ValueError, OSError):
+            existing = None
+        if existing and existing != os.getpid() and _pid_alive(existing):
+            logger.warning("Already running (PID %d), exiting.", existing)
+            return False
+        # Stale lockfile — owner process is gone or not us. Delete it silently
+        # before writing our own PID so there is no window where the file holds
+        # a dead/foreign PID that a concurrent startup could mis-read.
+        try:
+            PID_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass  # unlink race — file already removed; safe to proceed
+    try:
+        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError as exc:
+        logger.error("could not write lockfile %s: %s", PID_FILE, exc)
+    return True
+
+
+def _release_single_instance_lock() -> None:
+    """Remove the PID lockfile on clean exit — only if we still own it."""
+    try:
+        if not PID_FILE.exists():
+            return
+        try:
+            owner = int(PID_FILE.read_text(encoding="utf-8").strip())
+        except (ValueError, OSError):
+            owner = None
+        if owner is None or owner == os.getpid():
+            PID_FILE.unlink()
+    except OSError as exc:
+        logger.warning("could not remove lockfile %s: %s", PID_FILE, exc)
+
+
+def main() -> int:
+    # Broker connects in ForexBot.__init__; acquire the single-instance lock
+    # only after a successful init so a failed start never leaves a blocking lock.
+    bot = ForexBot()
+    if not _acquire_single_instance_lock():
+        return 0
+    try:
+        bot.run()
+    except KeyboardInterrupt:
+        logger.info("KeyboardInterrupt — clean exit.")
+        return 0
+    finally:
+        _release_single_instance_lock()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
