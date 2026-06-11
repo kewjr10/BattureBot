@@ -817,11 +817,11 @@ class ClaudeDecider:
 
     @staticmethod
     def _build_high_conviction_message(symbol: str, candidate: dict, summarized_block: dict) -> str:
-        """Build the user message for a second-pass Opus conviction review.
+        """Build the user message for a single-symbol second-pass Opus review.
 
-        Extracted to avoid duplication between decide_high_conviction (single
-        sync call) and _escalate_batch (batch submission). The message is
-        identical in both paths.
+        Used by the 1-eligible sync path (decide_high_conviction) and by the
+        per-candidate sync fallback. The 2+ path uses
+        _build_batch_high_conviction_message to review all candidates in one call.
         """
         return (
             f"SECOND-PASS HIGH-CONVICTION REVIEW for a SINGLE candidate: {symbol}.\n"
@@ -944,146 +944,121 @@ class ClaudeDecider:
             final[i] = self.decide_high_conviction(signal_block, c)
         return final
 
-    # Batch-escalation tuning constants (class-level so tests can override).
-    _BATCH_POLL_INTERVAL = 5    # seconds between batch status polls
-    _BATCH_TIMEOUT_SECS  = 90   # abort and fall back to sync after this long
+    def _build_batch_high_conviction_message(
+        self, eligible_candidates: list, summarized_block: dict
+    ) -> str:
+        """One user message that reviews EVERY eligible candidate in a SINGLE call.
 
-    def _escalate_batch(
+        This is the "one Claude call, not N" path: instead of N per-candidate
+        requests (each re-sending the system prompt + the full signal block), the
+        volatile signal block is serialized ONCE and all eligible candidates are
+        reviewed together, returning one verdict per symbol in a "reviews" array.
+        Opus still reviews each symbol independently — the prompt is explicit that
+        one candidate's read must not bleed into another.
+        """
+        return (
+            f"SECOND-PASS HIGH-CONVICTION REVIEW for {len(eligible_candidates)} "
+            "candidate(s) that a first-pass screen already approved. Apply the full "
+            "6-step macro protocol once more to EACH candidate INDEPENDENTLY and "
+            "deliver a final conviction read per symbol. You may confirm, downgrade, "
+            "or upgrade confidence and macro_conviction. Be skeptical: your job is to "
+            "catch anything the first pass missed. Evaluate every symbol on its own "
+            "merits; do NOT let one candidate's read bleed into another.\n\n"
+            "Return ONLY a single JSON object (no markdown fences, no prose) with "
+            'exactly this shape — one entry in "reviews" per candidate below:\n'
+            '{ "reviews": [ { "symbol": "<TICKER>", "action": "BUY" | "SELL", '
+            '"confidence": "HIGH" | "MEDIUM" | "LOW", '
+            '"macro_conviction": <1-10 float>, '
+            '"rationale": "<one sentence combining macro thesis + technical expectation>", '
+            '"primary_risk": "<one sentence on what invalidates the thesis>" } ] }\n\n'
+            "FIRST-PASS CANDIDATES:\n"
+            f"{json.dumps(eligible_candidates, separators=(',', ':'), default=str)}\n\n"
+            "SIGNAL BLOCK:\n"
+            f"{json.dumps(summarized_block, separators=(',', ':'), default=str)}"
+        )
+
+    def _merge_opus_batch(
+        self, candidates: list, eligible_indices: list, raw: str
+    ) -> list:
+        """Merge a combined Opus response ({"reviews": [...]}) back into candidates.
+
+        Each verdict is matched to its candidate by symbol and merged via
+        _merge_opus_revision (same field whitelist as the single-symbol path).
+        Fail-safe: if the response is unparseable, lacks a "reviews" array, or is
+        missing a symbol, the affected first-pass candidate(s) are kept unchanged.
+        Escalation never drops a candidate.
+        """
+        final = list(candidates)
+        parsed = self._parse_decision(raw) if raw else None
+        reviews = parsed.get("reviews") if isinstance(parsed, dict) else None
+        if not isinstance(reviews, list):
+            logger.warning(
+                "Opus combined escalation: response missing 'reviews' array -- "
+                f"keeping all first-pass candidates | raw={(raw or '')[:200]!r}"
+            )
+            return final
+
+        by_symbol = {
+            str(r["symbol"]).upper(): r
+            for r in reviews
+            if isinstance(r, dict) and r.get("symbol")
+        }
+        for i in eligible_indices:
+            c = candidates[i]
+            symbol = str(c.get("symbol", "")).upper()
+            verdict = by_symbol.get(symbol)
+            if not isinstance(verdict, dict):
+                logger.warning(
+                    f"Opus combined escalation: no verdict for {symbol} -- "
+                    "keeping first-pass candidate."
+                )
+                continue
+            # Reuse the single-symbol field-merge by re-serializing the verdict.
+            final[i] = self._merge_opus_revision(
+                c, json.dumps(verdict, default=str), symbol
+            )
+        return final
+
+    def _escalate_combined(
         self, signal_block: dict, candidates: list, eligible_indices: list
     ) -> list:
-        """Submit all eligible Opus escalation requests as a Message Batch.
+        """Evaluate ALL eligible high-conviction candidates in ONE Opus call.
 
-        Sending N independent Opus calls in one batch:
-          • 50% cost discount on all batch tokens (Anthropic pricing).
-          • Parallel execution — wall-clock time ≈ max(single call) instead of
-            sum, so total scan-cycle time is reduced when ≥2 candidates qualify.
+        Replaces the former per-candidate Message Batch (N requests, async poll)
+        with a single synchronous request carrying every eligible candidate plus
+        the signal block ONCE. Benefits over the N-request batch:
+          • The volatile signal block is sent a single time, not once per candidate.
+          • Synchronous — no up-to-90s batch-poll latency inside the 5-minute
+            real-time scan cycle (the Message Batch API is async and a poor fit
+            for a latency-sensitive trade decision).
+          • Pairs with the cached system prompt (KAIZEN-015): the ~6K static
+            prefix is a cache READ, not re-sent N times.
 
-        Each request includes the system prompt with cache_control=ephemeral
-        (same as the synchronous path) and an assistant-prefill "{" turn so
-        Opus starts directly in JSON — identical behaviour to _call_claude().
-
-        On any submission error, poll error, or timeout, falls back transparently
-        to _escalate_sync_fallback() so the scan cycle always completes.
+        Fail-safe: on no client, API error, or empty/unparseable response, falls
+        back to per-candidate sync escalation so the scan cycle always completes.
         """
         if not self._client:
             return self._escalate_sync_fallback(signal_block, candidates, eligible_indices)
 
         summarized_block = self._summarize_signal_block(signal_block)
+        eligible = [candidates[i] for i in eligible_indices]
+        user_message = self._build_batch_high_conviction_message(eligible, summarized_block)
 
-        # Build one batch request per eligible candidate.
-        batch_requests = []
-        for i in eligible_indices:
-            c = candidates[i]
-            symbol = c.get("symbol", "")
-            user_msg = self._build_high_conviction_message(symbol, c, summarized_block)
-            # MODEL_HIGH_CONVICTION (Opus) supports prefill — include "{" assistant turn.
-            batch_requests.append({
-                "custom_id": f"escalate-{symbol}-{i}",
-                "params": {
-                    "model": self.MODEL_HIGH_CONVICTION,
-                    "max_tokens": 4096,
-                    "system": self._cached_system(SYSTEM_PROMPT),
-                    "messages": [
-                        {"role": "user",      "content": user_msg},
-                        {"role": "assistant", "content": "{"},
-                    ],
-                },
-            })
-
-        # Submit the batch.
         try:
-            batch = self._client.messages.batches.create(requests=batch_requests)
-            batch_id = batch.id
-            logger.info(
-                f"Opus batch escalation submitted: batch_id={batch_id}, "
-                f"n={len(batch_requests)} candidate(s)"
-            )
+            raw = self._call_claude(user_message, SYSTEM_PROMPT, high_conviction=True)
         except Exception as e:
             logger.error(
-                f"Opus batch escalation: failed to submit -- {e}. "
-                "Falling back to sync."
+                f"Opus combined escalation: API error -- {e}. Falling back to sync."
             )
             return self._escalate_sync_fallback(signal_block, candidates, eligible_indices)
 
-        # Poll until ended or timeout.
-        deadline = time.monotonic() + self._BATCH_TIMEOUT_SECS
-        while time.monotonic() < deadline:
-            try:
-                status = self._client.messages.batches.retrieve(batch_id)
-            except Exception as e:
-                logger.error(
-                    f"Opus batch escalation: poll error (batch_id={batch_id}) -- {e}. "
-                    "Falling back to sync."
-                )
-                return self._escalate_sync_fallback(signal_block, candidates, eligible_indices)
-            if status.processing_status == "ended":
-                break
-            time.sleep(self._BATCH_POLL_INTERVAL)
-        else:
-            # Timed out — cancel the batch and fall back.
+        if not raw:
             logger.warning(
-                f"Opus batch escalation: timed out after {self._BATCH_TIMEOUT_SECS}s "
-                f"(batch_id={batch_id}). Cancelling and falling back to sync."
-            )
-            try:
-                self._client.messages.batches.cancel(batch_id)
-            except Exception as cancel_err:
-                logger.warning(
-                    f"Opus batch escalation: cancel failed -- {cancel_err}"
-                )
-            return self._escalate_sync_fallback(signal_block, candidates, eligible_indices)
-
-        # Retrieve and map results by custom_id.
-        try:
-            results_map = {
-                r.custom_id: r
-                for r in self._client.messages.batches.results(batch_id)
-            }
-        except Exception as e:
-            logger.error(
-                f"Opus batch escalation: failed to retrieve results -- {e}. "
-                "Falling back to sync."
+                "Opus combined escalation: empty response -- falling back to sync."
             )
             return self._escalate_sync_fallback(signal_block, candidates, eligible_indices)
 
-        # Merge Opus revisions back into the candidates list.
-        final = list(candidates)
-        for i in eligible_indices:
-            c = candidates[i]
-            symbol = c.get("symbol", "")
-            cid = f"escalate-{symbol}-{i}"
-            result = results_map.get(cid)
-
-            if result is None:
-                logger.warning(
-                    f"Opus batch escalation: no result for {symbol} "
-                    f"(custom_id={cid}). Keeping first-pass candidate."
-                )
-                continue
-
-            if result.result.type != "succeeded":
-                logger.warning(
-                    f"Opus batch escalation: {symbol} result "
-                    f"type={result.result.type!r}. Keeping first-pass candidate."
-                )
-                continue
-
-            # Reconstruct the full JSON string: prefill "{" + model continuation.
-            body = (
-                result.result.message.content[0].text
-                if result.result.message.content
-                else ""
-            )
-            raw = ("{" + body).strip()
-
-            merged = self._merge_opus_revision(c, raw, symbol)
-            final[i] = merged
-            logger.info(
-                f"Opus batch escalation: {symbol} score "
-                f"{c.get('confluence_score', c.get('macro_conviction', '?'))}"
-            )
-
-        return final
+        return self._merge_opus_batch(candidates, eligible_indices, raw)
 
     def escalate_candidates(self, signal_block: dict, candidates: list) -> list:
         """
@@ -1095,10 +1070,11 @@ class ClaudeDecider:
         escalation refines candidates, it never drops them.
 
         Dispatch logic:
-          0 eligible  → return candidates unchanged (fast path).
-          1 eligible  → synchronous single call (avoid batch round-trip overhead).
-          2+ eligible → Message Batch API (50% cost discount + parallel execution).
-                        90-second timeout with automatic sync fallback.
+          0 eligible  → return candidates unchanged (fast path, no API call).
+          1 eligible  → one synchronous Opus call (decide_high_conviction).
+          2+ eligible → ONE combined synchronous Opus call that reviews every
+                        eligible candidate together (_escalate_combined) — one
+                        Claude call, not N. Per-candidate sync fallback on failure.
         """
         eligible_indices = [
             i for i, c in enumerate(candidates)
@@ -1112,7 +1088,7 @@ class ClaudeDecider:
             return candidates
 
         if len(eligible_indices) == 1:
-            # Single escalation — direct sync call, no batch overhead.
+            # Single escalation — direct sync call.
             i = eligible_indices[0]
             c = candidates[i]
             logger.info(
@@ -1123,12 +1099,12 @@ class ClaudeDecider:
             final[i] = self.decide_high_conviction(signal_block, c)
             return final
 
-        # 2+ eligible — submit as a Message Batch for discount + parallelism.
+        # 2+ eligible — ONE combined Opus call (not N per-candidate requests).
         logger.info(
-            f"Opus batch escalation: {len(eligible_indices)} candidate(s) eligible "
-            f"(symbols: {[candidates[i].get('symbol') for i in eligible_indices]})"
+            f"Opus combined escalation: {len(eligible_indices)} candidate(s) in ONE "
+            f"call (symbols: {[candidates[i].get('symbol') for i in eligible_indices]})"
         )
-        return self._escalate_batch(signal_block, candidates, eligible_indices)
+        return self._escalate_combined(signal_block, candidates, eligible_indices)
 
 
 def structural_filter(candidate: dict, technical_score: float) -> bool:

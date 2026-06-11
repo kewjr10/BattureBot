@@ -1922,14 +1922,16 @@ class TestComplianceSkipsOptions:
 
 
 # ===========================================================================
-# KAIZEN-010 -- Opus batch escalation (trade_decider._escalate_batch)
+# KAIZEN-016 -- Opus combined escalation (trade_decider._escalate_combined)
 # ===========================================================================
 
 class TestEscalateCandidatesBatch:
-    """Tests for the Message Batch escalation path in ClaudeDecider.
+    """Tests for the single-combined-call escalation path in ClaudeDecider.
 
-    Strategy: mock client.messages.batches.* and verify routing logic,
-    result merging, timeout fallback, and submission error fallback.
+    2+ eligible high-conviction candidates are reviewed in ONE Opus call
+    (_escalate_combined -> _call_claude), not N per-candidate requests. Strategy:
+    patch _call_claude (or mock messages.create) and verify routing, per-symbol
+    merge, missing-verdict preservation, and sync fallback on error.
     All tests bypass real API calls (no ANTHROPIC_API_KEY required).
     """
 
@@ -1983,80 +1985,54 @@ class TestEscalateCandidatesBatch:
         decider._client.messages.batches.create.assert_not_called()
         assert result[1].get('opus_reviewed') is True
 
-    def test_two_eligible_submits_batch(self):
-        """Two eligible candidates use batch path with correct custom_ids."""
+    def test_two_eligible_uses_one_combined_call(self):
+        """Two eligible candidates are reviewed in ONE _call_claude call, not N."""
         decider = self._make_decider()
-        batch_mock = MagicMock()
-        batch_mock.id = 'batch-test-001'
-        batch_mock.processing_status = 'ended'
-        decider._client.messages.batches.create.return_value = batch_mock
-        decider._client.messages.batches.retrieve.return_value = batch_mock
+        combined = (
+            '{"reviews":['
+            '{"symbol":"NVDA","action":"BUY","confidence":"HIGH","macro_conviction":9.6,"rationale":"r","primary_risk":"r"},'
+            '{"symbol":"AMAT","action":"BUY","confidence":"MEDIUM","macro_conviction":9.1,"rationale":"r","primary_risk":"r"}'
+            ']}'
+        )
+        with patch.object(decider, '_call_claude', return_value=combined) as mock_call:
+            candidates = [dict(self._C_HIGH_A), dict(self._C_HIGH_B)]
+            result = decider.escalate_candidates(self._SIGNAL_BLOCK, candidates)
 
-        def _succeeded(custom_id, text):
-            r = MagicMock()
-            r.custom_id = custom_id
-            r.result.type = 'succeeded'
-            r.result.message.content = [MagicMock(text=text)]
-            return r
-
-        # Prefill strips the leading "{"; batch result is the continuation after "{"
-        nvda_tail = '"symbol":"NVDA","action":"BUY","confidence":"HIGH","macro_conviction":9.6,"rationale":"r","primary_risk":"r"}'
-        amat_tail = '"symbol":"AMAT","action":"BUY","confidence":"MEDIUM","macro_conviction":9.1,"rationale":"r","primary_risk":"r"}'
-
-        batch_results = [
-            _succeeded('escalate-NVDA-0', nvda_tail),
-            _succeeded('escalate-AMAT-1', amat_tail),
-        ]
-        decider._client.messages.batches.results.return_value = iter(batch_results)
-
-        candidates = [dict(self._C_HIGH_A), dict(self._C_HIGH_B)]
-        result = decider.escalate_candidates(self._SIGNAL_BLOCK, candidates)
-
-        decider._client.messages.batches.create.assert_called_once()
-        call_args = decider._client.messages.batches.create.call_args
-        requests = call_args.kwargs.get('requests') or call_args.args[0]
-        custom_ids = {r['custom_id'] for r in requests}
-        assert 'escalate-NVDA-0' in custom_ids
-        assert 'escalate-AMAT-1' in custom_ids
+        # ONE Claude call for both candidates -- not one per candidate.
+        mock_call.assert_called_once()
+        user_msg = mock_call.call_args.args[0]
+        assert 'NVDA' in user_msg and 'AMAT' in user_msg
+        # No Message Batch API used.
+        decider._client.messages.batches.create.assert_not_called()
 
         assert result[0].get('macro_conviction') == 9.6
         assert result[1].get('confidence') == 'MEDIUM'
         assert result[0].get('opus_reviewed') is True
         assert result[1].get('opus_reviewed') is True
 
-    def test_batch_timeout_falls_back_to_sync(self):
-        """Polling timeout triggers cancel and falls back to sequential sync."""
+    def test_empty_combined_response_falls_back_to_sync(self):
+        """An empty combined response falls back to per-candidate sync escalation."""
         decider = self._make_decider()
-        decider._BATCH_POLL_INTERVAL = 0
-        decider._BATCH_TIMEOUT_SECS = 0   # expires immediately
-
-        batch_mock = MagicMock()
-        batch_mock.id = 'batch-timeout-001'
-        batch_mock.processing_status = 'in_progress'  # never ends
-        decider._client.messages.batches.create.return_value = batch_mock
-        decider._client.messages.batches.retrieve.return_value = batch_mock
-
         revised_a = dict(self._C_HIGH_A, opus_reviewed=True, macro_conviction=9.7)
         revised_b = dict(self._C_HIGH_B, opus_reviewed=True, macro_conviction=9.4)
-        with patch.object(decider, 'decide_high_conviction',
+        with patch.object(decider, '_call_claude', return_value=''), \
+             patch.object(decider, 'decide_high_conviction',
                           side_effect=[revised_a, revised_b]) as mock_dhc:
             result = decider.escalate_candidates(
                 self._SIGNAL_BLOCK, [dict(self._C_HIGH_A), dict(self._C_HIGH_B)]
             )
 
-        decider._client.messages.batches.cancel.assert_called_once_with('batch-timeout-001')
         assert mock_dhc.call_count == 2
         assert result[0].get('macro_conviction') == 9.7
         assert result[1].get('macro_conviction') == 9.4
 
-    def test_batch_submit_error_falls_back_to_sync(self):
-        """API error on batch.create falls back to sync without crashing."""
+    def test_combined_api_error_falls_back_to_sync(self):
+        """API error on the combined call falls back to sync without crashing."""
         decider = self._make_decider()
-        decider._client.messages.batches.create.side_effect = RuntimeError('API down')
-
         revised_a = dict(self._C_HIGH_A, opus_reviewed=True)
         revised_b = dict(self._C_HIGH_B, opus_reviewed=True)
-        with patch.object(decider, 'decide_high_conviction',
+        with patch.object(decider, '_call_claude', side_effect=RuntimeError('API down')), \
+             patch.object(decider, 'decide_high_conviction',
                           side_effect=[revised_a, revised_b]) as mock_dhc:
             result = decider.escalate_candidates(
                 self._SIGNAL_BLOCK, [dict(self._C_HIGH_A), dict(self._C_HIGH_B)]
@@ -2065,95 +2041,77 @@ class TestEscalateCandidatesBatch:
         assert mock_dhc.call_count == 2
         assert all(r.get('opus_reviewed') for r in result)
 
-    def test_failed_batch_result_keeps_first_pass(self):
-        """An errored batch result leaves the first-pass candidate untouched."""
+    def test_missing_verdict_keeps_first_pass(self):
+        """A candidate absent from the combined 'reviews' array is left untouched."""
         decider = self._make_decider()
-        batch_mock = MagicMock()
-        batch_mock.id = 'batch-err-001'
-        batch_mock.processing_status = 'ended'
-        decider._client.messages.batches.create.return_value = batch_mock
-        decider._client.messages.batches.retrieve.return_value = batch_mock
-
-        errored = MagicMock()
-        errored.custom_id = 'escalate-NVDA-0'
-        errored.result.type = 'errored'
-
-        succeeded_tail = '"symbol":"AMAT","action":"BUY","confidence":"HIGH","macro_conviction":9.4,"rationale":"r","primary_risk":"r"}'
-        succeeded = MagicMock()
-        succeeded.custom_id = 'escalate-AMAT-1'
-        succeeded.result.type = 'succeeded'
-        succeeded.result.message.content = [MagicMock(text=succeeded_tail)]
-
-        decider._client.messages.batches.results.return_value = iter([errored, succeeded])
-
-        orig_nvda = dict(self._C_HIGH_A)
-        result = decider.escalate_candidates(
-            self._SIGNAL_BLOCK, [orig_nvda, dict(self._C_HIGH_B)]
+        # Combined response returns a verdict for AMAT only (NVDA missing).
+        combined = (
+            '{"reviews":['
+            '{"symbol":"AMAT","action":"BUY","confidence":"HIGH","macro_conviction":9.4,"rationale":"r","primary_risk":"r"}'
+            ']}'
         )
+        orig_nvda = dict(self._C_HIGH_A)
+        with patch.object(decider, '_call_claude', return_value=combined):
+            result = decider.escalate_candidates(
+                self._SIGNAL_BLOCK, [orig_nvda, dict(self._C_HIGH_B)]
+            )
 
-        # NVDA: errored batch result -- first-pass preserved exactly
+        # NVDA: no verdict in response -- first-pass preserved exactly
         assert result[0].get('opus_reviewed') is None
         assert result[0]['macro_conviction'] == orig_nvda['macro_conviction']
-        # AMAT: succeeded -- merged
+        # AMAT: present -- merged
         assert result[1].get('opus_reviewed') is True
         assert result[1]['macro_conviction'] == 9.4
 
     def test_pass_through_candidates_unaffected(self):
         """Low-score candidates are never touched by the escalation path."""
         decider = self._make_decider()
-        batch_mock = MagicMock()
-        batch_mock.id = 'batch-pass-001'
-        batch_mock.processing_status = 'ended'
-        decider._client.messages.batches.create.return_value = batch_mock
-        decider._client.messages.batches.retrieve.return_value = batch_mock
-
-        def _make_result(custom_id, tail):
-            r = MagicMock()
-            r.custom_id = custom_id
-            r.result.type = 'succeeded'
-            r.result.message.content = [MagicMock(text=tail)]
-            return r
-
-        nvda_tail = '"symbol":"NVDA","action":"BUY","confidence":"HIGH","macro_conviction":9.6,"rationale":"r","primary_risk":"r"}'
-        amat_tail = '"symbol":"AMAT","action":"BUY","confidence":"MEDIUM","macro_conviction":9.1,"rationale":"r","primary_risk":"r"}'
-        decider._client.messages.batches.results.return_value = iter([
-            _make_result('escalate-NVDA-0', nvda_tail),
-            _make_result('escalate-AMAT-2', amat_tail),
-        ])
-
+        combined = (
+            '{"reviews":['
+            '{"symbol":"NVDA","action":"BUY","confidence":"HIGH","macro_conviction":9.6,"rationale":"r","primary_risk":"r"},'
+            '{"symbol":"AMAT","action":"BUY","confidence":"MEDIUM","macro_conviction":9.1,"rationale":"r","primary_risk":"r"}'
+            ']}'
+        )
         # candidates: [NVDA(eligible), SPY(pass-through), AMAT(eligible)]
         candidates = [dict(self._C_HIGH_A), dict(self._C_LOW), dict(self._C_HIGH_B)]
-        result = decider.escalate_candidates(self._SIGNAL_BLOCK, candidates)
+        with patch.object(decider, '_call_claude', return_value=combined):
+            result = decider.escalate_candidates(self._SIGNAL_BLOCK, candidates)
 
         # Pass-through candidate (index 1) must be completely unchanged
         assert result[1] == self._C_LOW
         assert 'opus_reviewed' not in result[1]
+        # Eligible candidates (0, 2) merged
+        assert result[0].get('opus_reviewed') is True
+        assert result[2].get('opus_reviewed') is True
 
-    def test_batch_requests_include_system_prompt_and_prefill(self):
-        """Each batch request carries system prompt + assistant prefill '{'."""
+    def test_combined_request_uses_cached_system_and_prefill(self):
+        """The single combined call carries the cached system prompt + '{' prefill."""
         decider = self._make_decider()
-        batch_mock = MagicMock()
-        batch_mock.id = 'batch-schema-001'
-        batch_mock.processing_status = 'ended'
-        decider._client.messages.batches.create.return_value = batch_mock
-        decider._client.messages.batches.retrieve.return_value = batch_mock
-        decider._client.messages.batches.results.return_value = iter([])
+        resp = MagicMock()
+        resp.content = [MagicMock(text='"reviews":[]}')]
+        usage = MagicMock()
+        usage.cache_read_input_tokens = 0
+        usage.cache_creation_input_tokens = 10
+        usage.input_tokens = 5
+        usage.output_tokens = 3
+        resp.usage = usage
+        decider._client.messages.create.return_value = resp
 
         decider.escalate_candidates(
             self._SIGNAL_BLOCK, [dict(self._C_HIGH_A), dict(self._C_HIGH_B)]
         )
 
-        call_args = decider._client.messages.batches.create.call_args
-        requests = call_args.kwargs.get('requests') or call_args.args[0]
-        for req in requests:
-            params = req['params']
-            # System prompt present with cache_control
-            assert params['system'][0]['type'] == 'text'
-            assert params['system'][0]['cache_control']['type'] == 'ephemeral'
-            # Last message is assistant prefill "{"
-            last_msg = params['messages'][-1]
-            assert last_msg['role'] == 'assistant'
-            assert last_msg['content'] == '{'
+        # Exactly ONE underlying API call for both candidates.
+        decider._client.messages.create.assert_called_once()
+        kw = decider._client.messages.create.call_args.kwargs
+        # System prompt present with cache_control
+        assert kw['system'][0]['type'] == 'text'
+        assert kw['system'][0]['cache_control']['type'] == 'ephemeral'
+        # Opus path includes the assistant prefill '{'
+        assert kw['messages'][-1]['role'] == 'assistant'
+        assert kw['messages'][-1]['content'] == '{'
+        # Routed to the high-conviction (Opus) model
+        assert kw['model'] == td.ClaudeDecider.MODEL_HIGH_CONVICTION
 
 
 # ---------------------------------------------------------------------------
