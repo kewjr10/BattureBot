@@ -53,44 +53,160 @@ For each theme in `result["active_themes"]`:
   4. If durable + criteria met: add to watchlist.json directly (per KAIZEN.md authority) with full thesis annotation
 
 Do NOT wait for coordinator sign-off on watchlist addition
+
 ---
 
-## Task MAC-AIS-002: DEPLOYED — Tanker-aware AIS anomaly detection ✓ 2026-06-11
+## BACKLOG (future sessions)
 
-**Commit:** TBD (pending git commit)
-**Builds on:** MAC-ADSB-001 (military base departure surge detector)
-**Files:** `macro_sentinel.py`, `tests/test_ais_tanker_avoidance.py`, `tools/backtest_tanker_avoidance.py`
+### MAC-TG-001 — Telegram signal source integration
+**Priority:** HIGH — upstream of Reddit and Bluesky in the information cascade
+**Rationale:** Breaking geo/macro events (e.g. Iran bombing) appear on Telegram channels before Reddit, Bluesky, or news feeds. Telegram is the source; the others are lagging derivatives. Closing this gap compresses the entry delay on geopolitical spike trades.
+**Scope:** Monitor public Telegram channels for breaking geo/macro/forex signals. Two API paths:
+  - Telegram Bot API (via BotFather) — limited to channels where bot is admin
+  - MTProto API via Telethon/Pyrogram (user account) — reads any public channel; preferred
+**Confirmed channels to monitor:**
+  - @kiber_boroshno — Ukrainian/Eastern European geopolitical intel. Confirmed: reported two missile impacts on high-value manufacturing plant in Russia (2026-06-10, https://t.me/kiber_boroshno/13170). Likely upstream on Russia/Ukraine conflict events. Iran bombing was a separate catalyst — attribution unconfirmed for that channel. HIGH priority.
+**Research first:** Identify additional high-value public channels (breaking news, forex, geopolitical alerts — e.g. Reuters, regional conflict monitors, forex signal channels). Evaluate latency vs Reddit/Bluesky empirically before implementing.
+**No app approval process** — unlike Reddit OAuth, Telegram API credentials are self-service via my.telegram.org.
+**Status:** QUEUEDs. Do NOT surface as PENDING_REVIEW unless the thesis requires config.py changes or live order paths. A watchlist addition is within scope — research the thesis, validate the names, add them.
+
+### 6. Signal quality check
+- Which macro_sentinel.py sources fired in the last 24h?
+- Any sources returning errors, empty data, or stale results?
+- Any signal that fired but the bot didn't act on — should it have?
+Flag any source issues as PENDING_REVIEW proposals.
+
+### 6. Edge calibration
+Scope: trade_decider.py system prompt wording ONLY.
+Hard limits — never propose changes to:
+- MACRO_RISK_HALT, MACRO_RISK_CLOSE
+- Stop loss logic or percentages
+- Position sizing or max allocation
+
+## Task N-027: DEPLOYED — DXY macro override for XAU_USD geopolitical plays ✓
+
+**Logged:** 2026-06-10 by quant-analyst agent.
+**Deployed:** 2026-06-10 — commit `85e486a4` — FOREX-G001
+**Full findings:** `C:\Users\kewjr\BattureBot\agents\agent_macro_log.md` → entry "N-027 — DXY macro override for XAU_USD geopolitical plays"
 
 ### Summary
 
-Upgraded `fetch_ais_anomalies()` from a naive presence detector (all vessels, type="Unknown") to a **tanker avoidance absence detector** — the leading indicator for Hormuz/Bab el-Mandeb supply disruption events.
+The DXY inverse-correlation filter in `forex_bot.py` (`_gate()`, lines 642–647) correctly blocks XAU_USD longs during DXY uptrends in general. It is incorrect for geopolitical shock events where gold spikes >= +2% in a single bar — in those cases causality runs event → safe-haven demand → gold, regardless of DXY direction.
 
-**Thesis:** Commercial tanker operators have private risk intelligence and divert ships 24-72h before public announcements. A sustained count drop at a strategic chokepoint precedes the crude supply disruption announcement by enough time for a profitable long entry in CL futures, XLE, or XOP.
+**Proposed fix:** Add a `_gold_in_spike_window(daily)` function that detects a gold 1-bar return >= +2% in the last 4 bars, and bypass the DXY filter when that condition is active. Window self-expires after 4 bars; trend-following resumes automatically.
 
-### What shipped
+### Walk-forward results (2023–2026 OOS, 858 days)
 
-- **ShipStaticData subscription** added alongside PositionReport (AISstream.io); vessel type extracted from `Message.ShipStaticData.Type`
-- **IMO type 80-89 tanker classification** — crude, product, chemical, gas, LNG
-- **MMSI→ship_type persistence** across sessions in `data/ais_vessel_types.json` (vessels don't change type)
-- **Rolling 72-scan tanker baseline** per chokepoint (288-entry max, ~24h at 5-min scans), stored in `data/ais_tanker_baseline.json`
-- **Static floor per chokepoint** prevents false alerts before history builds (Hormuz:4, Bab:2, Suez:2, Taiwan:1)
-- **GEO_TANKER_DIVERSION event type**: fires when `tanker_count < rolling_baseline × (1 − 0.35)`
-- **AVOIDANCE_THRESH = 0.35** (35% below baseline = diversion alert)
-- Collection window extended 12s→15s; position records now carry `"is_tanker": bool`, `"type": ship_type_id`
+| Metric | Current | Proposed | Delta |
+|--------|---------|----------|-------|
+| Sharpe | 3.217 | **3.586** | +11.5% |
+| CAGR | 173.7% | **271.0%** | +97pp |
+| MDD | -30.2% | **-30.2%** | 0 |
+| Extra trades | — | +58 (win rate 77.6%, mean +1.70%) | — |
 
-### Tradeable signal
+**All three walk-forward gates: PASS.**
 
-| Trigger | Direction | Instruments |
-|---------|-----------|-------------|
-| GEO_TANKER_DIVERSION (Hormuz) | LONG | CL futures, XLE, XOP |
-| GEO_TANKER_DIVERSION (Bab el-Mandeb) | LONG | CL futures, XLE, XOP |
-| Sustained avoidance >24h | Add/hold | CL, tanker equities (FRO, STNG, DHT) |
+### What coordinator must do to deploy
 
-Cape of Good Hope reroute confirmation (adds ~14d transit, ~$1M/voyage) is the **public** signal — by then entry timing has passed.
+1. Review the proposed code snippet in `agent_macro_log.md` Step 6.
+2. Confirm: the two module-level constants (`GEO_SPIKE_THRESH = 0.020`, `GEO_SPIKE_WINDOW_BARS = 4`) may live in `forex_bot.py` directly (not `config.py`), as they are forex-layer-only and do not affect the equity layer or order paths.
+3. Apply the two changes to `forex_bot.py` (add `_gold_in_spike_window()` function; modify the DXY block in `_gate()`).
+4. Restart the Forex bot: `python restart_bot.py` or poison-pill.
 
-### Validation
+**Status:** DEPLOYED 2026-06-10. Coordinator sign-off received; changes applied to `forex_bot.py`.
 
-- **13/13 tests passing** — `pytest tests/test_ais_tanker_avoidance.py`
-- **Backtest harness**: `tools/backtest_tanker_avoidance.py` — tests 2019 Persian Gulf tanker war (Fujairah sabotage May 12, Front Altair/Kokuka Jun 13, Stena Impero Jul 19) + 2023-12 Houthi/Bab el-Mandeb onset + 2024-01 sustained avoidance. **Must run on Windows bot machine** (OpenSky API proxy-blocked from Linux sandbox).
+---
 
-**Status:** DEPLOYED 2026-06-11. Backtest validation pending (run `python tools\backtest_tanker_avoidance.py` on bot machine).
+## Task FOREX-G002: TESTED_REJECTED (gate fail) — generalized spike/reversal bypass; detectors retained ✓
+
+**Logged + tested:** 2026-06-10.
+**Builds on:** FOREX-G001 / N-027 (`_gold_in_spike_window`).
+**Full findings:** `agents/agent_macro_log.md` → entry "FOREX-G002 — generalized spike/reversal bypass".
+
+### Scope
+
+1. Generalize `_gold_in_spike_window()` → `_in_spike_window(daily, thresh, window)` (works for any instrument). **SHIPPED.**
+2. Add `_in_reversal_window(daily, ...)` — detects a post-spike mean-reversion drop (spike in last `spike_window` bars AND ≥`rev_thresh` drop off the local high over `rev_window` bars). **SHIPPED (retained for future use).**
+3. Apply both in `_gate()` for all instruments: spike→LONG and reversal→SHORT bypass trend-alignment. **PROTOTYPED then REVERTED.**
+
+### Backtest validation (source-of-truth `forex_backtester.py`, XAU_USD daily walk-forward)
+
+Mirrored the bypass into the backtester gate behind an env flag (`G002_BYPASS`) to measure; flag-off reproduced baseline byte-for-byte (sanity check passed). Backtester scaffold reverted after measurement — not committed.
+
+| Metric (OOS 2024-01→2026-06) | Baseline | Treatment | Gate | Verdict |
+|---|---|---|---|---|
+| Sharpe | 0.907 | 0.907 | ≥ ×1.05 (0.952) | ❌ FAIL |
+| MDD | -99.6% | -99.6% | ≤ baseline | ✅ neutral |
+| Total return | -15.9% | -15.9% | CAGR ≥ ×0.98 | ✅ neutral |
+| Trades | 4 (all LONG) | 4 (all LONG) | — | 0 new |
+
+**The bypass is metrics-neutral: 0 new trades.** Root cause — the EMA200 anchor runs *before* the bypass (per spec), so a post-spike SHORT taken while price is still above EMA200 is rejected by the anchor; and bypassed spike-LONGs are still caught by the second-touch filter. The reversal-SHORT path is structurally dead unless the EMA200 anchor is also relaxed (a larger change needing its own backtest + sign-off).
+
+(Caveat: G001's headline Sharpe 3.217→3.586 came from a separate, more aggressive study harness, not the default `forex_backtester.py`. G002 was measured on the default committed backtester for a clean relative comparison; the 0-new-trades result is harness-independent since no signal survived the EMA200 anchor.)
+
+### Decision (per task failure path)
+
+- **Reverted** the `_gate()` bypass (back to baseline trend-align + EMA200).
+- **Kept** `_in_spike_window` (rename) and `_in_reversal_window` (new) for future use.
+- **Kept** the FOREX-G001 metals DXY-bypass call, updated to the renamed `_in_spike_window` (behavior identical).
+- Tests: `tests/test_forex_geo_reversal.py` — 8/8 pass (detectors + a guard that reversal-window SHORTs remain trend-blocked in the shipped gate).
+
+### Follow-up for coordinator (NOT applied — needs sign-off)
+
+A genuine post-spike reversal-SHORT requires relaxing the EMA200 short-anchor inside the reversal window (the mean-reversion happens while price is still above the slow MA). That is a strategy-parameter change to a risk control → backtest + sign-off required before any deploy. Detectors are in place to build it.
+
+**Status:** TESTED_REJECTED (Sharpe gate). Detectors retained. Commit: see below.
+
+---
+
+## Task C-007: DEPLOYED — Expand Reddit coverage (forex subs + u/frankzforexflips user feed) ✓
+
+**Logged & Deployed:** 2026-06-10 by macro agent.
+**Files:** `macro_sentinel.py`, `tests/test_reddit_directional_sentiment.py`
+
+### Summary
+
+Broadened directional Reddit sentiment beyond equity-only WSB.
+
+- Renamed `_fetch_wsb_public_directional()` → `_fetch_reddit_trading_directional()`; updated the sole caller in `fetch_reddit_trading_sentiment()`.
+- Expanded the scan set (`_DIRECTIONAL_SUBREDDIT_ENDPOINTS`) to 19 endpoints — WSB on hot+new, plus 17 hot-only subs (`_DIRECTIONAL_SUBS`, limit=50, 1s sleep between each): forex/futures/algo (ForexStrategy, Forex, FuturesTrading, algotrading, Daytrading), options income (ThetaGang, OptionsWheel), broad equity (stocks, investing, TheWallStreet), dividend/income (Dividends, DividendInvesting, DividendGang), macro/geopolitical/commodity (worldnews, ukraine, Oil, energy).
+- Every post is now tagged with a `subreddit` key (WSB posts too) so downstream scoring can weight subs differently.
+- New `_fetch_user_trading_signals(username)` pulls `user/{username}/submitted.json` (limit=25), same keyword/ticker scoring; posts tagged `subreddit="u/{username}"` + `username`.
+- Wired `_fetch_user_trading_signals("frankzforexflips")` into `fetch_reddit_trading_sentiment()`; merged into `sentiment_summary`, `ticker_mentions`, and `result["subreddits"]["u_frankzforexflips"]`. User-feed posts also count toward `directional_sentiment_available`.
+- Health check unchanged (ok iff directional posts > 0); verified it still trips with the expanded source list.
+- Refactored shared scoring into `_score_reddit_post()` so subreddit and user-feed paths classify identically.
+
+**Tests:** `pytest tests/test_reddit_directional_sentiment.py` → 18 passed. Updated 7 unit-test refs to the new name; fixed a pre-existing failing test (`test_bullish_posts_classified_correctly` used "GME short squeeze" — `short`/`squeeze` is a keyword tie → neutral, not bullish; replaced with an unambiguously bullish title, no scoring-logic change). Added 5 new tests (user-feed scoring/tagging/error-handling, subreddit tagging, integration merge).
+
+**Self-Apply Lane:** data-source coverage + test fix only — no `config.py`, order-path, or scoring-weight changes.
+
+---
+
+## Task M-PRAW-001: Enable PRAW-based Reddit directional sentiment [COORDINATOR-GATED]
+
+**Requires coordinator action:** Add Reddit OAuth credentials to `config.py`:
+```
+REDDIT_CLIENT_ID     = "<your_app_client_id>"
+REDDIT_CLIENT_SECRET = "<your_app_client_secret>"
+REDDIT_USER_AGENT    = "BattureBot/1.0"   # already set, keep as-is
+```
+
+**Why:** The current C-006 replacement (Reddit public .json + keyword scoring) is working and
+restores `directional_sentiment_available`, but PRAW provides per-ticker scores, vote weights,
+and comment-body analysis unavailable via the unauthenticated endpoint. PRAW requires a free
+Reddit "script" OAuth app (https://www.reddit.com/prefs/apps, takes ~2 min to create).
+
+**Agent action once creds are added:** Wire `praw.Reddit(...)` call in `_fetch_reddit_trading_directional`
+as a higher-quality path; fall back to current public .json if PRAW credentials missing/failed.
+No strategy parameter changes — this is a data source improvement only (Self-Apply Lane).
+
+Logged: 2026-06-10 by macro agent (C-006 Tradestie replacement task).
+
+---
+
+## Task X-001: Signal quality audit (one-time, run when M-000 backlog is clear)
+Load last 30 days of macro_sentinel output from logs.
+Correlate each signal type with 3-day and 5-day price movement.
+Identify which signal sources have highest predictive correlation.
+Propose weight adjustments in trade_decider.py system prompt.
+Follow KAIZEN.md promotion protocol exactly.
