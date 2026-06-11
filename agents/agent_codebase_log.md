@@ -3,6 +3,50 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-10 — FOREX-G001: DXY geopolitical override deployed to forex_bot.py
+
+**Tag:** FOREX-G001
+**Commit:** 85e486a4d8e5ad7a498785f333100f3463e87b44
+**File changed:** `forex_bot.py`
+**Status:** DEPLOYED
+
+### Changes applied
+
+**1. Added module-level constants (after `get_dxy_trend_live()`, line ~309):**
+```python
+GEO_SPIKE_THRESH       = 0.020   # +2.0% daily gold return = geopolitical shock
+GEO_SPIKE_WINDOW_BARS  = 4       # override window duration (daily bars)
+```
+
+**2. Added `_gold_in_spike_window(daily: pd.DataFrame) -> bool` function:**
+Detects whether XAU has had a ≥+2% 1-day return in the last 4 bars.
+Returns False if daily is None or has fewer than 2 rows (safe default = filter stays ON).
+
+**3. Modified `ForexBot._gate()` DXY block:**
+Added `in_spike_window = _gold_in_spike_window(daily)` check.
+When True: logs "geo spike window active — DXY filter bypassed" and falls through.
+When False: original DXY UP/DOWN block logic unchanged.
+
+### KAIZEN gate results (from agent_macro_queue.md N-027, quant-analyst research)
+
+| Gate | Required | Baseline OOS | Override OOS | Status |
+|------|----------|-------------|--------------|--------|
+| Sharpe ≥ baseline × 1.05 | ≥ 3.378 | 3.217 | 3.586 | PASS |
+| MDD ≤ baseline | ≤ −30.190% | −30.190% | −30.190% | PASS |
+| CAGR ≥ baseline × 0.98 | ≥ 170.2% | 173.7% | 271.0% | PASS |
+
+Override-only trades (OOS, 58 trades): mean +1.70%, win rate 77.6%.
+
+### Test results
+- `test_forex_futures_bots.py`: 43 passed, 1 skipped ✓
+- `test_forex_h1_pipeline.py`: 7 failures confirmed pre-existing (stale API refs, not related to this change)
+- `test_forex_broker.py`: skipped (missing `oandapyV20` in sandbox env, pre-existing)
+
+### Commit method
+Used `tools/git_plumbing_commit.py` (plumbing path) due to stale `index.lock` ghost on virtiofs FUSE boundary. Bypass consistent with git_lock.py documented behaviour for this scenario.
+
+---
+
 ## 2026-06-10 — INFRA_STALE_INDEX_LOCK_CLEANUP
 
 **Tag:** INFRA_STALE_INDEX_LOCK_CLEANUP
@@ -7660,42 +7704,4 @@ Linear premium scaling + vol-based strike distance creates genuine Sharpe/CAGR/d
 
 #### Files to modify (all require coordinator approval before any edit)
 
-backtester.py only -- constants, _build_wheel_calendar(), WHEEL P&L case in _close_trade,
-WHEEL entries/exits in _simulate_one, WHEEL in layer breakdown, wheel_cal in all 3 prep dicts.
-
-No changes to config.py, wheel_layer.py, or any order paths.
-
----
-
-### PROPOSAL C-P-078 [LOW] -- C-000 queue spec: update batture-trading-bot entry
-
-**Status: PENDING_REVIEW**
-**File:** agents/agent_codebase_queue.md, Task C-000 task list
-
-batture-trading-bot (DAILY 09:00) does not exist in Windows Task Scheduler. Main bot runs as NSSM service BattureBot-Main. C-000 queue spec should be updated to reflect:
-- Check BattureBot-Main via: `powershell "(Get-Service BattureBot-Main).Status"`
-- tail logs/service_main.log for last run timestamps
-- Service is expected Stopped on weekends and after ~22:00 ET (hard-stop). This is normal.
-
----
-
-### PROPOSAL C-P-079 [HIGH] -- Update anthropic SDK 0.104.1 -> 0.107.0 (supersedes C-P-075)
-
-**Status: PENDING_REVIEW**
-
-pip list --outdated shows anthropic 0.104.1 -> 0.107.0. C-P-075 targeted 0.105.2 but the SDK has advanced 3 minor versions since that session. Verify Anthropic SDK changelog for 0.105/0.106/0.107 before upgrading -- check for breaking changes to messages.create(), model= parameter values, max_tokens behavior, and streaming parameters used in trade_decider.py.
-
-Proposed: `pip install --upgrade "anthropic==0.107.0"` after changelog review.
-C-P-075 is superseded by this proposal.
-
----
-
-_Session 6 C-000 complete. All 7 kaizen agents ran cleanly tonight (first clean sweep). C-006 verified CLOSED. 3 proposals filed: C-P-077 CRITICAL (WHEEL simulation design for C-014), C-P-078 LOW (queue spec), C-P-079 HIGH (anthropic SDK). No files modified._
-
----
-
-## 2026-06-07 — Session 7: C-000 Scheduled Task Health Check + C-002 Code Health
-
-### C-000 HEALTH SUMMARY — 2026-06-07 ~19:10 ET
-
-**Scope:** All BattureBot/kaizen scheduled tasks. Today is Sunday 2026-06-07. Last trading day: 2026-06-0
+backtester.py 

@@ -52,24 +52,4 @@ For each theme in `result["active_themes"]`:
   3. Is the thesis durable (structural/multi-month) or ephemeral (1-2 day news)?
   4. If durable + criteria met: add to watchlist.json directly (per KAIZEN.md authority) with full thesis annotation
 
-Do NOT wait for coordinator sign-off on watchlist additions. Do NOT surface as PENDING_REVIEW unless the thesis requires config.py changes or live order paths. A watchlist addition is within scope — research the thesis, validate the names, add them.
-
-### 6. Signal quality check
-- Which macro_sentinel.py sources fired in the last 24h?
-- Any sources returning errors, empty data, or stale results?
-- Any signal that fired but the bot didn't act on — should it have?
-Flag any source issues as PENDING_REVIEW proposals.
-
-### 6. Edge calibration
-Scope: trade_decider.py system prompt wording ONLY.
-Hard limits — never propose changes to:
-- MACRO_RISK_HALT, MACRO_RISK_CLOSE
-- Stop loss logic or percentages
-- Position sizing or max allocation
-
-## Task X-001: Signal quality audit (one-time, run when M-000 backlog is clear)
-Load last 30 days of macro_sentinel output from logs.
-Correlate each signal type with 3-day and 5-day price movement.
-Identify which signal sources have highest predictive correlation.
-Propose weight adjustments in trade_decider.py system prompt.
-Follow KAIZEN.md promotion protocol exactly.
+Do NOT wait for coordinator sign-off on watchlist addition
