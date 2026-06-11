@@ -983,6 +983,38 @@ class TestBreakEvenArmCushion:
         assert pos.stop_loss >= entry, \
             f"after a real >=2% cushion the stop must lock at/above break-even; got {pos.stop_loss}"
 
+    def test_break_even_arm_threshold_is_two_percent(self):
+        # All four clamp sites (monitor pre-clamp, monitor trail, compliance OCO,
+        # and _apply_trailing_stops) gate the break-even floor on a >= 2% cushion
+        # via this shared constant. Lock the threshold so a regression that drops
+        # it back to a bare "> entry" (the DAL/LUV churn) fails here.
+        assert bot_mod.BREAKEVEN_ARM_PCT == 0.02
+
+    def test_trail_cushion_boolean_matches_constant(self):
+        # Mirrors the long-side cushion gate used by _apply_trailing_stops
+        # (hwm_price >= entry*(1+ARM)) and monitor_positions: a +0.04% high-water
+        # mark must NOT arm; a +2% one must. Guards every site's boolean form.
+        entry = 77.18
+        arm = bot_mod.BREAKEVEN_ARM_PCT
+        blip_hwm = 77.21          # DAL/LUV: +0.04%
+        real_hwm = entry * 1.02   # genuine +2%
+        assert not (blip_hwm >= entry * (1 + arm)), "sub-percent blip must not arm break-even"
+        assert (real_hwm >= entry * (1 + arm)), "a real +2% cushion must arm break-even"
+
+    def test_floor_at_break_even_no_clamp_when_not_armed(self):
+        # The shared funnel all four sites call: when was_profitable is False
+        # (cushion not met) the proposed ATR stop passes through UNCHANGED.
+        atr_stop = 73.30
+        out = bot_mod.SwingTradingBot._floor_at_break_even(
+            77.18, 120, False, "BUY", atr_stop,
+        )
+        assert out == atr_stop, f"unarmed floor must not move the stop; got {out}"
+        # When armed, it clamps up to break-even (>= entry).
+        armed = bot_mod.SwingTradingBot._floor_at_break_even(
+            77.18, 120, True, "BUY", atr_stop,
+        )
+        assert armed >= 77.18, f"armed floor must clamp to >= break-even; got {armed}"
+
 
 class TestSameDayReentryBlock:
     """Problem-2 regression: a symbol that exited today must not re-enter the

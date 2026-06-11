@@ -5096,13 +5096,15 @@ class SwingTradingBot:
                     desired_stop = hwm["price"] + multiplier_used * atr_val
 
                 # -- Break-even hard floor (Rule 1) --
-                # A previously-profitable trade (HWM moved past entry) must
-                # never have a stop worse than break-even (entry +/- exit
-                # fees). Applied every cycle; only kicks in when a stop is
-                # queued (desired_stop > 0).
+                # A trade that has banked a real cushion (HWM >= BREAKEVEN_ARM_PCT
+                # past entry) must never have a stop worse than break-even (entry
+                # +/- exit fees). The cushion gate is REQUIRED: arming on a bare
+                # HWM > entry (any fraction) yanked the ATR stop up to entry and
+                # the spread filled it instantly — the DAL/LUV 2026-06-11 churn.
+                # Applied every cycle; only kicks in when a stop is queued.
                 was_profitable = (
-                    (side == "long" and hwm["price"] > entry_price)
-                    or (side == "short" and hwm["price"] < entry_price)
+                    (side == "long" and hwm["price"] >= entry_price * (1 + BREAKEVEN_ARM_PCT))
+                    or (side == "short" and hwm["price"] <= entry_price * (1 - BREAKEVEN_ARM_PCT))
                 )
                 if was_profitable and desired_stop > 0:
                     break_even, fee_per_share = _break_even_price(
@@ -5124,11 +5126,13 @@ class SwingTradingBot:
                         )
 
                 # Rule 1: break-even floor on the broker-side trail.
-                # If the position has been profitable (hwm["pct"] > 0),
-                # the proposed stop is clamped at the round-trip-fee-adjusted
-                # break-even price so a winning trade can never trail back
-                # into a loss after fees.
-                if desired_stop > 0 and hwm.get("pct", 0.0) > 0 and entry_price > 0:
+                # If the position has banked a real cushion (hwm["pct"] >=
+                # BREAKEVEN_ARM_PCT), the proposed stop is clamped at the
+                # round-trip-fee-adjusted break-even price so a winning trade can
+                # never trail back into a loss after fees. The cushion gate is
+                # REQUIRED — a bare hwm pct > 0 armed break-even on a sub-percent
+                # blip and the spread stopped it out (DAL/LUV 2026-06-11 churn).
+                if desired_stop > 0 and hwm.get("pct", 0.0) >= BREAKEVEN_ARM_PCT and entry_price > 0:
                     _action = "BUY" if side == "long" else "SELL"
                     desired_stop = self._floor_at_break_even(
                         entry_price, abs(qty_signed), True, _action, desired_stop,
