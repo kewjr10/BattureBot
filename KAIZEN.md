@@ -271,8 +271,12 @@ positions get tighter stops — the exact failure mode of H-001 is avoided.
 **Implementation:** Change `elif _gain_pct >= 0.5:` → `elif _gain_pct >= 0.3:` in
 `backtester.py:_simulate_one()` (line 825). One-line change.
 
-**Status:** PENDING_COORDINATOR_AUTHORIZATION. Requires backtester.py modification
-(coordinator-gated strategy parameter). Owner: agent_hold | Date added: 2026-06-07
+**Status:** EXECUTED → **REJECTED** 2026-06-10 (as queue task H-SR-001 — same item).
+Isolated gate (MOON_MAX=0 + no-WHEEL): Sharpe +6.5% (PASS), DD flat (PASS), CAGR −7.7% (FAIL).
+Lowering Tier 1 50%→30% sacrifices CAGR beyond the 2% gate; full-system cross-check rejects harder
+(freed-capital DD cascade, 4.2%→29.2%). Production HOLD_TRAIL_TIER1_PCT=0.50 confirmed optimal —
+extends the H-001…H-009 local-optimum finding to the graduated-trail tier parameters. No change
+shipped. See agent_hold_log.md 2026-06-10. Owner: agent_hold | Date added: 2026-06-07 | Closed: 2026-06-10
 
 ### [agent_macro 2026-06-06] CPI-day regime gate for trade_decider
 

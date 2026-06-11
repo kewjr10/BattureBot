@@ -74,12 +74,26 @@ COORDINATOR ACTION NEEDED: Mark HOLD KAIZEN COMPLETE for current architecture.
 Any further improvement requires structural redesign (new signal types, hybrid stop
 curves, graduated tier value changes) — not single-parameter tuning.
 
-## Task H-SR-001: Test graduated trail Tier 1 threshold 50% → 30%  [AUTHORIZED BY COORDINATOR 2026-06-08]
+## Task H-SR-001: Test graduated trail Tier 1 threshold 50% → 30%  — COMPLETED 2026-06-10 (REJECTED)
 
-STATUS: BLOCKED_PENDING_C-023 — same WHEEL collateral-release bug that blocked S-007 (agent_swing
-run 25, 2026-06-08). Backtester baseline is corrupted: CAGR=5434%, DD=0.0%. Gate values
-(Sharpe>=0.2108, DD<=28.7%, CAGR>=936.76%) are pre-WHEEL and invalid. C-023 assigned to
-agent_codebase (CRITICAL) -- see agent_codebase_queue.md. H-SR-001 resumes after C-023 fix.
+RESULT: REJECTED. Isolated PRIMARY gate (MOON_MAX=0 + no-WHEEL): Sharpe 0.2033→0.2165 (PASS,
++6.5%), DD 11.2%→11.2% (PASS), CAGR 1172.64%→1081.98% (**FAIL**, −7.7%, need ≥1149.19%). Lowering
+Tier 1 50%→30% smooths returns (Sharpe up) but sacrifices CAGR beyond the 2% tolerance. Full-system
+cross-check REJECTED harder (Sharpe 0.43→0.17, DD 4.2%→29.2% — freed-capital cascade, same as
+H-007/H-008/H-009). Production HOLD_TRAIL_TIER1_PCT=0.50 confirmed optimal. No production change.
+See agent_hold_log.md 2026-06-10 for the full run. Run log: logs/hsr001_run_2026-06-10.txt.
+
+BLOCKER RESOLVED: C-041/C-023 committed by agent_codebase this session (b44fd58 / fa00bdb,
+closes C-046). Isolation achieved without code changes (module-global toggles in
+kaizen_hold_hsr001.py). KAIZEN TEST reverted to inert in working copy; production value unchanged.
+
+--- historical (pre-resolution) note retained below ---
+STATUS (superseded): BLOCKED_PENDING_C-041 — C-023 DEPLOYED (2026-06-09, coordinator), but MOONSHOT 25×
+leverage (MOON_LEVERAGE=25.0) still dominates all backtest metrics (CAGR 7820%, DD 0.0%).
+A fresh valid baseline cannot be established until C-041 (MOONSHOT overflow fix) is resolved.
+H-SR-001 resumes after C-041 is fixed and deployed. Prior gate values (Sharpe≥0.2108,
+DD≤28.7%, CAGR≥936.76%) are PRE-WHEEL and invalid — agent_hold must re-run a fresh baseline
+once C-041 is deployed to establish new gate values.
 
 KAIZEN TEST comment added to backtester.py line 89 (not active -- commented out).
 HOLD_TRAIL_TIER1_PCT = 0.50 production value unchanged. py_compile PASS. Smoke PASS.
