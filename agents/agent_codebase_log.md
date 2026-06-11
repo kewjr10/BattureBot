@@ -3,6 +3,65 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-10 — INFRA_STALE_INDEX_LOCK_CLEANUP
+
+**Tag:** INFRA_STALE_INDEX_LOCK_CLEANUP
+**Commit:** 9428e1cf658c671ccec7123fdf720dad96f0f68b
+**Status:** COMPLETE
+
+### Problem
+
+`.git/index.lock` left behind by killed/crashed git porcelain processes persisted
+on the Linux-Windows virtiofs FUSE boundary (Linux EPERM on unlink), blocking all
+subsequent porcelain git commands until manual `Remove-Item` on Windows.
+
+### Fix — tools/git_lock.py
+
+- **`_is_git_process_running()`**: psutil -> tasklist (Win) -> pgrep (Linux).
+- **`_clear_stale_index_lock(repo_path, *, _wait_timeout=10.0)`**: called inside
+  `git_serialize_lock()` before acquiring its own flock, on both platforms.
+  - Lock absent: no-op.
+  - Age > 30 s and no git running: `os.unlink()`.
+    - Windows: succeeds; logs "removed stale .git/index.lock (age Ns)".
+    - Linux/virtiofs EPERM: logs actionable `Remove-Item` hint and continues.
+      Plumbing-only callers (git_plumbing_commit) are unaffected.
+  - Lock appears active: waits up to _wait_timeout s, then RuntimeError.
+- **Exception path**: second cleanup pass if a subprocess leaves a new lock.
+
+### One-time manual step required
+
+A 9-hour stale lock exists now (Linux cannot delete it). Run once on Windows:
+
+```powershell
+Remove-Item C:\Users\kewjr\BattureBot\.git\index.lock
+```
+
+After that, the new code handles future stale locks automatically on Windows.
+
+### Tests — tests/test_git_index_lock_cleanup.py (9 tests, all green)
+
+test_no_lock_is_noop, test_stale_lock_removed, test_stale_lock_removed_default_git_check,
+test_fresh_lock_raises_after_timeout, test_lock_cleared_while_waiting,
+test_git_running_keeps_fresh_lock_waiting, test_stale_lock_cleared_before_yield,
+test_no_lock_context_enters_cleanly, test_returns_bool
+
+---
+
+## 2026-06-10 — INDEX_STAGED_STATE_CHECK_macro_sentinel
+
+**Tag:** INDEX_STAGED_STATE_CHECK_macro_sentinel
+**Status:** COMPLETE — no action required.
+**Requested by:** Coordinator
+
+**Findings:**
+- `git status` ran clean — no `index.lock` present.
+- `git diff --cached macro_sentinel.py` produced no output (nothing staged).
+- `git ls-files --stage macro_sentinel.py` confirmed index blob hash `458afc986130af863229f49b78410ea6eb71bc7a` matches HEAD exactly (stage 0).
+- The stale staged state described in the task had already been resolved by a prior session.
+- No plumbing fix needed; no files changed.
+
+---
+
 ## 2026-06-10 — FOREX_TEST_LOG_CONTAMINATION
 
 **Tag:** FOREX_TEST_LOG_CONTAMINATION
@@ -55,6 +114,46 @@ for _lg, _h in _restored_handlers:
 **Files changed:**
 - `tests/conftest.py` — added forex logger FileHandler isolation
 - `tools/git_plumbing_commit.py` — new; virtiofs-safe git plumbing commit wrapper
+
+---
+
+## 2026-06-10 — FOREX-W001 (NO-OP: XAU_USD already in instrument universe)
+
+**Tag:** FOREX-W001
+**Status:** NO CHANGE MADE — XAU_USD was already present. See investigation findings.
+**Requested by:** Coordinator (watchlist addition task)
+
+### Investigation
+
+Coordinator task requested adding XAU_USD to the OANDA forex bot's scan universe, citing a missed gold trade.
+
+**Finding:** XAU_USD is already the **first** instrument in `forex_bot.py`'s `INSTRUMENTS` list (line 184, working tree). No modification was needed or made.
+
+```python
+# forex_bot.py line 182-193 (working tree — multi-pair expansion, uncommitted as of 2026-06-10)
+INSTRUMENTS: List[Instrument] = [
+    Instrument("XAU_USD", "XAU", "USD", "metal", "metal"),   # ← already present
+    Instrument("EUR_USD", "EUR", "USD", "fx",    "EUR_USD"),
+    ...
+]
+```
+
+`PRICE_PRECISION["XAU_USD"] = 3` and the DXY INVERSE filter for metals are both correctly configured. Commodity-instrument handling (pip size, sizing) was verified intact.
+
+**Note on HEAD vs working tree:** The HEAD-committed `forex_bot.py` is the original single-instrument XAU-only bot (`SYMBOL = "XAUUSD"`). The working tree holds a multi-pair expansion (also XAU_USD first) that has not yet been committed. Both versions include XAU_USD.
+
+**Note on `_coordinator_fx_short.py` comment:** That file contains "(XAU_USD was confirmed INSTRUMENT_NOT_TRADEABLE on this forex-only account)" — this was a historical note from a one-shot coordinator script for a different account context. It does not reflect the current working tree or the multi-pair expansion.
+
+### Likely cause of missed trade (not investigated here)
+
+The trade was NOT missed because XAU_USD was absent. Possible causes to investigate:
+1. **DXY filter** — `if sig == "LONG" and dxy == "UP": return "DXY uptrend blocks metal longs"`. Check `logs/forex_bot.log` for "DXY uptrend blocks metal longs" on the date in question.
+2. **Second-touch filter** — `if not has_second_touch(sigs, i, sig)`. Recently raised to `SECOND_TOUCH_LOOKBACK=80` (commit fbc7716). Check log for "no second touch".
+3. **Trend alignment** — requires daily AND weekly trend both UP/DOWN.
+4. **Realized vol gate** — skips if 30d annualised vol > 60%.
+5. **Multi-pair expansion uncommitted** — if the NSSM service somehow ran the HEAD (single-instrument) version, the daily scan logic is different but XAU_USD is still the only instrument.
+
+**Coordinator action:** Check `logs/forex_bot.log` for the scan cycle that should have caught the signal to identify the actual gate that fired.
 
 **Commit:** `8d86a93c5a6c28e7b392f1c771e18c9f52dc32f8`
 
@@ -7599,780 +7698,4 @@ _Session 6 C-000 complete. All 7 kaizen agents ran cleanly tonight (first clean 
 
 ### C-000 HEALTH SUMMARY — 2026-06-07 ~19:10 ET
 
-**Scope:** All BattureBot/kaizen scheduled tasks. Today is Sunday 2026-06-07. Last trading day: 2026-06-06 (Friday).
-
-#### Task Status Table
-
-| Task | Schedule | Last Run | Result | Status |
-|---|---|---|---|---|
-| batture-monitor-at-open | Weekdays 09:30 | **2026-06-05** | 0 | ⚠️ MISSED 6/6 |
-| batture-monitor-midday | Weekdays 12:30 | **2026-06-05** | 0 | ⚠️ MISSED 6/6 |
-| batture-monitor-pre-close | Weekdays 15:00 | **2026-06-05** | 0 | ⚠️ MISSED 6/6 |
-| batture-monitor-pre-open | Weekdays 08:30 | **2026-06-05** | 0 | ⚠️ MISSED 6/6 |
-| batture-overnight | Daily 01:30 | 2026-06-07 01:30 | **1** | ⚠️ EXIT CODE 1 |
-| batture-pending-exits | Weekdays 08:30 | 2026-06-05 | 0 | OK (weekend) |
-| batture-service-start | On-demand | 2026-06-05 12:21 | 1 | OK (nssm already running) |
-| kaizen-swing | Daily 18:30 | 2026-06-07 18:30 | 0 | ✅ |
-| kaizen-hold | Daily 18:35 | 2026-06-07 18:35 | 0 | ✅ |
-| kaizen-moonshot | Daily 18:40 | 2026-06-07 18:40 | 0 | ✅ |
-| kaizen-wheel | Daily 18:45 | 2026-06-07 18:45 | 0 | ✅ |
-| kaizen-edgar | Daily 17:30 | 2026-06-07 17:30 | 267009 | ✅ (running) |
-| kaizen-codebase | Daily 19:00 | 2026-06-07 19:00 | 267009 | ✅ (this session) |
-| kaizen-coordinator | Daily 02:00 | 2026-06-07 02:00 | 0 | ✅ |
-| kaizen-macro | Daily 20:00 | 2026-06-06 20:00 | 0 | OK (runs at 20:00 tonight) |
-| batture-trading-bot | — | — | — | ❌ DOES NOT EXIST (stale queue doc — see C-P-078) |
-
-**267009 = 0x41001 = STILL_ACTIVE** (task currently running, not a failure).
-
-#### BattureBot-Main Service Status
-- **Service:** STOPPED — normal for Sunday (bot hard-exits after 5 PM ET; NSSM AppExit 0 Exit policy)
-- **service_main.log:** Bot started at 18:51 ET and 18:53 ET today, detected market closed, exited normally
-- **Equity:** $96,233 paper (confirmed via Alpaca API during smoke test at 19:04 ET)
-
-#### C-002 Code Health
-
-**Import chain:** All 9 modules imported successfully — `swing_trading_bot_v2`, `macro_sentinel`, `trade_decider`, `broker`, `hold_classifier`, `daily_review`, `config`, `execution_score`, `contrarian_monitor` — **ALL OK**.
-
-**Smoke test (KAIZEN standard):**
-```
-SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
-ALL SMOKE TESTS PASSED
-```
-
-**pip list --outdated (2026-06-07):**
-
-| Package | Current | Latest | Priority |
-|---|---|---|---|
-| anthropic | 0.104.1 | **0.107.1** | HIGH (C-P-079 targets 0.107.0; update to 0.107.1) |
-| yfinance | 1.3.0 | **1.4.1** | LOW (no CVE; check changelog) |
-| pydantic_core | 2.46.4 | 2.47.0 | LOW |
-| beautifulsoup4 | 4.14.3 | 4.15.0 | LOW |
-| uv | 0.11.16 | 0.11.19 | LOW |
-| pypdf, pdfminer.six, idna, platformdirs, soupsieve | minor | minor | LOW |
-
-**Dead code scan:** 471 public functions across all .py files; 115 flagged as potentially uncalled by naive AST scan (misses method calls and attribute access — most are false positives). Notable genuine candidates: `governance_signals.py:apply_governance_modifier`, `governance_signals.py:governance_signal_summary`, `backtester.py:run_profit_factor_walkforward`. Filed as LOW.
-
----
-
-#### Issues Requiring Proposals
-
-**1. batture-overnight exit code 1** (HIGH) → C-P-080
-
-**2. Monitor tasks missed Friday 6/6** (LOW) → C-P-083
-
-**3. overnight_agent.py Reddit cashtag non-ticker yfinance errors** (MEDIUM) → C-P-081
-
-**4. anthropic SDK version update** (HIGH) → update to C-P-079 (now 0.107.1 not 0.107.0)
-
-**5. yfinance 1.3.0 → 1.4.1 update consideration** (LOW) → C-P-082
-
----
-
-### PROPOSAL C-P-080 [HIGH] — batture-overnight Claude session exit code 1 (2026-06-07)
-
-**Status: PENDING_REVIEW**
-
-**Observed:** `\batture-overnight` ran at 01:30:01 AM on 2026-06-07 and returned `Last Result: 1`.
-
-**Root cause analysis:** The task runs `powershell.exe -ExecutionPolicy Bypass -NonInteractive -File C:\Users\kewjr\BattureBot\claude-smart-resume.ps1`. The smart-resume script propagates Claude's exit code via `exit $exitCode`, or exits with `exit 1` when max retries are reached. Exit code 1 = Claude binary returned 1 OR the script hit max retries and gave up.
-
-This is NOT a failure of `overnight_agent.py` (the NSSM daemon) — that service ran successfully and logged "OVERNIGHT CYCLE DONE" at 05:04 AM (service_overnight.log). The batture-overnight scheduled task is a kaizen/research Claude session, separate from the daemon.
-
-**Impact:** The Claude-driven overnight research session for 2026-06-07 did not complete. Any `PENDING_REVIEW` proposals that would have been written by the overnight Claude session were not filed. kaizen-coordinator ran at 02:00 AM successfully (result=0), so it may have picked up partial work or had nothing to coordinate.
-
-**Investigation needed:**
-1. Check `logs/agent_codebase_runner.log` or any overnight-specific runner log for the smart-resume output at ~01:30 AM.
-2. Determine if exit code 1 = Claude failure (model unavailable, rate limit, auth issue) or max-retries exceeded.
-3. Relate to C-039 (which proposes retry logic for exit code -1 from claude.exe). Exit code 1 from Claude binary may warrant similar retry treatment.
-
-**Proposed fix (proposals only):**
-- **Option A:** In `claude-smart-resume.ps1`, add a retry loop for exit codes 1 AND -1 (both indicate transient Claude failures): up to 3 retries with 120s delay before returning the error code. Mirrors C-039 proposal for agent_runner.ps1.
-- **Option B:** Log the Claude exit code to `logs/overnight_smart_resume.log` so future sessions can distinguish "Claude returned 1" from "max retries reached" — currently both are silent in the smart-resume output.
-- **Recommendation:** Option B first (observability), then Option A (retry) once the cause is confirmed.
-
-**Note:** Also check `logs/agent_codebase_runner.log` first line for the ~01:30 AM run to confirm this was indeed the overnight agent session.
-
-**Rollback:** N/A (proposal only — no code changes yet).
-
----
-
-### PROPOSAL C-P-081 [MEDIUM] — overnight_agent.py: Reddit cashtag words ($SHORT/$SWING/SELL) passed to yfinance
-
-**Status: PENDING_REVIEW**
-
-**Observed:** `logs/service_overnight.log` at 05:03 AM shows yfinance ERROR calls for non-ticker strings:
-```
-yfinance: ['SELL']: possibly delisted; no timezone found
-yfinance: $SHORT: possibly delisted; no price data found
-yfinance: $SWING: possibly delisted; no price data found (period=1y/5d/2d, all fail)
-yfinance: ['SHORT']: possibly delisted; no timezone found
-yfinance: ['SWING']: possibly delisted; no timezone found
-```
-
-**Root cause hypothesis:** Reddit posts use `$SELL`, `$SHORT`, `$SWING` as sentiment cashtags (not real tickers). The overnight agent's Reddit cashtag extractor (likely `_queue_strong_pre_market_signals` → `fetch_reddit_trading_sentiment` → cashtag regex) extracts these and passes them to yfinance for price lookup. The lookups fail because these are not real equity tickers.
-
-**Impact:**
-1. Log noise — ERROR entries on every overnight cycle that contains Reddit discussion with these terms
-2. Wasted API calls — yfinance makes 3 attempts per failed ticker (period=1y, 5d, 2d)
-3. Possible false signal suppression — if the cashtag extractor is returning these as "detected tickers", downstream signal logic may process them incorrectly
-
-**Proposed fix:**
-In the Reddit cashtag extraction path in `overnight_agent.py` (or the calling function), add a denylist filter before yfinance lookup:
-```python
-# Proposed addition — KAIZEN agent_codebase 2026-06-07
-_CASHTAG_DENYLIST = frozenset({
-    'SELL', 'BUY', 'HOLD', 'SHORT', 'LONG', 'CALLS', 'PUTS',
-    'SWING', 'SCALP', 'YOLO', 'DD', 'TA', 'WSB', 'ATH', 'ITM',
-    'OTM', 'ATM', 'DTE', 'IV', 'SPY', 'MOON', 'BEAR', 'BULL',
-    # Add any other commonly misidentified sentiment cashtags
-})
-
-def _is_valid_ticker(sym: str) -> bool:
-    sym = sym.lstrip('$').upper()
-    if sym in _CASHTAG_DENYLIST:
-        return False
-    if not (1 <= len(sym) <= 5):
-        return False
-    if not sym.isalpha():
-        return False
-    return True
-```
-Filter the extracted cashtag list through `_is_valid_ticker()` before passing to yfinance. Zero behavior change for real tickers.
-
-**Rollback:** Remove the filter — all cashtags pass through again (same as current behavior).
-
-**Note:** `SPY` is included in the denylist with caution — SPY IS a real ticker, but it's universally known and would already be in the watchlist. The denylist should NOT be applied to watchlist lookups, only to Reddit-extracted cashtags. Scope the filter to the cashtag extraction path only.
-
----
-
-### PROPOSAL C-P-082 [LOW] — yfinance 1.3.0 → 1.4.1 update consideration
-
-**Status: PENDING_REVIEW**
-
-**Observed:** `pip list --outdated` shows `yfinance 1.3.0 → 1.4.1` (a full minor version bump across multiple patch releases).
-
-**Dependency exposure:** yfinance is used in `backtester.py`, `swing_trading_bot_v2.py`, `overnight_agent.py`, `macro_sentinel.py`, and nearly every data-fetching path. A breaking change in yfinance 1.4.x would break the entire bot.
-
-**Pre-upgrade checks required (proposals only — coordinator to authorize):**
-1. Review [yfinance 1.4.x changelog](https://github.com/ranaroussi/yfinance/releases) for API-breaking changes (`.download()`, `.Ticker().history()`, `.options`, `.info` field names).
-2. The known `yfinance cache gotcha` (corrupted sqlite cache, documented in memory) — verify 1.4.1 has the same self-heal behavior or adds better cache handling.
-3. Run backtester.py smoke test (`python backtester.py --walkforward` on a single ticker) immediately after upgrade to confirm data fetching still works.
-
-**Recommendation:** Do not upgrade until a trading week with paper-mode verification. Apply during a weekend only, after coordinator authorization. Current 1.3.0 is functional.
-
-**Rollback:** `pip install yfinance==1.3.0`
-
----
-
-### C-P-079 UPDATE — anthropic SDK target: 0.107.0 → 0.107.1
-
-**Status: PENDING_REVIEW (supersedes C-P-079)**
-
-The latest available is now `anthropic==0.107.1` (was 0.107.0 when C-P-079 was filed). Update the proposed pip command to:
-```
-pip install --upgrade "anthropic==0.107.1"
-```
-All other C-P-079 analysis and risk assessment remain valid.
-
----
-
-### PROPOSAL C-P-083 [LOW] — batture-monitor-* tasks missed Friday 2026-06-06 market day
-
-**Status: PENDING_REVIEW**
-
-**Observed:** All 4 market-monitoring tasks (batture-monitor-at-open, batture-monitor-midday, batture-monitor-pre-close, batture-monitor-pre-open) last ran 2026-06-05 (Thursday). None ran on 2026-06-06 (Friday, a full market day). Next run scheduled 2026-06-08 (Monday).
-
-**Likely root cause:** All 4 tasks are configured with `Power Management: Stop On Battery Mode, No Start On Batteries`. If the host machine was on battery power during market hours on Friday (9:30 AM–3:00 PM ET), the tasks would be prevented from starting. Evidence that the machine WAS running in the evening: `kaizen-macro` ran at 8:00 PM on 6/6 successfully — but market monitor tasks run during daytime hours only.
-
-**Impact:** No position monitoring snapshots exist for Friday 6/6. Any position opened before Thursday close had no intraday monitoring on Friday. Since the service log shows the bot running (service_main.log has entries up to 6/7), positions were still managed by the main NSSM service — but the separate monitoring tasks that generate position snapshots/reports did not fire.
-
-**Proposed fix (two options):**
-- **Option A:** Remove `No Start On Batteries` restriction from the 4 monitor tasks. Position monitoring is lightweight (position_monitor.py) and the risk of not monitoring on a battery cycle outweighs the power drain.
-- **Option B:** Add `StartWhenAvailable` flag to the 4 tasks so they fire as soon as the machine resumes from a sleep/battery state (even if the scheduled time passed). This ensures at least one snapshot per market day even if the machine was sleeping at the exact scheduled time.
-- **Recommendation:** Option B (StartWhenAvailable) — least invasive, handles sleep/wake scenarios without changing power management policy.
-
-**Note:** Confirm whether machine was on battery on 6/6 before implementing — if machine was plugged in but tasks still missed, root cause is different (possibly sleeping at scheduled times with different wake settings).
-
-**Rollback:** Remove the StartWhenAvailable flag via `schtasks /Change`.
-
----
-
-_Session 7 C-000 complete. Results: 1 overnight task exit code 1 (C-P-080), 4 monitor tasks missed Friday (C-P-083), all 7 kaizen agents ran tonight. C-002: all imports OK, smoke test PASSED. 5 proposals filed: C-P-080 HIGH, C-P-081 MEDIUM, C-P-082 LOW, C-P-083 LOW, C-P-079 version update. No files modified._
-
----
-
-### FIX C-FOREX-PID-001 [SELF-APPLY] — Stale PID file causes false "Already running" on startup
-
-**Status: APPLIED**
-**Date:** 2026-06-07
-**Category:** Kaizen Self-Apply Lane — PID/lock-file handling
-**Files changed:** `forex_bot.py`, `requirements.txt`, `tests/test_forex_futures_bots.py`
-
-**Bug:** On startup, `_acquire_single_instance_lock()` read `forex_bot.pid` and called the custom ctypes-based `_pid_alive()` to check liveness. If the previous process died without a clean exit (NSSM kill, DNS failure, crash), the PID file was left behind. The ctypes implementation was unreliable on Windows — it could return `True` for a dead PID when NSSM still held an open handle to the terminated process, or when Windows reused the PID for an unrelated process. This caused the bot to log `"Already running (PID XXXX), exiting."` and never start, requiring manual deletion of `logs/forex_bot.pid`.
-
-**Root cause:** `_pid_alive()` used raw `ctypes.windll.kernel32.OpenProcess` / `WaitForSingleObject`. This correctly detects a running process but has two failure modes: (1) NSSM's lingering handle to the just-killed process keeps `OpenProcess` succeeding; (2) Windows PID reuse — a new unrelated process gets the recycled PID before the new forex_bot reads the lock file.
-
-**Fix:**
-1. Replaced `_pid_alive()` with a single-line psutil implementation: `return psutil.pid_exists(pid)`. psutil is cross-platform, well-tested, and correctly handles Windows process handle semantics.
-2. Changed `_acquire_single_instance_lock()` to explicitly `unlink()` the stale
-
----
-
-## C-WL-CANADA-001 -- Coordinator-Directed Watchlist Addition: Canadian Sour Crude (WCS) Producers
-
-**Date:** 2026-06-07
-**Directive:** Coordinator sign-off; added directly (no PENDING_REVIEW required)
-**Thesis:** WCS (Western Canada Select) substitutes for Hormuz-disrupted Middle Eastern sour crude.
-Extends existing energy holdings (VLO, MPC, PSX, USO, SLB, EQT). SPR sour-runway depletion thesis.
-
-### Actions Taken
-
-**Added to watchlist.json + _additions_canada_sour_2026_06_07 block (symbols array updated):**
-
-| Ticker | Exchange | Market Cap | Est. 30d Vol | Hedge | Notes |
-|--------|----------|------------|--------------|-------|-------|
-| CVE | NYSE+TSX | ~0B USD | ~30-35% | No | Cenovus; large-cap integrated, top WCS volume |
-| CNQ | NYSE+TSX | ~5B USD | ~25-30% | No | Cdn Natural Resources; largest E&P, lowest vol |
-| BTE | NYSE+TSX | ~.1B USD | ~50% (borderline) | No (vol_watch=true) | Baytex; pure-play heavy oil |
-| OBE | NYSE American+TSX | ~00M USD | >60% (est.) | **YES** | Obsidian; small cap, thin float, size 25-50% |
-
-**Routed to data/monitor_only.json (no US listing):**
-
-| Coordinator Ticker | TSX Symbol | Notes | Express Via |
-|--------------------|------------|-------|-------------|
-| TVE | TVE.TO | Tamarack Valley Energy; TSX only | CVE, BTE, OBE, USO |
-| HWT | HWX.TO | Headwater Exploration; coordinator used HWT, TSX ticker is HWX | CVE, BTE, OBE, USO |
-
-### Validation
-
-- watchlist.json: JSON valid, 74 symbols (was 70), CVE/CNQ/BTE/OBE in symbols + additions block. All prior blocks intact.
-- data/monitor_only.json: JSON valid, 9 entries, TVE and HWX present, express_via set.
-- No order paths touched. No config.py modified.
-
----
-
-## C-XOVR-HEDGE-001 — 2026-06-08 13:54:16 UTC
-
-**HEDGE ORDER SUBMITTED** (coordinator-directed)
-- underlying: `XOVR` long 2000 shares
-- hedge: `XOVR260717P00019000` qty=20 contracts
-- limit_price: 1.00  ask_at_time: 0.0
-- order_id: `a6c8897e-1b0d-41a1-8aa6-2734f6ae8331`  status: pending_new  http: 200
-- chosen_reason: exact_target
-
----
-
-## 2026-06-08 — SESSION 8: Task C-000 Health Check + Code Audit
-
-_Session start: 19:00 ET. Session 8 of the codebase kaizen agent._
-
----
-
-### C-000: Scheduled Task Health Check (2026-06-08 ~19:05 ET)
-
-**Method:** `schtasks /Query /FO CSV /NH /V` filtered for batture|kaizen tasks.
-
-| Task | Expected | Last Run | Last Result | Status | Assessment |
-|---|---|---|---|---|---|
-| batture-monitor-at-open | Daily 09:30 M-F | 6/8 09:30 | **0** | Ready | ✅ GREEN |
-| batture-monitor-pre-open | Daily 08:30 M-F | 6/8 08:30 | **0** | Ready | ✅ GREEN |
-| batture-monitor-midday | Daily 12:30 M-F | 6/8 12:30 | **0** | Ready | ✅ GREEN |
-| batture-monitor-pre-close | Daily 15:00 M-F | 6/8 15:00 | **0** | Ready | ✅ GREEN |
-| batture-pending-exits | M-F 09:30 every 10min | 6/8 15:00 | **0** | Ready | ✅ GREEN |
-| batture-overnight | Daily 01:30 | 6/8 01:30 | **1** | Ready | ⚠️ ORANGE — exit code 1 (recurring; C-P-080 covers) |
-| batture-service-start | On-demand | 6/5 12:21 | **1** | Ready | ℹ️ On-demand task; result=1 expected (nssm start when service already running) |
-| kaizen-codebase | Daily 19:00 | 6/8 19:00 | **267009** | Running | ✅ GREEN — this session |
-| kaizen-coordinator | Daily 02:00 | 6/8 02:00 | **0** | Ready | ✅ GREEN |
-| kaizen-edgar | Daily 17:30 | 6/8 17:30 | **267009** | Running | ✅ GREEN (running now); prev run 6/7 result=-2147020576 ⚠️ see C-P-084 |
-| kaizen-hold | Daily 18:35 | 6/8 18:35 | **267009** | Running | ✅ GREEN — running in parallel |
-| kaizen-macro | Daily 20:00 | 6/7 20:00 | **0** | Ready | ✅ GREEN — scheduled 8PM, not yet fired today (normal) |
-| kaizen-moonshot | Daily 18:40 | 6/8 18:40 | **0** | Ready | ✅ GREEN |
-| kaizen-swing | Daily 18:30 | 6/8 18:30 | **267009** | Running | ✅ GREEN — running in parallel |
-| kaizen-wheel | Daily 18:45 | 6/8 18:45 | **0** | Ready | ✅ GREEN |
-| batture-trading-bot | Daily 09:00 | N/A | N/A | NOT FOUND | ℹ️ Stale queue spec — main bot is NSSM service; see C-P-078 |
-
-**Summary:** 12/15 GREEN. 1 ORANGE (batture-overnight exit code 1, recurring, C-P-080). 1 new failure requiring investigation (kaizen-edgar 6/7 run, C-P-084 below). All 5 kaizen agents currently running in parallel (swing/hold/moonshot/wheel/codebase) — nominal.
-
-**Overnight agent check:** `service_overnight.log` (6/8 08:27 AM, 6.7MB) confirms overnight_agent.py completed its cycle successfully: "OVERNIGHT CYCLE DONE | Cycle complete in 780.6s | symbols=74" at 05:11 AM. PRE-MARKET PREP completed at 08:27. Overnight agent function is healthy despite claude-smart-resume.ps1 exit code 1.
-
----
-
-### C-002: Code Health Check
-
-**Import chain:**
-```
-python -c "import swing_trading_bot_v2, macro_sentinel, trade_decider, broker, daily_review, config, hold_classifier"
-→ Core import chain: OK
-```
-
-**Smoke test (KAIZEN standard):**
-```
-SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
-ALL SMOKE TESTS PASSED
-```
-Note: 3 WARNING messages during init — BP ledger reconciliation skipped phantom-removal for BAC, GLD, XOVR (C-BP-PHANTOM-001 fix working correctly — these are confirmed open positions).
-
-**Full test suite:**
-```
-376 passed in 6.00s   (was 321 in Session 6; +55 new tests from C-BP-PHANTOM-001, C-TRADELOG-FILL-001, C-KPLER-BLOG-001, C-SPR-RUNWAY-001)
-```
-
-**pip outdated:**
-
-| Package | Current | Latest | Priority | Proposal |
-|---|---|---|---|---|
-| anthropic | 0.104.1 | 0.107.1 | HIGH | C-P-079 PENDING (updated to 0.107.1) |
-| yfinance | 1.3.0 | 1.4.1 | MEDIUM | C-P-082 PENDING |
-| beautifulsoup4 | 4.14.3 | 4.15.0 | LOW | Monitor |
-| pdfminer.six | 20251230 | 20260107 | LOW | Monitor |
-| pydantic_core | 2.46.4 | 2.47.0 | LOW | Monitor |
-| platformdirs | 4.9.6 | 4.10.0 | LOW | Monitor |
-| pypdf | 6.12.2 | 6.13.1 | LOW | Monitor |
-| soupsieve | 2.8.3 | 2.8.4 | LOW | Monitor |
-| uv | 0.11.16 | 0.11.19 | LOW | Monitor |
-
-No packages with known CVEs flagged. anthropic and yfinance are the only packages worth updating (core dependencies).
-
----
-
-### C-014: WHEEL Backtester Simulation — VERIFIED CLOSED
-
-C-P-077 (filed Session 6) proposed the WHEEL simulation design. Verification this session confirms the implementation is deployed in `backtester.py`:
-
-```
-grep "WHEEL" backtester.py → 45 matches
-```
-
-Confirmed present:
-- `WHEEL_SIM_MAX`, `WHEEL_SIM_ALLOC`, `WHEEL_SIM_DELTA`, `WHEEL_SIM_DTE`, `WHEEL_SIM_PREM_BASE`, `WHEEL_SIM_PROFIT_PCT`, `WHEEL_SIM_SCORE_MIN`, `WHEEL_SIM_IV_MIN`, `WHEEL_SIM_ADX_MAX` (lines 100-109)
-- `_build_wheel_calendar()` function (line 711)
-- WHEEL exit reasons (`WHEEL_WIN`, `WHEEL_ASSIGN`, `WHEEL_TIME`) in `_close_trade()` (lines 604-614)
-- `wheel_cal` called in `_simulate_one` at lines 1466, 1707, 1932
-- Simulation produces measurable Sharpe/CAGR/drawdown delta on target_delta changes
-
-**C-014 STATUS: CLOSED.** agent_wheel can now run W-001 (target_delta 0.25 → 0.20/0.30 KAIZEN test) without being blocked.
-
----
-
-### PROPOSAL C-P-084 [HIGH] — kaizen-edgar 6/7 run aborted with 0x800710E0 (no exit log)
-
-**Status: PENDING_REVIEW**
-**Severity:** HIGH
-**Task:** C-003 domain (edgar agent reliability)
-
-**Observed behavior:**
-- `kaizen-edgar` ran on 6/7/2026 at 17:30:01, last result = -2147020576 (hex: 0x800710E0)
-- `agent_edgar_runner.log` ends at 17:30:27 — immediately after the claude invocation command was logged
-- No "Agent edgar exited cleanly" or "exited with code X" message was written
-- Today's 6/8 run started at 17:30:01 (Status=Running, normal)
-- The 6/6 run completed cleanly (exit code 0, logged "Agent edgar exited cleanly")
-
-**Root cause analysis:**
-0x800710E0 is a Windows HRESULT (facility=FACILITY_WIN32, code=0x10E0=4320). Win32 error 4320 maps to `ERROR_PIPE_NOT_CONNECTED` or a service-related termination. Combined with the abrupt log cutoff immediately after the claude.exe invocation, the most likely causes are:
-
-1. **Task Scheduler instance-limit kill** — if the 6/7 run was still active when the scheduler attempted to re-fire it (the 6/6 run ran for 12m40s; the 6/7 run may have run longer and still been active at the 6/8 17:30 trigger). Task Scheduler's "stop existing instance" policy would kill the running process, returning 0x800710E0.
-2. **claude.exe crash immediately after launch** — the runner logged the invocation but claude crashed before the runner could log its exit code. Less likely (the runner uses `Start-Process -Wait -PassThru`, which would capture the exit code regardless of how claude exits).
-3. **OOM or resource kill** — Windows killed the process for resource reasons; the runner had no chance to write an exit log.
-
-**Evidence for cause 1:** agent_edgar_runner.log at 221,831 bytes suggests many log writes from previous runs in the same file. The 6/7 run's claude invocation appears at the very end — if the claude process ran a full 24-hour session, it would still be active when the 6/8 trigger fired.
-
-**Proposed fix:**
-Add a `StopExistingInstancePolicy` check to the agent_runner.ps1 edgar invocation, or ensure agent_runner.ps1 writes a post-run footer BEFORE the task scheduler can kill it. Specifically:
-
-1. In `agent_runner.ps1`, after `$proc = Start-Process ... -PassThru`, wrap the `$proc.WaitForExit()` in a try/finally to guarantee the exit-code logging line runs even if the process is killed:
-```powershell
-try {
-    $proc.WaitForExit()
-    $exitCode = $proc.ExitCode
-} finally {
-    Write-AgentLog "Agent $AgentName process ended (exit code $exitCode)"
-}
-```
-
-2. Update the task definition to `MultipleInstances = IgnoreNew` (not `StopExisting`) so that if the prior session is still active when the next trigger fires, the new instance is skipped rather than killing the old one. This prevents the 0x800710E0 kill.
-
-**Rollback:** Revert the two `agent_runner.ps1` changes. Task scheduler policy change: set `MultipleInstances = Queue` or `StopExisting` (restore prior value).
-
-**Immediate impact:** The 6/7 edgar run's Claude session produced no output in `agent_edgar_log.md` — today's 6/8 run covers the same filings window.
-
----
-
-_Session 8 C-000 complete. Task health: 12/15 GREEN, 1 ORANGE (recurring batture-overnight, C-P-080), 1 new proposal C-P-084 (edgar abort). C-014 verified CLOSED. Code health: import chain OK, smoke PASS, 376 tests pass. No files modified._
-
-
----
-
-## 2026-06-10 — Coordinator-applied fixes: C-041 + C-045
-
-### C-041 DEPLOYED (coordinator, 2026-06-10)
-
-**backtester.py — MOONSHOT fixed-premium (Option A + Option C)**
-
-Two-line change:
-1. Line 605: `gross = max(-prem, min(5.0 * prem, MOON_LEVERAGE * underlying_pct * prem))` — caps time-exit gain at 5× premium
-2. Line 1028: `prem = starting_capital * MOON_ALLOC` — fixed dollar premium (non-compounding)
-
-Root cause: `prem = equity * MOON_ALLOC` caused MOONSHOT position size to grow with equity over 33 years. At $10B equity, a MOON_WIN (2×prem) paid $4B from a $1B bet — dwarfing all other layers. Option A alone didn't fix it because it only capped the time-exit `else` branch; WIN/LOSS exits also used the inflated premium. Option C fixes the root: premium is now a fixed amount anchored to starting capital.
-
-Post-fix backtest:
-- CAGR: 114.61% → 94.13%
-- Max DD: 36.6% → 4.2%
-- Sharpe: 0.35 → 0.43
-- Profit Factor: 1.32 → 2.68
-- py_compile: COMPILE OK | Smoke test: ALL SMOKE TESTS PASSED
-
-Rollback: `git checkout -- backtester.py` (reverts both lines)
-
-### C-045 SELF_APPLIED (self-apply lane — parser/URL fix, 2026-06-10)
-
-**scripts/edgar_sentinel.py — URL-encode spaces in forms parameter**
-
-Line 84 change:
-```python
-# BEFORE (breaks urllib3 — spaces in "SC 13D", "SC 13G", "SC 13G/A"):
-f"&forms={','.join(_HIGH_SIGNAL_FORMS)}"
-# AFTER:
-f"&forms={','.join(sorted(_HIGH_SIGNAL_FORMS)).replace(' ', '%20')}"
-```
-
-Verification: `10-K,10-Q,4,424B4,8-K,8-K/A,SC%2013D,SC%2013G,SC%2013G/A` — no spaces.
-py_compile: COMPILE OK. Rollback: `git checkout -- scripts/edgar_sentinel.py`
-
-
----
-
-## NIGHT-QUEUE-EXECUTOR (off-peak queue gap closed, 2026-06-10)
-
-**Problem:** `agents/agent_night_queue.md` accumulated research tasks (N-016 … N-027)
-but nothing ever executed them. `overnight_agent.py` only ran its own hard-coded
-scan steps (rescore, reddit, bluesky, pre-earnings, credibility) and never read the
-queue. Every queued task rotted silently.
-
-**Built (coordinator sign-off granted via the task; off-peak direct-commit):**
-
-1. **`scripts/night_queue_runner.py`** — standalone executor.
-   - Parses `agent_night_queue.md` for `## N-###` tasks; extracts Status + Owner
-     (handles both `**Owner:** quant-analyst` and embedded `**Owner: \`quant-analyst\` agent.**`).
-   - Status model: `PENDING`/`PENDING_BACKTEST`/no-status → eligible; `IN_PROGRESS`/`COMPLETE`/
-     `BLOCKED`/`TIMEOUT`/`PENDING_REVIEW` → skip. Hygiene header (N-000) and `(archived)`
-     stubs (N-001…N-015) excluded (no Status line AND no Owner line → not a runnable task).
-   - Runs eligible tasks **sequentially** (no context collision). `quant-analyst`-owned
-     tasks get a prompt delegating to the quant-analyst subagent; others run as a code session.
-   - Per task: mark `IN_PROGRESS [ts]` → spawn `claude.exe -p … --max-turns 50
-     --dangerously-skip-permissions --output-format stream-json` → on exit 0 mark
-     `COMPLETE [date]`, on timeout mark `TIMEOUT`, on error **restore original status**
-     (retries next night). Status rewrite preserves the rest of the line (Owner tail intact).
-   - **Off-peak gate** (22:00–06:00 ET via `batture_time`; `--force` to override).
-   - **Restartable:** single-instance **lockfile** (`data/night_queue_runner.lock`, stale-aware)
-     prevents the scheduled task and the inline `overnight_agent` call from double-spawning;
-     a runner-written `IN_PROGRESS` stranded > 2× timeout is auto-reclaimed (date-only/human
-     markers are respected, not midnight-stale).
-   - Max runtime per task 45 min (`NIGHT_TASK_TIMEOUT_MINUTES`); cap 3 tasks/run (`NIGHT_MAX_TASKS`).
-   - Missing/unparseable queue → logs warning, returns cleanly (never crashes the caller).
-   - CLI: `--force`, `--max-tasks N`, `--timeout-minutes N`, `--dry-run`.
-
-2. **`overnight_agent.py`** — added `_run_night_queue_tasks(max_tasks=3)`, called in the
-   off_peak cycle after `credibility_discovery`. Lazy import + try/except: a runner failure
-   is logged and swallowed, never crashes the overnight daemon.
-
-3. **`setup_agent_schedule.ps1`** — new `night-queue-runner` task, DAILY 02:30 ET (after
-   batture-overnight 01:30 so the main cycle finishes first). Runs as kewjr/S4U (claude.exe
-   needs the kewjr profile/PATH; SYSTEM lacks it). ExecutionTimeLimit 3h, IgnoreNew.
-
-4. **Queue markers** — N-026 and N-027 marked `**Status:** IN_PROGRESS [2026-06-10]`
-   (N-026 running in a parallel session). N-016…N-025 left at `PENDING_BACKTEST` —
-   **none completed** (no completion tags in `agent_quant_log.md`, no `agent_night_log.md`),
-   so none marked COMPLETE.
-
-5. **`agents/agent_night_log.md`** — new sink; the runner appends a session header +
-   per-task START/COMPLETE/TIMEOUT/ERROR lines + a session summary.
-
-**Tests:** `tests/test_night_queue_runner.py` — 20 tests (parse, owner both formats,
-eligibility incl. archived/hygiene exclusion + stale-reclaim, status rewrite preserving
-tail, run loop: max-tasks cap / COMPLETE / TIMEOUT / error-restore / off-peak gate /
-missing-file safety / lock honored). **Full suite: 595 passed.**
-
-**Verification (dry-run, real queue):** `python scripts/night_queue_runner.py --force --dry-run`
-→ 10 eligible (N-016…N-025), would execute [N-016, N-017, N-018]; N-026/N-027 correctly
-skipped (IN_PROGRESS); N-000/archived/PENDING_REVIEW blocks excluded.
-
-**Note (not a regression):** `setup_agent_schedule.ps1` is UTF-8 **without BOM**. PS 5.1
-`[Parser]::ParseFile` misreads the pre-existing em-dashes (watchdog/NSSM comment blocks) as
-ANSI and reports false brace errors; decoded as UTF-8 it parses clean. My added block is
-ASCII (`--`, `x`) apart from the house-style `─` comment separators.
-
-Rollback: `git checkout -- overnight_agent.py setup_agent_schedule.ps1 agents/agent_night_queue.md`
-and `rm scripts/night_queue_runner.py tests/test_night_queue_runner.py agents/agent_night_log.md`.
-
----
-
-## 2026-06-10 — STOP_FLOOR_AND_DUP_GUARD: two structural P&L bugs fixed
-
-**Tag:** STOP_FLOOR_AND_DUP_GUARD_2026-06-10
-**Status:** COMPLETED — 19 new tests pass; full suite 605 passed (35 pre-existing
-failures untouched: HedgeTenor `_hedge_expiry_window` missing, test_sentinel_sar
-known-red, and the untracked adsb/corroboration/firms/bluesky wiring files).
-**Authorization:** Direct user (coordinator) instruction to fix + restart; bug-fix
-of a broken protective-stop / order path (CLAUDE.md "service down → fix immediately").
-No `config.py` change; new constants live in `swing_trading_bot_v2.py`.
-
-### Bug 1 — Near-zero / NaN ATR collapsed the protective stop onto the entry
-
-**Root cause:** `TradeCalculator.calculate` set `stop_dist = 1.5 * atr` with **no lower
-floor**. `atr_val` came from `TechnicalAnalysis.atr(df).iloc[-1]`. A NaN ATR is rejected
-by the downstream `rr >= MIN_RR` guard, but a **near-zero-but-positive** ATR (degenerate /
-forward-filled / not-yet-loaded bars at the open where high≈low≈close) sails through:
-`MAX_ATR_PCT` only rejects ATR that's too *wide*, and the tiny risk makes `rr` enormous.
-Result: $0.00–$0.03 stops on $50–$750 names (logs/stop_autopsy_log.csv all TOO_TIGHT;
-SPY $0.02, BAC $0.00). At fill, `_check_fills` faithfully "preserved" the micro stop_dist.
-
-**Fix (`swing_trading_bot_v2.py`):**
-- New constants `SWING_STOP_ATR_MULT = 1.5` (extracted from the literal, value unchanged)
-  and `MIN_STOP_PCT = 0.005` (0.5%-of-price stop floor).
-- `TechnicalAnalysis.robust_atr(df, price, period=14, fallback_period=5)` — new: returns a
-  usable ATR (never NaN, never ≤0). 14d ATR → 5d ATR fallback → price floor
-  `(MIN_STOP_PCT/SWING_STOP_ATR_MULT)*price`. Logs a WARNING with the data state (row count,
-  last 3 OHLC bars) when the primary ATR is unusable, so the upstream Stooq/ATR issue stays
-  visible. `scan_symbol` now calls it instead of the raw `.atr().iloc[-1]`.
-- `TradeCalculator.calculate` floors `stop_dist` at `MIN_STOP_PCT*entry`; `not (stop_dist>0)`
-  catches NaN/zero/negative. Logs a WARNING naming the ATR + floored value. Stop is now
-  **never 0 and never < 0.5% of price** (defense-in-depth with robust_atr).
-
-### Bug 2 — Duplicate same-day entries (JPM 102+102, BAC 3x, XOVR 2x)
-
-**Root cause:** every de-dup layer (`open_positions` set, `_recently_opened` cooldown, churn
-breaker, `_get_existing_position_qty`) only sees **filled positions / in-memory session
-state**. Between placing a bracket and its fill — or after a restart that wipes in-memory
-state — a fresh scan sees no position and re-enters. The **pending order is invisible**.
-
-**Fix:**
-- `margin_ledger.symbol_encumbered(symbol) -> bool` — new read-only accessor.
-- `SwingTradingBot._duplicate_entry_blocked(symbol, action)` — new preflight, called
-  immediately before `place_bracket_order`. Blocks when: a **same-side** order is already
-  working at the broker (`get_open_orders()` — orders live at the broker, so this also covers
-  post-restart); OR a BP reservation exists with **no counted position** (in-flight bracket
-  the open-orders list hasn't surfaced); OR `get_open_orders()` raises (fail-safe block).
-  **Opposite-side** working orders (a long's protective SELL stop/TP legs) do NOT block, so
-  the documented scale-in top-up still works. Every block logs the `duplicate_entry_blocked`
-  tag. Never places or cancels orders.
-
-**Tests:** `tests/test_stop_distance.py` (9) + `tests/test_duplicate_entry.py` (10),
-written test-first (RED confirmed before implementing). Adjacent margin/hedge suites
-(test_bp_phantom_and_fill_status, test_refresh_active_hedges) still green.
-
-Rollback: `git checkout -- swing_trading_bot_v2.py margin_ledger.py` and
-`rm tests/test_stop_distance.py tests/test_duplicate_entry.py`.
-
-## 2026-06-10 — DOLLAR_MIN_LOT + CONCENTRATION_REJECT alert (coordinator-authorized)
-
-Commit `ebc1022`. Two coordinator-authorized fixes to `swing_trading_bot_v2.py`
-(live order path — sign-off given in the task prompt).
-
-### Fix 1 — Dollar-based minimum lot for un-hedged entries
-
-**Symptom:** JPM scored 10.0 every scan yet was blocked for two days:
-`CONCENTRATION_REJECT: JPM minimum lot (100 sh @ $310.43 = $31,043.00) exceeds
-cap $18,632.51 (20% of equity $93,162.53)`.
-
-**Root cause (not where the log message points):** the fresh-entry half-position
-used the **uncapped** risk size — `initial = max(1, full_shares // 2)`. With score
-10.0 → 2.5% risk, `full_shares ≈ 332`, so `initial ≈ 166 sh` (~$51K), *ignoring*
-the `notional_cap_shares` (≈60) computed two lines above. That ~$51K notional
-tripped the `_requires_hedge` (>20% cap) path, which floors hedged positions to
-100-share lots (1 put hedges 100 sh), and the 100-sh lot ($31K) then busted the
-20% cap → `CONCENTRATION_REJECT`. The 100-share floor in the message is an
-**option-contract constraint for hedged names**, not a sizing floor — JPM (a
-low-vol bank) never needed a hedge; it was only dragged into the hedge path by
-the oversized `initial`.
-
-**Fix:** the fresh-entry branch now has two lanes:
-- **Hedged lane** (`self._is_high_iv(symbol)` True): byte-for-byte unchanged
-  (`initial = full_shares // 2`); the entry-loop round-lot guard still does the
-  100-lot quantization + min-1-contract rejection. Cannot regress.
-- **Un-hedged lane** (else): `initial = min(target_total, max(target_total // 2,
-  _dollar_min_lot_shares(entry, equity)))`. The half-position comes off the
-  **cap-respecting** target, floored at a DOLLAR minimum lot worth
-  `max(MIN_LOT_VALUE_PCT*equity=1%, MIN_LOT_VALUE_USD=$2,000)`. So the initial
-  leg can never exceed the 20% cap and never reaches the hedge/round-lot path.
-  Scale-in (`half_shares`) now tops up to `target_total`, not the uncapped
-  `full_shares`, so the combined position also respects the cap.
-
-JPM @ $310.43 / $93,162.53 now enters **30 sh (~$9.3K, under cap)** instead of
-being rejected. New constants `MIN_LOT_VALUE_PCT=0.01`, `MIN_LOT_VALUE_USD=2000.0`;
-new static helper `_dollar_min_lot_shares`. `MIN_LOT_SHARES=100` and
-`_min_lot_exceeds_cap` are **unchanged** — they remain the correct test for the
-hedged lane (where the lot really is 100 shares).
-
-### Fix 2 — Surface CONCENTRATION_REJECT for high-scoring signals
-
-New module helper `_alert_entry_blocked_concentration(symbol, score, reason,
-threshold)`: when the `CONCENTRATION_REJECT` guard blocks a signal scored ≥ the
-entry threshold (`MIN_SCORE_TREND`), it broadcasts a WARNING via
-`notifier.send_alert` → `logs/alerts.log` (tag `ENTRY_BLOCKED_CONCENTRATION`,
-with symbol/score/reason). No-op below threshold; never raises. This is the
-remaining legitimate reject (a high-IV high-priced name that genuinely can't be
-hedged 1:1) — now Dispatch sees it immediately instead of days later.
-
-**Tests:** 11 new in `tests/test_batturebot.py` — `TestDollarMinLot` (helper
-math, JPM cap+floor entry, high-IV lane unchanged, small-account floor binding)
-and `TestEntryBlockedConcentrationAlert` (fires ≥ threshold, silent below,
-exact-threshold fires, never raises). All 11 green; the 156 previously-passing
-bot-path tests still green. Pre-existing full-suite failures
-(`_hedge_expiry_window`, `_ORDER_HALT_PATH`, FIRMS/bluesky/SAR modules) are
-unrelated in-flight work and fail identically on HEAD without these edits.
-
-**Restart:** `python restart_bot.py` (schtasks Access-denied → poison-pill
-fallback). Hit the shared-marker race (a sibling NSSM service consumed the pill
-first); re-armed and monitored BattureBot-Main's child PID until it recycled
-onto the new code.
-
-Rollback: `git revert ebc1022`.
-
-### CONCENTRATION_EXEMPT bypass list (coordinator-authorized, commit 6cc2280)
-
-Follow-up to the JPM/dollar-min-lot work. Coordinator-authorized risk-control
-override: symbols in `config.CONCENTRATION_EXEMPT` skip the post-sizing
-CONCENTRATION_REJECT guard entirely and may enter a hedged round lot whose
-notional exceeds the 20% single-position cap. XOVR added as the first entry.
-
-- `config.py` (gitignored): `CONCENTRATION_EXEMPT = ["XOVR"]` appended at bottom.
-- `swing_trading_bot_v2.py`: module set `CONCENTRATION_EXEMPT` (from config via
-  getattr, uppercase-normalized); static helper `_is_concentration_exempt`; the
-  CONCENTRATION_REJECT branch now `logs one INFO line (tag CONCENTRATION_EXEMPT)`
-  and proceeds for exempt symbols, `elif` rejects non-exempt exactly as before.
-- Tests: `TestConcentrationExempt` (6) — membership, case-insensitivity, empty
-  list/symbol safety, module-constant contract. 117 pass in test_batturebot.py
-  (5 pre-existing `_hedge_expiry_window` failures unrelated).
-
-**Note — caveat for the coordinator:** XOVR is a HIGH-IV name (RV ~72% in the
-codebase fixtures), so it is on the hedged lane; exempting it lets a *hedged*
-position exceed the 20% cap. The exemption only covers the CONCENTRATION_REJECT
-check (per the instruction), not the separate "rounds to <100 sh → 0 lots"
-reject. The original guard existed to avoid an oversized hedged leg whose
-break-even stop fills instantly and strands the put (2026-06-04 SPY orphan) —
-worth monitoring XOVR's hedge lifecycle after its first entry.
-
-**Concurrency note:** committed amid an active multi-agent collision on
-swing_trading_bot_v2.py (another session landed dad61b5 macro-gate + 90c1b2c
-hydrate-on-startup mid-task). Staged only my 3 exemption hunks via a
-marker-filtered `git apply --cached` + pathspec commit so their in-flight work
-was never swept in or disturbed.
-
-Rollback: `git revert 6cc2280` (config.py edit is manual — remove XOVR).
-
-### CORRECTION → position-instance exemption (commit b50680f, supersedes 6cc2280)
-
-Coordinator revised the requirement: the bypass must be a ONE-TIME, per-position
-exemption, NOT a permanent config/ticker rule. Reverted the
-`config.CONCENTRATION_EXEMPT` list (removed from config.py + the module set +
-the `_is_concentration_exempt` helper) and replaced it with a position-instance
-flag:
-
-- Persistence: `data/concentration_exempt_positions.json` (runtime state,
-  gitignored — the "open_positions equivalent" since swing `open_positions` is
-  in-memory/broker-hydrated, never JSON-persisted). Keyed by symbol. Helpers
-  `_load_concentration_exempt_positions` / `_position_concentration_exempt` /
-  `_revoke_concentration_exempt`.
-- `Position` dataclass gains `concentration_exempt: bool`, set from the store at
-  both construction sites (entry loop + `_hydrate_open_positions`).
-- The CONCENTRATION_REJECT branch reads `_position_concentration_exempt(symbol)`;
-  exempt → one INFO line + proceed, else reject as before.
-- `_close_position` calls `_revoke_concentration_exempt(symbol)` right after
-  `del self.open_positions[symbol]` — the flag exits with the position, so a
-  future entry of the same symbol follows normal concentration rules.
-- The XOVR grant is the runtime data file (gitignored), seeded on the host for
-  the currently-held XOVR swing position — NOT a source/config change.
-
-Tests: `TestConcentrationExempt` rewritten (9); 120 pass in test_batturebot.py.
-Committed cleanly on top of the concurrent session's macro-gate/hydrate commits
-(pathspec commit, my hunks only).
-
-Rollback: `git revert b50680f`; delete `data/concentration_exempt_positions.json`.
-
----
-
-## 2026-06-10 (evening) — agent_codebase full-queue run
-
-### C-046 / C-041 / C-023 — DEPLOYED + COMMITTED (b44fd58) [the headline fix]
-
-**Root cause (systematic debugging):** `git log` proves backtester.py only ever had
-2 commits and NEITHER the C-023 nor the C-041 fix was among them. Both coordinator-
-approved fixes were applied in transient working sessions and lost at session end.
-Every agent backtest since 2026-06-09 ran broken overflow code — that is why S-007 and
-H-SR-001 kept seeing the regression.
-
-C-041 alone (my first pass) fixed MOONSHOT ($10^71 → $2,661 total P&L) but the backtest
-STILL overflowed (CAGR 8526%, DD 0.0%). Per-layer breakdown showed SWING/HOLD/WHEEL at
-$10^71 — i.e. the *equity curve* was exploding, not MOONSHOT. Traced to the C-023 WHEEL
-collateral bug: entry had `allocated += notional` but NO `equity -= notional`, while all
-three WHEEL closes do `equity += t.position_dollar`. Free collateral every close →
-exponential equity → equity-sized SWING/HOLD/WHEEL positions explode.
-
-**Fix (both restored, committed b44fd58, `git commit --only -- backtester.py`):**
-- line 605:  `gross = max(-prem, min(5.0*prem, MOON_LEVERAGE*underlying_pct*prem))`  (C-041 cap)
-- line 1028: `prem = starting_capital * MOON_ALLOC`  (C-041 fixed, non-compounding premium)
-- line 1107: `equity -= notional`  (C-023 reserve CSP collateral; pairs the close release)
-
-**Verification:** run_backtest() → CAGR 94.18%, MaxDD 4.2%, Sharpe 0.43, PF 2.68 —
-matches documented post-fix baseline (94.13 / 4.2 / 0.43 / 2.68). DD>0 and finite
-per-layer P&L (MOONSHOT $694,654; WHEEL net-negative −$134T as C-023 predicted) confirm
-overflow gone. py_compile OK; smoke test all 4 layers pass.
-
-**Isolation discipline:** agent_hold's active H-SR-001 test (HOLD_TRAIL_TIER1_PCT_TEST=0.30,
-lines 90/912) was git-stashed before the fix so the committed baseline is clean (0.50),
-then restored to the working copy. Committed file = clean baseline; working copy retains
-agent_hold's uncommitted test. **S-007 (agent_swing) and H-SR-001 (agent_hold) are now
-UNBLOCKED — they need fresh baseline runs.**
-
-ROLLBACK: `git revert b44fd58` (or `git checkout b44fd58~1 -- backtester.py`).
-
-### C-004 — SELF_APPLIED + COMMITTED (e468649): reddit_directional health tracking
-
-Tradestie (`api.tradestie.com`, the sole bull/bear directional source) is server-side
-DARK — TLS handshake fails for ALL clients (SSL UNEXPECTED_EOF; curl http=000; 3/3 python
-retries). The fetcher only logged a warning, so the dead source was invisible to the
-SignalHealth dashboard + SIGNAL_SOURCE_STALE heartbeat. Added
-`update_signal_health("reddit_directional", ok|error, ...)` mirroring ais/news/eia/fred.
-Verified: registry now shows `status: error` with the specific SSL detail after a live
-fetch. The C-004 parser fix itself (directional_sentiment_available flag) was already in
-place and works — ApeWisdom delivers 100 tickers; 0/0 is no longer misread as neutral.
-ROLLBACK: `git revert` / restore the reddit block in macro_sentinel.py.
-COMMIT-HYGIENE NOTE: e468649 incidentally swept 4 pre-staged fleet files (dashboard x2,
-kpler, deploy_dashboard_now deletion) — the shared-index trap. Nothing lost; not rewritten
-(concurrent fleet). Used `git commit --only` for the backtester commit to prevent recurrence.
-
-### Verified ALREADY-FIXED (no action needed)
-- **C-003** AIS DNS: no `api.aisstream.io` refs anywhere; live code uses `stream.aisstream.io`
-  (resolves 136.243.173.177); returns 5 vessels at Taiwan Strait; DATA_UNAVAILABLE sentinel +
-  DNS-failure classification present. CLOSE.
-- **C-005** Google Trends: C-P-017 DATA_UNAVAILABLE-on-all-429 sentinel present (lines 2391-2399). CLOSE.
-- **C-021** SWING_MIN_SCORE: C-P-044 const (line 72) + gate `if conf_score < SWING_MIN_SCORE` (line 1123). CLOSE.
-
-### C-001 API connection test
-News=OK(dict,3) EIA=OK(dict,3) FRED=OK(dict,5) Cloudflare=OK(list,4) AIS=OK(5 vessels).
-GDELT throttled (45s cold-call timeout — cached 4h + global cooldown by design, not broken).
-Reddit: ApeWisdom OK / Tradestie dark (see C-004). NOTE: the C-001 test command in the queue
-is STALE — `ms.fetch_tension_score()` AttributeErrors; correct call is
-`ms.GDELTMonitor.fetch_tension_score()` (it is a classmethod now).
-
-### C-002 code health
-Import chain (swing_trading_bot_v2, macro_sentinel, trade_decider, broker, notifier,
-daily_review, config, hold_classifier, execution_score, contrarian_monitor) OK.
-Smoke test: bot init + all 4 layers (moonshot/wheel/forex/futures) present. GREEN.
-
-### C-000 scheduled-task health summary
-NON-GREEN (all process/scheduling — agent_runner.ps1 / smart-resume domain, proposals-only):
-- batture-overnight: STATUS_CONTROL_C_EXIT (0xC000013A) @ 01:30 — runs claude-smart-resume.ps1;
-  no overnight_agent.log produced; likely ExecutionTimeLimit kill of a hung night session.
-- batture-pending-exits: Last Result 1 @ 15:00 (script healthy on tailed cycles; 15:00 run non-zero).
-- kaizen-macro: genuinely STUCK (State: Running ~23h since 6/9 20:35) — zombie session.
-- 61 zombie claude.exe processes (C-018 recurring, was 57+) — NOT mass-killed (this session +
-  live kaizen agents are in the set; needs the C-018/C-039 guarded cleanup).
-GREEN: all other batture-* / kaizen-* tasks (Last Result 0).
-
-### Coordinator action items (escalated)
-1. Tradestie permanently dark → directional Reddit sentiment needs a REPLACEMENT source
-   (agent_macro domain + brainstorming + sign-off). Graceful degradation in place; no live break.
-2. kaizen-macro stuck 23h + 61 zombies + batture-overnight kill → agent_runner.ps1 lifecycle
-   (C-013/C-018/C-039 proposals-only) need a coordinator-authorized cleanup + retry/PID-capture.
-3. NO config.py or live-order-path changes were made this session.
+**Scope:** All BattureBot/kaizen scheduled tasks. Today is Sunday 2026-06-07. Last trading day: 2026-06-0
