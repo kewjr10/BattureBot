@@ -10,15 +10,21 @@ macro stack (GDELT tone, prediction markets, Fed comms).
 Fetch strategy (graceful degradation, first success wins)
 ---------------------------------------------------------
 Truth Social runs a Mastodon-compatible API but sits behind Cloudflare,
-which frequently 403s datacenter / non-browser requests. We therefore try
-multiple strategies in order and return from the first that yields posts:
+which 403s datacenter / non-browser requests (a JS bot-challenge a plain
+browser UA does not clear). We therefore try multiple strategies in order
+and return from the first that yields posts:
 
-  1. Mastodon API account lookup + statuses
+  1. trumpstruth.org RSS mirror (PRIMARY — not Cloudflare-gated)
+       GET https://trumpstruth.org/feed
+     A public archive of @realDonaldTrump posts. Stable per-post guid
+       (/statuses/<id>) for dedup; RFC822 pubDate. This is the only path that
+     reliably works from a datacenter IP today.
+  2. Mastodon API account lookup + statuses (truthsocial.com, Cloudflare-gated)
        GET /api/v1/accounts/lookup?acct=realDonaldTrump   -> account id
        GET /api/v1/accounts/{id}/statuses?limit=10        -> posts
-  2. RSS feed
+  3. RSS feed (truthsocial.com, Cloudflare-gated)
        GET /@realDonaldTrump.rss
-  3. HTML scrape (last resort)
+  4. HTML scrape (truthsocial.com, last resort)
        GET /@realDonaldTrump
 
 All requests use a realistic browser User-Agent and bounded timeouts. Any
@@ -97,6 +103,12 @@ _ALERTS_LOG = os.path.join(_REPO_ROOT, "logs", "alerts.log")
 _WATCHLIST_PATH = os.path.join(_REPO_ROOT, "watchlist.json")
 
 _BASE = "https://truthsocial.com"
+# trumpstruth.org is a public archive/mirror of @realDonaldTrump's Truth Social
+# posts. Unlike truthsocial.com (Cloudflare bot-challenge → 403 for datacenter
+# IPs), its RSS feed serves clean, well-structured items to plain requests, so
+# it is the reliable primary fetch path. Stable per-post guid/link
+# (/statuses/<id>) gives a durable dedup key; pubDate is RFC822.
+_MIRROR_FEED = "https://trumpstruth.org/feed"
 _ACCT = "realDonaldTrump"
 _TIMEOUT = 15
 _LIMIT = 10
@@ -317,13 +329,9 @@ def _fetch_via_api() -> List[Dict]:
     return posts
 
 
-def _fetch_via_rss() -> List[Dict]:
-    resp = requests.get(
-        f"{_BASE}/@{_ACCT}.rss", headers=_HEADERS, timeout=_TIMEOUT
-    )
-    if resp.status_code != 200:
-        raise RuntimeError(f"rss HTTP {resp.status_code}")
-    xml = resp.text
+def _parse_rss_items(xml: str) -> List[Dict]:
+    """Parse a Truth Social RSS document into post dicts. Shared by the mirror
+    feed and the (Cloudflare-gated) truthsocial.com RSS strategy."""
     items = re.findall(r"<item\b.*?</item>", xml, re.DOTALL | re.IGNORECASE)
     posts: List[Dict] = []
     for it in items[:_LIMIT]:
@@ -338,6 +346,27 @@ def _fetch_via_rss() -> List[Dict]:
             "text": body,
             "ts": _parse_rss_date(pub),
         })
+    return posts
+
+
+def _fetch_via_mirror() -> List[Dict]:
+    """Primary path: trumpstruth.org RSS mirror (not Cloudflare-gated)."""
+    resp = requests.get(_MIRROR_FEED, headers=_HEADERS, timeout=_TIMEOUT)
+    if resp.status_code != 200:
+        raise RuntimeError(f"mirror HTTP {resp.status_code}")
+    posts = _parse_rss_items(resp.text)
+    if not posts:
+        raise RuntimeError("mirror feed yielded no items")
+    return posts
+
+
+def _fetch_via_rss() -> List[Dict]:
+    resp = requests.get(
+        f"{_BASE}/@{_ACCT}.rss", headers=_HEADERS, timeout=_TIMEOUT
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"rss HTTP {resp.status_code}")
+    posts = _parse_rss_items(resp.text)
     if not posts:
         raise RuntimeError("rss yielded no items")
     return posts
@@ -406,7 +435,8 @@ def _now_iso() -> str:
 def _fetch_raw_posts() -> List[Dict]:
     """Try each strategy in order; return first non-empty result. Raises if all fail."""
     errors = []
-    for name, fn in (("api", _fetch_via_api),
+    for name, fn in (("mirror", _fetch_via_mirror),
+                     ("api", _fetch_via_api),
                      ("rss", _fetch_via_rss),
                      ("scrape", _fetch_via_scrape)):
         try:
