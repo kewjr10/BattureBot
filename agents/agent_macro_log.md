@@ -3,6 +3,92 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-09 — CORR-BACKTEST-2026-06-09 — FIRMS+Bluesky corroboration scoring validation
+
+**Task:** Validate the `+2` corroboration `MacroEvent` (`macro_sentinel.analyze_strategic_corroboration`, gated OFF via `_CORROBORATION_SCORING_ENABLED=False`) before coordinator sign-off. Research only — no flag flipped, no config/order paths touched. Repro script: `scripts/corr_backtest_2026_06_09.py` (reads `data/` Stooq CSVs, no live fetch).
+
+### BOTTOM LINE
+
+**Conditional GO for shadow-mode; HOLD on live `+2` activation.** The corroboration is a sound *concept* (satellite + social agreement is genuinely higher-confidence), and `+2` is a reasonable *magnitude* for a confidence nudge — but two findings block a clean approval:
+
+1. **Architecture mismatch:** the `+2` does **not** feed the long-oil entry gate it appears designed to support (`macro_scorer.compute_macro_score`, Hormuz thesis, threshold 8.0). It only enters (a) the `macro_sentinel.run_scan` *risk-off* aggregation and (b) the `signal_block["geopolitical_events"]` list the LLM decider reads. Premise "would the +2 push macro score across the entry threshold" rests on a category error — there is no `_evaluate_criterion` handler for corroboration.
+2. **Risk-off HALT interaction:** in a single-moderate-event tape, `+2` can tip `run_scan` risk_score across the HALT gate (65), which *blocks new entries* — the opposite of supporting a long. See Step 3.
+
+### STEP 1 — Scoring context (two separate systems; magnitude)
+
+There are **two** macro scoring stacks, and the corroboration touches only the first:
+
+| System | Scale | What it gates | Does `+2` enter it? |
+|---|---|---|---|
+| `macro_sentinel` `risk_score` (`run_scan`) | 0–100, weighted desc-sum ×10 (`Σ sᵢ·0.8ⁱ`) | HALT new entries ≥65, CLOSE all ≥85 (**risk-OFF**) | **Yes** — as a score-2.0 `MacroEvent` |
+| `macro_sentinel` `signal_block["geopolitical_events"]` | per-event 0–10, read by `trade_decider`/Claude | LLM `macro_conviction` (1–10) → entry escalation | **Yes** — `score=2.0`, `sectors=[OIL,ENERGY,SHIPPING,DEFENSE]` |
+| `macro_scorer` Hormuz thesis (`compute_macro_score`) | 0–`max` (Σ weights ≈16), threshold **8.0** | **the actual long-oil entry gate** + size modifier | **NO handler — never affected** |
+
+**Magnitude verdict:** `+2` is *modest and appropriately small*. In the signal block, actionable geopolitical events score 4–10 (GDELT regional crisis fires at ≥4.0; FIRMS severity map crit=9/high=7/medium=5). A 2.0 corroboration sits **below "medium"** — correctly framed as a confidence *bonus on top of* the per-signal FIRMS/social scores, not a standalone trigger. No double-counting concern of note (separate event object), though it does inflate the weighted risk aggregate (Step 3).
+
+### STEP 2 — Historical event study (forward return from last pre-event close; captures gap)
+
+Affected instruments: **XOM, SLB, MPC present directly** in `data/`. ETFs **USO/XLE/OIL/GLD are NOT in the local Stooq universe** (S&P 500 single-stocks only) — substituted: GLD→**NEM** (gold-beta), XLE→**equal-weight energy basket** (XOM,CVX,COP,OXY,SLB,HAL,EOG,VLO,DVN), USO/OIL→read via XOM + basket.
+
+| Event | XOM 1d/2d/5d | SLB 1d/2d/5d | XLE-proxy 1d/2d/5d | NEM(GLD) 5d |
+|---|---|---|---|---|
+| 2019-09-14 Abqaiq (oil-infra strike) | +1.5/+0.7/−0.8 | **+5.3**/+2.3/−0.1 | **+5.7**/+2.5/+1.4 | +3.2 |
+| 2020-01-03 Soleimani | −0.8/−0.0/−1.6 | +1.0/+1.6/−0.8 | +0.2/+1.7/+0.6 | −3.6 |
+| 2022-02-24 Ukraine | −1.3/+1.4/**+4.9** | −3.6/−0.7/−1.3 | −1.2/+1.0/**+7.8** | +2.3 |
+| 2024-04-01 Damascus consulate | +0.7/+2.6/+4.4 | +0.8/−0.2/+0.4 | +1.2/+2.4/+4.8 | **+10.6** |
+| 2024-04-13 Iran→Israel direct | −0.6/−1.4/−0.4 | −0.6/−1.1/−4.1 | −1.1/−2.0/−2.2 | +1.0 |
+| 2024-07-31 Haniyeh | +0.4/−1.0/−3.4 | +1.4/−2.0/−8.8 | +0.8/−2.4/−7.0 | +0.4 |
+
+**Aggregate (XOM, primary oil-beta long):** positive 3/6 (1d), 3/6 (2d), **2/6 (5d)**. Mean forward return ≈ **−0.0% / +0.4% / +0.5%** — a coin-flip with near-zero edge.
+**Mean 5d:** XOM +0.5%, SLB **−2.5%**, MPC −0.1%, XLE-proxy +0.9%, **NEM(GLD) +2.3%**.
+
+**Key interpretation — proxy validity matters more than the averages:**
+- Only **Abqaiq (2019-09-14)** matches the corroboration's *actual trigger profile* — a physical fire at oil infrastructure that FIRMS thermal + social would both flag at the same `location_id`. It was the **strongest oil reaction** (basket +5.7%, SLB +5.3% same-day). This is the true positive the signal is built for.
+- The other 5 are **NOT FIRMS-thermal-at-oil-infra events** (an airport killing, an aerial intercept, building strikes, an assassination). Most would **not fire the corroboration at all**, and as generic "geopolitical shock → oil" tests they show no edge. The 2024-04-13 Iran→Israel attack was *telegraphed/intercepted* and oil **sold off** (−4% 5d) — a corroboration long there would have lost.
+- **GLD/NEM is the most consistent beneficiary** (positive 5d in 4/6; +2.3% mean) — supports keeping GLD in the affected set more than the oil names.
+- **MPC (refiner) is the weakest** (negative mean every horizon) — refiners suffer margin compression on crude spikes; bundling MPC with upstream longs is questionable.
+
+### STEP 3 — Score sensitivity (`run_scan` risk_score; simulated)
+
+`risk = min(int(Σ sᵢ·0.8ⁱ ·10), 100)`, scores sorted descending. Adding a 2.0 event:
+
+| Tape (event scores) | risk | risk+corr | Δ | crosses HALT(65)? |
+|---|---|---|---|---|
+| quiet (corr only) | 0 | 20 | +20 | no |
+| one medium FIRMS (5.0) | 50 | **66** | +16 | **YES → blocks new entries** |
+| hot ME (GDELT 6 + FIRMS 7) | 100 | 100 | 0 | already saturated |
+| severe (FIRMS 9 + GDELT 6 + reddit 5) | 100 | 100 | 0 | already saturated |
+
+**Finding:** the dangerous band is a *single moderate event* — there the `+2` tips risk_score into HALT, **suppressing the long-oil entry the signal is meant to encourage**. In genuinely hot tapes the aggregate is already saturated, so `+2` is a no-op. So the magnitude is fine; the **sign of the effect via `run_scan` is backwards** for the trade thesis. (Whether the live bot consumes `MacroState.halt_trading` from `run_scan`, vs. the separate Claude-driven halt in `trade_decider`, should be confirmed before activation — see follow-ups.)
+
+### STEP 4 — Window sensitivity (2h / 4h / 8h)
+
+**Cannot be empirically backtested.** The window joins two *live* timestamp streams (FIRMS `acq_date`+`acq_time`, Bluesky `created_ts`); the proxy event set has no historical FIRMS-overpass or Bluesky post timestamps to replay. Any "2h vs 4h vs 8h" number on this dataset would be fabricated. Structural reasoning instead:
+
+- **FIRMS VIIRS** = ~2 overpasses/day (Suomi-NPP + NOAA-20), detections cluster at fixed UTC overpass times.
+- **Social reaction** typically *trails* the physical event 0–3h (discovery → reporting → posting).
+- **2h:** high precision but likely misses the social lag behind an overpass → false negatives.
+- **8h:** admits unrelated same-day background Hormuz/Iran chatter (common) co-occurring with any overpass → false positives.
+- **4h:** brackets one overpass + the typical social lag; defensible middle. **Keep 4h**, but treat as provisional pending live shadow-mode telemetry.
+
+### STEP 5 — RECOMMENDATION
+
+1. **Magnitude `+2`: CONFIRM** as a confidence nudge — correctly small relative to the 4–10 actionable band. Do **not** raise it.
+2. **Window 4h: CONFIRM provisionally** — structurally sound; validate with shadow-mode logging before relying on it.
+3. **Do NOT flip `_CORROBORATION_SCORING_ENABLED=True` for live scoring yet.** Two blockers: (a) the `run_scan` risk-off HALT interaction can suppress the intended long; (b) the signal does not feed the `macro_scorer` Hormuz gate, so its only pro-entry path is the LLM's `macro_conviction` reading of the geopolitical event — an unvalidated, indirect channel.
+4. **Recommended path — SHADOW MODE (coordinator decision):** add a logging-only branch that records corroboration matches (location, Δhours, instruments, concurrent risk_score) to `data/macro_signals.jsonl` **without** emitting the scoring `MacroEvent`. Run 30–60 days, then re-evaluate trigger frequency, false-positive rate, and realized forward returns on *actual* matches. This keeps the change inside research scope (no live scoring effect) while gathering the live-timestamp data Step 4 needs.
+5. **If the coordinator wants live activation now**, restrict it: (a) gate the `+2` so it only fires for `location_id`s whose `sectors` include OIL/ENERGY (the Abqaiq profile), (b) route it **only** to the `signal_block` geopolitical-events (LLM conviction) and **exclude** it from `run_scan` risk aggregation to avoid the HALT-suppression backfire, and (c) drop MPC from the pro-long instrument set (refiner margin compression) — express via GLD/XOM/upstream + the energy basket.
+
+### LIMITATIONS / CAVEATS
+- USO/XLE/OIL/GLD ETFs absent from `data/` → proxied (NEM for gold, energy basket for XLE). Direction is reliable; exact ETF magnitudes are not reproduced.
+- n=6 events, only **1** (Abqaiq) is a true trigger-profile match → event study is directional, not statistically powered.
+- Forward returns measured from the last pre-event close (includes the post-event gap), so they describe whether the event *preceded* a move, not a tradeable fill that captures the gap.
+- Window test is reasoned structurally, not backtested (no historical sub-daily timestamps).
+
+**Tag:** `CORR-BACKTEST-2026-06-09` · _agent_macro · research complete · 2026-06-09_
+
+---
+
 ## 2026-05-26 — Nightly Research Run (M-000)
 
 **Agent run time:** 2026-05-26 ~20:00 ET (post-Memorial Day)
@@ -11300,3 +11386,684 @@ EVIDENCE: reports/macro_cache.json timestamp 2026-06-09T00:06:40Z, all None.
 _agent_macro · run complete · 2026-06-08 (night)_
 
 ---
+
+## 2026-06-09 — Nightly Research Run (M-000)
+
+**Agent run time:** 2026-06-09 ~20:00 ET
+**Next trading day:** Wednesday, 2026-06-10
+
+---
+
+### EDGAR SENTINEL
+
+Script ran. **All requests failed with URL control characters error** — spaces in the `forms` parameter were not URL-encoded (`SC 13G` etc. contain spaces rejected by the HTTP client). `filings_found: 0` is a **FALSE NEGATIVE**. The sentinel could not check any filings tonight. See MAC-E007 below.
+
+Proceeding to macro work per sentinel instruction (no verified filings).
+
+---
+
+### MACRO REGIME SNAPSHOT — JUNE 9, 2026 CLOSE
+
+| Index | Level | Change | Notes |
+|---|---|---|---|
+| S&P 500 | 7,386.65 | -0.26% | Tech drag, Dow offset |
+| Nasdaq | 25,678.82 | -0.97% | Chip rally fizzled |
+| Dow Jones | 50,872.11 | +0.17% | Defensive/value rotation |
+| Russell 2000 (IWM) | 285.02 | +0.32% | Small-caps modest positive |
+| VIX | ~20.45 | +8.09% intraday | Rising from prior close 18.92 |
+
+| Asset | Level | Notes |
+|---|---|---|
+| WTI Crude | ~$89.38 | Down from $95 area earlier in June — demand concern competes with Hormuz premium |
+| XLE (Energy ETF) | ~$58-59 range | YTD +26-27%; energy sector strong despite WTI pullback |
+| XLF (Financials ETF) | $52.46 | +0.94% — outperforming broad market on rate-hike premium |
+| QQQ / Tech | -1.85% | Chip stock recovery attempt fully failed |
+| XOM (Exxon Mobil) | ~$151.85 (Jun 8 close) | Bot entry ~$147.50; position profitable by ~$4.35/sh |
+
+**Regime classification: RISK-OFF TECH / DEFENSIVE-VALUE ROTATION / RATE-HIKE-FEAR ACTIVE / HORMUZ WAR ESCALATING**
+
+**VIX back above 20 is the key signal.** The prior two sessions had VIX compressing toward 18; the intraday +8% reversal marks a regime re-entry into elevated-volatility territory. All sizing rules apply at 50% for VIX>20.
+
+---
+
+### DOMINANT CATALYST — JUNE 9, 2026
+
+**US Kinetic Strikes on Qaeshm Island (Strait of Hormuz)**
+
+US Central Command confirmed "self-defense strikes" against Iran targeting Qaeshm Island — a landmass directly adjacent to the Strait of Hormuz. Iranian media reported approximately 6 explosions. The trigger: Iran downing a US Army Apache helicopter. This is the most geographically significant US strike yet — Qaeshm Island is inside the chokepoint, not a distant facility.
+
+Impact:
+- Nasdaq chip stocks: partial Mon recovery → Tue fizzle. The market rotated OUT of AI trade amid fears that a protracted Iran war forces the Fed to hike rates (tech multiple compression under rate hike scenario).
+- Dow +0.17%: pure defensive/industrial rotation.
+- WTI at $89.38 (LOWER, not higher): Rate-hike-induced demand destruction fear is now COMPETING with supply-disruption premium. Oil is no longer a clean energy-long story — the war premium is being offset by recession/hike risk.
+- XLF +0.94%: Financials benefiting from rate-hike repricing. Hot CPI tomorrow → steeper yield curve → NIM expansion thesis for banks.
+
+**This is the defining regime shift vs. prior sessions.** Previously: Iran war = simple oil supply shock → energy long. Now: Iran war → rate hike fears → demand destruction → oil uncertain, tech sells, banks win.
+
+---
+
+### CRITICAL UPCOMING CATALYST — CPI JUNE 10, 2026 (TOMORROW)
+
+**Release: Wednesday June 10, 8:30 AM ET — May 2026 Consumer Price Index**
+
+| Metric | Consensus Forecast | Prior (April 2026) | Change |
+|---|---|---|---|
+| Headline CPI YoY | **4.2%** | 3.8% | +40bp — largest since April 2023 |
+| Headline CPI MoM | +0.5% | — | Significant monthly acceleration |
+| Core CPI YoY | **2.9%** | 3.3% (April) | Core holding elevated |
+| Core CPI MoM | +0.3% | — | In-line with trend |
+
+**Context:** Q2 2026 CPI is projected to hit 6% by the Survey of Professional Forecasters (Philadelphia Fed) — energy price surge from Iran strikes is the primary accelerant adding ~0.6pp per event. The consensus 4.2% is a floor; an upside surprise to 4.5-5.0% is plausible given May WTI ranged $89-95 (+15% YoY) during the measurement period.
+
+**Fed implications:**
+- FOMC June 16-17 meeting: 99.1% probability of NO CHANGE (holds regardless of CPI print)
+- FOMC blackout: June 6-18 ET — no Fed speakers until June 18
+- BUT: A majority of Fed officials have already signaled rate hike AHEAD if Iran-driven inflation persists (per May 20 FOMC minutes). Hot CPI accelerates rate hike pricing for late 2026 / early 2027.
+- Market is pricing a hike within 12 months. A 4.5%+ print could pull that timing forward.
+
+**CPI Day Scenario Matrix for June 10:**
+
+| Scenario | Probability | Market Reaction | Key Sector Calls |
+|---|---|---|---|
+| **HOT** (≥4.5% YoY or ≥0.6% MoM) | ~30% | Tech -2 to -3%, Banks +1-2%, Defensives +1% | Short QQQ, Long XLF, Long XLP |
+| **IN-LINE** (4.2% / 0.3% core) | ~50% | Muted. Slight relief for tech. VIX compression. | Modest tech bounce, energy flat |
+| **COOL** (<3.8% YoY) | ~20% | Relief rally: tech +2-3%, VIX -15%, oil +1% (demand recovery) | Long QQQ, Long SMH (post CPI, not before) |
+
+**MAC-E006 IS NOT OPTIONAL TOMORROW.** The CPI-day sizing protocol (proposed 2026-06-08, PENDING_REVIEW) MUST be live before the 9:00 AM first scan. Without it, the bot will open full-size positions at 9:00 AM on names like ROST or F before the 8:30 AM CPI print. A HOT print at 8:30 with full-size open entries from 9:00 would generate a stop-loss event. Coordinator: this is a deploy-tonight or wait-until-post-CPI decision.
+
+**Other catalysts June 10:**
+- No major additional economic releases
+- FOMC blackout — no Fed speakers
+- ORCL (Oracle) earnings **after close June 10** — do not enter ORCL before the print
+
+---
+
+### BOT ACTIVITY REVIEW — JUNE 9, 2026
+
+**Morning scan results (from `reports/morning_scan_2026-06-09.txt`):**
+
+| Symbol | Layer | Dir | Score | Entry | Stop | Target | R | Flags |
+|---|---|---|---|---|---|---|---|---|
+| F | SWING | BUY | 9.00 | $14.93 | $13.99 | $16.72 | 1.90 | — |
+| ROST | SWING | BUY | 9.00 | $234.81 | $225.33 | $262.99 | 2.97 | — |
+| HPE | HOLD | BUY | 7.19 | $37.58 | $30.06 | $56.37 | 2.50 | ATH_BREAKOUT |
+| NTAP | HOLD | BUY | 7.08 | $139.36 | $111.49 | $209.04 | 2.50 | ATH_BREAKOUT |
+
+Macro context at scan: Risk HIGH (57/100), Ukraine fire anomaly 2.9x spike, BULLISH_OIL/BULLISH_GAS signals active.
+
+**ROST ex-div caveat (from prior session instruction):** June 9 was the ROST ex-div date (−$0.445/share). Prior session recommended: do NOT enter at open; wait for Stooq data adjustment and price stabilization at 10 AM ET. If the bot entered ROST at open, the EMA levels were pre-ex-div and the initial score may have been artificially elevated.
+
+**Coordinator must verify:** Did ROST entry execute today, and if so, at what time and price? The ex-div adjusted price would be ~$234.81 − $0.445 = ~$234.37. If entry was post-10 AM ET and score remained ≥7.80, the thesis is valid.
+
+**F entry:** Score 9.00, R=1.90. VIX >20 → 50% sizing rule applies. If F entered today, confirm it was sized at 50% of standard allocation.
+
+**Open positions confirmed from last session data:**
+- XOM: entry ~$147.50, last confirmed ~$151.85 (Jun 8). Stop $134. **DO NOT TIGHTEN.** Hormuz kinetic strikes ongoing.
+- BAC: ongoing; unusual CALL flow (strikes 40-50.5 expiring June 12). 3 days to expiry — this is the terminal catalyst window.
+
+---
+
+### WIN RATE & PROFIT MARGIN ANALYSIS (M-000 Step 4)
+
+**All-time trade statistics (computed directly from `data/trade_log.jsonl`):**
+
+| Metric | Value |
+|---|---|
+| Total closed trades | 60 |
+| Win rate | 45.0% (27 wins / 33 losses) |
+| Average win | $16.06 |
+| Average loss | $26.49 |
+| **EV per trade** | **-$7.35** |
+| Total realized P&L | **-$440.78** |
+
+**By exit reason:**
+
+| Exit Reason | Count | Total P&L | Avg P&L | Assessment |
+|---|---|---|---|---|
+| threshold_tie | 27 | +$144.86 | +$5.37 | PROFIT CENTER — churn-breaker quick exits |
+| signal_below_threshold | 26 | -$325.32 | -$12.51 | LOSS DRIVER — main source of negative EV |
+| stop_loss | 3 | -$262.43 | -$87.48 | CATASTROPHIC — 3 large stops destroying P&L |
+| full_tp | 1 | +$19.92 | — | Only 1 full target hit in 60 trades |
+| max_hold_10d | 1 | -$10.81 | — | GLD FUTURES — catalyst-less hold expired |
+| break_even_stop_fill | 1 | -$7.00 | — | Orphan hedge issue |
+
+**By symbol (worst to best):**
+
+| Symbol | Trades | Total P&L |
+|---|---|---|
+| QQQ | 5 | -$415.98 |
+| BAC | 5 | -$115.00 |
+| GLD | 1 | -$10.81 |
+| AAPL | 37 | +$9.78 |
+| SPY | 1 | +$1.01 |
+| DDOG | 11 | +$90.22 |
+
+**Critical pattern — THREE distinct problems in the P&L structure:**
+
+**Problem 1: `signal_below_threshold` exits are the structural loss engine (-$325 / 26 trades)**
+The bot enters on high score, then signal deteriorates before price moves favorably. This triggers an exit at a small loss (avg -$12.51). Repeating 26 times = cumulative -$325. The root cause: the scoring system is reactive (reflects current price action), so a position opened at score 9.0 can drop to 7.0 within minutes if price drifts laterally. The exit fires before the stop, guaranteeing a loss without a stop providing the discipline.
+
+MAC-P004 (minimum hold time) addresses this by preventing immediate re-exit. But there's a deeper issue: if the *exit logic* is changed so that positions are ONLY exited by stops/targets (never by score re-evaluation), this pattern disappears entirely. The thesis would be: "score qualifies entry; stops/targets govern exit." This is fundamentally different from the current logic.
+
+**Problem 2: Stop-loss events are catastrophically large (-$87.48 avg)**
+3 stops generated $262.43 in losses. At standard R=2.0 and 2% stop, a $100K account position would lose ~$1,000 per stop. The avg loss of $87.48 suggests smaller positions or tighter stops than standard, but $262/3 = $87.48 is still 3-5x the average win ($16). A single stop is erasing 5 wins.
+
+**Problem 3: QQQ is a graveyard (-$415.98 on 5 trades)**
+QQQ accounts for nearly the entire portfolio loss. At 5 trades and -$416, average QQQ trade lost $83. Given the current macro regime (rate-hike-fear, VIX elevated, Iran war), QQQ is a high-volatility, rate-sensitive instrument where trend-following suffers whipsaw. QQQ entries should be gated by VIX<18 (currently VIX ~20+).
+
+**Proposed new analysis (MAC-E008 below):** Backtest whether removing `signal_below_threshold` as an exit condition (replacing with stop/target only) improves Sharpe and win rate.
+
+---
+
+### SIGNAL QUALITY CHECK (M-000 Step 5)
+
+**Morning scan June 9 signal sources:**
+| Source | Status | Notes |
+|---|---|---|
+| EIA | BULLISH_OIL, BULLISH_GAS | Directionally correct — Hormuz supply disruption active |
+| NASA FIRMS/Ukraine | ACTIVE | Fire anomaly 2.9x spike — escalation detected |
+| FRED | T10Y2Y: 0.41, UNRATE: 4.3% | Yield curve positive, labor market stable |
+| ADS-B | 5 military aircraft | Relatively low count vs 330 prior day — possible SSL drop or data gap |
+| AIS stream | 1 vessel at chokepoints | Still near-dead (DNS failure persists since May 27) |
+| Cloudflare | 4 anomalies detected | Normal range |
+
+**AIS stream status:** 1 vessel at chokepoints is near-zero. Active US strikes on Qaeshm Island (IN the Strait) while AIS shows 1 vessel = classic DATA_UNAVAILABLE, not genuine vessel count. The bot is blind to Hormuz shipping at precisely the moment of direct military engagement. MAC-004 (AIS DNS failure) has been PENDING since May 27 — 13 days without resolution. CRITICAL priority.
+
+**Macro cache (from prior sentinel run at 00:06 UTC Jun 9):**
+All fields None (macro_overlay, risk_score=0, fed_tone=None, etc.). MAC-HAR005 (null-cache detection) proposed last session — status unknown. If the sentinel ran again today post-market and still produced null-cache, the bot will trade June 10 CPI day with ZERO macro overlay.
+
+**EDGAR sentinel — URL encoding bug (new):**
+The `scripts/edgar_sentinel.py` is generating URLs with spaces in the `forms` parameter (e.g., `forms=SC 13G,SC 13G/A,10-K,8-K/A,...`). The Python `urllib3` HTTP client rejects URLs containing control characters (spaces). ALL requests fail and the sentinel reports `filings_found: 0` as a false negative. The bot has been without EDGAR intelligence from the sentinel since it was deployed. See MAC-E007 below.
+
+---
+
+### NEXT-DAY TRADE SETUPS (M-000 Step 3) — FOR JUNE 10, 2026
+
+**CRITICAL PRE-TRADE RULE:** CPI releases June 10 at 8:30 AM ET. If MAC-E006 is deployed, the 50%/80% sizing ladder is active. If NOT deployed, coordinator must manually enforce: NO new positions before 8:30 AM, 50% sizing 8:30-10:00 AM.
+
+```
+SETUP: ROST (Ross Stores)
+ASSET CLASS: Stock — SWING
+DIRECTION: Long (hold/conditional add; or fresh entry if not filled June 9)
+THESIS: Counter-cyclical off-price retail. CPI-NEUTRAL — ROST benefits
+        whether CPI prints hot (consumer trade-down to off-price) or cool
+        (consumer spending recovery at value prices). Q1 FY2027 EPS beat intact.
+        5th consecutive day at or above score 9.00. Score 9.00 in June 9 scan
+        (EMA20>50>200 alignment, MACD bullish, strong ADX).
+        R=2.97 — highest R setup in current scan.
+        Ex-div ($0.445) was June 9. If June 9 entry confirmed at post-10 AM
+        adjusted price, thesis is intact. If not yet filled, enter on June 10
+        score confirmation AFTER CPI print (post-8:30 AM).
+CATALYST: Defensive rotation driven by hot CPI; consumer trade-down thesis;
+          VIX-elevated regime = value/off-price relative strength.
+CONFIDENCE: HIGH (subject to: score >=7.80 confirmed post-CPI-print)
+RISK_NOTE: CPI-day sizing protocol MANDATORY — enter at 50% before 10 AM.
+           Do not enter before 8:30 AM CPI print if position not already open.
+           Stop: $225.33 per scan. Target: $262.99 (R=2.97).
+           If VIX spikes above 25 on HOT CPI print: reduce to 25% sizing.
+```
+
+```
+SETUP: XOM (ExxonMobil) — HOLD EXISTING
+ASSET CLASS: Stock — SWING (existing position)
+DIRECTION: Hold; stop $134 UNCHANGED
+THESIS: Entry ~$147.50. XOM ~$151.85 at last confirmed price — position
+        profitable. US kinetic strikes on Qaeshm Island (Hormuz) on June 9
+        are the most direct energy supply disruption event yet.
+        Despite WTI pulling back to $89 (demand/hike fear), XOM YTD +26-27%
+        confirms structural energy sector strength.
+        The WTI pullback on June 9 is driven by rate-hike-demand-destruction
+        narrative COMPETING with supply disruption — this is temporary.
+        If CPI prints HOT: rate hike fears intensify BUT energy names benefit
+        as inflation hedge + supply constrained. XOM is the best expression
+        of this. If CPI prints COOL: demand recovery = oil bullish. Thesis
+        holds in either CPI scenario.
+CATALYST: Ongoing Hormuz kinetic engagement; rate-hike inflation hedge;
+          EIA BULLISH_OIL signal (supply tightening).
+CONFIDENCE: HIGH for hold; DO NOT ADD on CPI day
+RISK_NOTE: WTI falling despite war = demand concern is real. If WTI breaks
+           below $85 on a cool CPI/demand narrative, XOM stop at $134 may
+           be too far. Monitor intraday. Do not adjust stop down — let
+           the current stop govern.
+           Stop: $134.00 — absolutely do not tighten.
+```
+
+```
+SETUP: BAC (Bank of America) — MANAGE EXISTING
+ASSET CLASS: Stock — SWING (existing position)
+DIRECTION: Hold into CALL expiry window (June 12 = Friday)
+THESIS: Unusual CALL flow (strikes 40-50.5, expiring June 12) documented
+        at entry. 3 days to expiry. XLF +0.94% on June 9 while Nasdaq -0.97%
+        confirms financial sector outperformance on rate-hike premium.
+        Hot CPI tomorrow strengthens the bank NIM thesis (steeper yield curve).
+        BAC at ~$53-54 range. Let the CALL flow catalyst play through June 12.
+CATALYST: CALL option flow expiring June 12 (terminal window, 3 days).
+          Hot CPI → steeper curve → NIM expansion thesis confirmed.
+CONFIDENCE: MEDIUM-HIGH (catalyst window closing, but XLF sector confirming)
+RISK_NOTE: CALL expiry June 12: if BAC does not move toward $54-55 by
+           Wednesday, the CALL thesis is fading. Exit before June 12 EOD.
+           CPI-day sizing — do NOT add new BAC shares before CPI print.
+           Churn risk (MAC-P004): if position exits on signal_below_threshold
+           before June 12, do not re-enter — the catalyst window is the thesis.
+```
+
+```
+SETUP: XLF (Financial Select Sector ETF)
+ASSET CLASS: ETF — SWING
+DIRECTION: Long (conditional — score >=7.80 in June 10 scan)
+THESIS: XLF +0.94% on June 9 while S&P -0.26%. This is the strongest sector
+        on a risk-off day. The driver: hot CPI → rate hike expectation → bank
+        net interest margin expansion. XLF gives diversified financial exposure
+        (banks + insurance + capital markets) vs single-name BAC concentration.
+        Rate hike pricing has been a tailwind for financials all cycle; June 10
+        hot CPI print would be the clearest endorsement of this thesis.
+CATALYST: Hot CPI at 8:30 AM = immediate financials catalyst.
+          Entry: AFTER CPI print (post-8:30 AM), if XLF holds above $52
+          and score confirms ≥7.80. Do not pre-position.
+CONFIDENCE: MEDIUM (conditional on CPI print direction)
+RISK_NOTE: If CPI prints COOL: financials pull back as rate hike expectations
+           fade. Do NOT enter XLF before CPI. This is purely a reactive setup.
+           VIX>20 → 50% sizing. CPI-day ladder applies.
+```
+
+```
+SETUP: F (Ford Motor) — LOW PRIORITY
+ASSET CLASS: Stock — SWING
+DIRECTION: Long (conditional — score >=7.80 in June 10 scan)
+THESIS: Technical entry (EMA bullish, score 9.00 in June 9 scan). If entered
+        June 9, holds at entry ~$14.93 with stop $13.99.
+        June 10 assessment: F is a pro-cyclical auto name. WTI at $89 = gas
+        elevated = truck demand headwind. CPI hot = consumer purchasing power
+        squeeze. These are macro headwinds. The technical setup is valid but
+        the macro context is adverse.
+CATALYST: Technical momentum only (no macro tailwind).
+CONFIDENCE: LOW-MEDIUM. This is a third-tier setup behind ROST/XOM/BAC.
+RISK_NOTE: VIX>20 → size at 50% per prior instruction.
+           If not filled June 9: SKIP June 10 (CPI binary creates too much
+           noise for a marginal technical entry). Wait until June 11 post-CPI.
+           If already open from June 9: maintain stop $13.99, no add.
+```
+
+**BLACKOUT June 10:**
+
+| Symbol | Reason |
+|---|---|
+| NVDA/AMD/AVGO/MU/SMH | Semiconductor sector volatile (Fri -10%, uncertain recovery). No entries on CPI day. |
+| QQQ | Rate hike fear + VIX>20 + CPI binary. AVOID. |
+| GLD new entry | Prior -2.65% max-hold exit. No clear near-term catalyst. |
+| ORCL | Earnings after close June 10. Do not enter before print. |
+| XLE (new) | Existing XOM is the energy exposure. Do not add sector overlap on CPI day. |
+| Any tech/growth | Rate-hike fear + VIX>20. Revisit after CPI confirmation. |
+
+---
+
+### EDGE CALIBRATION (M-000 Step 6)
+
+**Carry-forward proposals unchanged:**
+MAC-E001 through MAC-E005, MAC-P004 — all PENDING_REVIEW (see prior entries).
+
+---
+
+**NEW PROPOSAL — MAC-E007: EDGAR Sentinel URL Encoding Bug**
+
+STATUS: PENDING_REVIEW → assign to agent_codebase
+SEVERITY: HIGH
+SCOPE: `scripts/edgar_sentinel.py` — URL construction for EFTS queries
+OBSERVATION: Every EDGAR sentinel request tonight failed with:
+```
+[edgar_sentinel] EFTS request failed for AAPL: URL can't contain control characters.
+'/LATEST/search-index?q=%22AAPL%22&...&forms=SC 13G,SC 13G/A,10-K,8-K/A,...'
+```
+The `forms` parameter contains spaces (e.g., `SC 13G`, `8-K/A`). The Python `urllib3` HTTP client rejects URLs with unencoded spaces (control characters). All queries fail; `filings_found: 0` is returned as a false negative.
+
+IMPACT: The EDGAR sentinel has been non-functional since deployment. Every session has reported `filings_found: 0` but this is a failure artifact, not genuine quiet. High-signal filings (Form 4 insider buys, 8-K earnings, 10-Q) are going undetected.
+
+PROPOSED FIX: In `scripts/edgar_sentinel.py`, URL-encode the `forms` parameter before inserting into the query string. Replace spaces with `%20` or use `urllib.parse.quote()`. One-line fix. Example:
+```python
+forms_encoded = urllib.parse.quote(forms_string, safe=',/')
+# OR: forms_string.replace(' ', '%20')
+```
+This is a **parser/URL-encoding fix** — Self-Apply Lane eligible (KAIZEN.md: "regex/parser fixes"). However, `scripts/edgar_sentinel.py` may be outside the agent_macro file scope. Assigning to agent_codebase for the actual fix.
+
+ROLLBACK: Revert the URL construction line to prior form.
+CONSTRAINT: Proposals only for agent_codebase.
+
+---
+
+**NEW PROPOSAL — MAC-E008: signal_below_threshold Exit Logic — Backtest Request**
+
+STATUS: PENDING_REVIEW → assign to quant-analyst for backtest
+SCOPE: `backtester.py` — exit logic (coordinator-gated strategy change)
+OBSERVATION: `signal_below_threshold` is the single largest loss driver:
+- 26 trades, total P&L **-$325.32**, avg -$12.51 per trade
+- Accounts for 74% of the total portfolio loss (-$440.78)
+- In contrast: `threshold_tie` exits (27 trades, +$144.86) are the ONLY profit center
+
+PATTERN: The bot opens a position when score is high (≥7.80), then the score drops below 7.80 within minutes/hours, triggering an exit at a loss. This means stop-losses are never being used to govern the exit — instead, signal deterioration is triggering exits BEFORE the price has moved enough to hit a stop. The losses are small per trade (-$12.51 avg) but repeated 26 times = -$325.
+
+HYPOTHESIS: If `signal_below_threshold` exit is REMOVED and positions are ONLY exited by:
+1. Stop-loss
+2. Take-profit
+3. Max hold period
+4. `threshold_tie` (position replaced by higher-scoring candidate)
+
+...then:
+- Losses that currently average -$12.51 (signal exits) would either recover to profit or be capped by stop
+- Win rate likely improves as signal noise doesn't prematurely close positions
+- Full_tp rate increases from 1/60 toward the expected value
+
+BACKTEST REQUEST: quant-analyst should run `backtester.py --walkforward` comparing:
+- BASELINE: current exit logic (all 4 exit types including signal_below_threshold)
+- TEST: remove signal_below_threshold exit; stops/targets/max_hold/threshold_tie only
+- Record Sharpe, CAGR, Drawdown, Win Rate, full_tp rate
+- Follow KAIZEN.md Mandatory Promotion Protocol exactly
+
+GATE: Change is coordinator-gated (strategy parameter in backtester.py exit logic). Must show ≥5% Sharpe improvement and no drawdown regression before coordinator applies.
+ROLLBACK: Restore `signal_below_threshold` exit condition.
+
+---
+
+**MAC-E006 DEPLOYMENT URGENCY UPDATE**
+
+MAC-E006 (CPI-day sizing protocol — proposed 2026-06-08) is PENDING_REVIEW and has NOT been confirmed deployed. CPI releases in approximately 11 hours (8:30 AM ET June 10). If not deployed by market open, the bot's first scan at ~9:00 AM will open full-size positions in ROST, F, or other candidates BEFORE the 8:30 AM CPI print. A HOT CPI print would generate immediate stop-loss events on any new full-size entries opened at 9:00 AM.
+
+**COORDINATOR DECISION REQUIRED TONIGHT:**
+- Option A: Deploy MAC-E006 to trade_decider.py SYSTEM_PROMPT BEFORE tomorrow's open → bot applies CPI-day sizing automatically
+- Option B: Do NOT deploy MAC-E006 tonight → bot must NOT open any new positions before 8:30 AM (coordinator must intervene manually or accept the risk)
+
+The CPI-day protocol wording was fully specified in the prior session entry (2026-06-08 log). No further development is needed — it is ready to deploy.
+
+---
+
+### PROPOSALS STATUS CHECK (CUMULATIVE — ACTIVE ONLY)
+
+| Proposal | Status | Priority | Action Required |
+|---|---|---|---|
+| MAC-E006: CPI-day sizing protocol | **URGENT — deploy tonight or skip** | CRITICAL | Coordinator decision before 9:00 AM June 10 |
+| MAC-E007: EDGAR sentinel URL encoding bug | **PENDING → agent_codebase** | HIGH | Parser fix, one line, Self-Apply Lane eligible |
+| MAC-E008: signal_below_threshold exit backtest | **PENDING → quant-analyst** | HIGH | Backtest only; no code change until validated |
+| MAC-P004: Minimum hold time backtest | **PENDING → quant-analyst** | HIGH | 3rd recurrence (BAC June 8); urgent |
+| MAC-HAR005: Null-cache detection | **PENDING → agent_codebase** | HIGH | Sentinel wrote all-None cache June 9 00:06 UTC |
+| MAC-E005 (revised): EIA BULLISH_OIL Hormuz override | **PENDING_REVIEW** | MEDIUM | Wording update needed before deploy |
+| MAC-004: AIS stream DNS failure | **PENDING → agent_codebase** | CRITICAL | 13 days dead; active US strikes on Hormuz |
+| MAC-E002-E004, MAC-007, MAC-008, MAC-010 | PENDING_REVIEW | MEDIUM | See prior entries for wording |
+
+**CLOSED (confirmed implemented):** MAC-001 (watchlist), MAC-003/006 (billing), MAC-002 (AI capex SYSTEM_PROMPT)
+
+---
+
+### COORDINATOR SEEDING — PRE-MARKET JUNE 10
+
+**EMERGENCY (tonight / pre-open):**
+1. **Decide on MAC-E006 deployment** — deploy CPI-day sizing protocol NOW or enforce manual no-trade-before-8:30 rule for June 10
+2. **Verify ROST entry status** — was it filled June 9? At what time and price? Ex-div caveat applied (wait until 10 AM ET)?
+3. **Check macro cache** — run `python macro_sentinel.py` (or verify `reports/macro_cache.json`) — if still all-None, bot will trade CPI day with zero macro overlay
+
+**TRADE SEEDS (for post-CPI-print June 10 — implement AFTER 8:30 AM):**
+
+| Priority | Setup | Confidence | Condition |
+|---|---|---|---|
+| 1 | ROST LONG | HIGH | Score ≥7.80 confirmed; CPI print any direction |
+| 2 | XOM HOLD | HIGH | Stop $134, no changes |
+| 3 | BAC HOLD | MEDIUM-HIGH | Into June 12 CALL expiry; no add |
+| 4 | XLF LONG (new) | MEDIUM | Only if CPI HOT (≥4.3%); entry post-8:30 AM |
+| 5 | F HOLD | LOW-MEDIUM | If open from June 9; no add on CPI day |
+
+**Do NOT seed:** QQQ, NVDA, AMD, SMH, ORCL, GLD (see blackout list)
+
+**POST-CPI reactive seeding (9:00-10:00 AM ET — only after confirming print direction):**
+- HOT CPI (≥4.5%): seed XLF long, flag energy names for possible add (next session, not same day)
+- COOL CPI (<3.8%): seed QQQ/SMH watch for June 11 (not June 10 — let volatility settle)
+
+---
+
+### PENDING ITEMS FOR NEXT RUN
+
+1. What was the May 2026 CPI actual print? Hot / in-line / cool?
+2. What was the market reaction at 8:30 AM? VIX spike or compression?
+3. Was MAC-E006 deployed? Did the sizing protocol protect June 10 entries?
+4. ROST entry status from June 9 — filled or not? Ex-div adjustment handled?
+5. ORCL earnings after June 10 close — what printed? Set up post-earnings scan for June 11.
+6. Was MAC-E007 (EDGAR sentinel URL bug) assigned to agent_codebase?
+7. Was MAC-E008 (signal_below_threshold backtest) assigned to quant-analyst?
+8. Was MAC-P004 (minimum hold time) finally assigned to quant-analyst?
+9. BAC CALL flow — did BAC move toward $54-55 before June 12 expiry?
+10. Was macro_cache.json null again? Did MAC-HAR005 (null cache detection) get assigned?
+11. AIS stream — still dead? 13+ days at this point.
+
+---
+
+_agent_macro · run complete · 2026-06-09 (night)_
+
+---
+
+---
+
+## 2026-06-10 (night) — agent_macro full queue run
+
+REGIME: **RISK-OFF GEOPOLITICAL SHOCK.** Active US military strikes on multiple Iranian
+targets (Al Jazeera + CNBC live), Strait of Hormuz disruption fears, Putin nuclear-doctrine
+update (futures + yields dropped). Oil bid hard (EIA BULLISH_OIL + BULLISH_GAS; crude draw
+-15.15 MB, gas draw -389 BCF). VIX 22.22 (elevated). Credit regime NEUTRAL but credit_stress
+flag True; DXY 100.01 (+1.75% 20d — dollar strength = gold headwind). Fed net tone DOVISH
+(Barr speech) but Goolsbee flagged energy inflation "more persistent than expected." ORCL beat
+but fell on a $20B raise — AI-capex spend spooking growth. CPI day.
+
+Today's executed trades (trade_log + live /v2/positions): coordinator-directed MACRO-VETO
+closes of LUV (-$455) and DAL (-$645) — longs bleeding against the risk-off macro; their
+protective puts released (DAL put +$195, LUV put -$45). New JPM SWING long entered score 9.5,
+filled 312.45 (financials/NIM, -$128 unrealized). GLD futures stopped -$177.65 (stop_4pct) then
+re-flagged gold_bull. Live book: BAC 700 (+$233, put hedge exp 06/10), JPM 29 (-$128),
+XOVR 2000 + put (hedged IPO catalyst — expected), **GLD -11 SHORT (+$18)**.
+
+---
+
+### TASK 3 + SIGNAL QUALITY — CRITICAL FINDING
+
+**MAC-E009 [PENDING_REVIEW — CRITICAL]: `get_signal_block()` never emits `risk_score` -> macro_cache.json risk_score hardwired to 0.**
+
+ROOT CAUSE (macro_sentinel.py — MY scope): two parallel macro paths exist.
+- `MacroSentinel.scan()` (lines 714-720) computes the real 0-100 aggregate risk:
+  `weighted = sum(s * 0.8**i for i,s in enumerate(sorted(scores, reverse=True)))`,
+  `risk_score = min(int(weighted*10), 100)`, then gates halt_trading/close_all.
+- `get_signal_block(symbols)` (lines 3261-3642) is what the LIVE swing bot calls every cycle
+  and caches. It builds the same `all_events` (3555-3565) but **never computes risk_score and
+  never adds it to the returned signal_block dict** (3603-3634 — no risk_score key).
+
+CONSEQUENCE: swing bot cache writer (`swing_trading_bot_v2.py:4367`) reads
+`signal_block.get("risk_score", 0)` -> writes `risk_score: 0` to reports/macro_cache.json on
+EVERY cycle, permanently. Verified live: cache freshly timestamped 2026-06-10T22:41:39Z but
+`risk_score: 0, geopolitical_events: [], news_sentiment: {}` on a day with active Iran strikes.
+
+CONSUMERS reading the zeroed value:
+- `futures_layer.py:108,182` — `macro_risk = float(macro_data.get("risk_score", 50.0))`. Key
+  EXISTS as 0, so it reads 0 (NOT the 50.0 default) -> futures (GLD) layer sizes as if zero macro
+  risk. **Live order-path input.**
+- `daily_status.py:388` — status display shows risk 0.
+NOTE: swing-layer halt is unaffected (cache writer uses `decider.halt_trading`, not cache
+risk_score), so blast radius is the FUTURES layer sizing + status/dashboard surfaces.
+
+WHY IT MATTERS: the automated macro risk overlay has been effectively OFF on the cached path.
+The portfolio was protected today only because the LUV/DAL closes were MANUAL/coordinator-
+directed — the automated risk_score the futures layer reads said 0 during live Iran strikes.
+This is exactly the "trade with zero macro overlay" risk flagged 06-09.
+
+PROPOSED FIX (exact patch — coordinator sign-off required; changes live futures sizing input):
+In `get_signal_block`, immediately after `all_events` is assembled (after line 3565), insert:
+```python
+    # Aggregate macro risk score — mirrors MacroSentinel.scan() weighting so the
+    # per-cycle signal cache carries the same 0-100 risk the standalone scanner does.
+    # all_events here are dicts (ev["score"]), not MacroEvent dataclasses.
+    if all_events:
+        _ev_scores = sorted((ev["score"] for ev in all_events), reverse=True)
+        _weighted  = sum(s * (0.8 ** i) for i, s in enumerate(_ev_scores))
+        risk_score = min(int(_weighted * 10), 100)
+    else:
+        risk_score = 0
+```
+Then add to the `signal_block` dict (near line 3606):
+```python
+        "risk_score":               risk_score,
+```
+ROLLBACK: remove the block and the dict key (cache reverts to writing 0).
+GATE: coordinator-gated — feeds futures_layer sizing (live order-path input). Reversible. Does
+NOT touch MACRO_RISK_HALT / MACRO_RISK_CLOSE thresholds or any stop/sizing constant.
+SECONDARY VERIFY: even after this fix, risk_score depends on `all_events` being populated; the
+22:41 cache had geopolitical_events:[] (off-hours/timeout artifact — live fetchers returned rich
+data when I ran them). agent_codebase/coordinator should confirm gdelt/firms/reddit/edgar
+populate all_events during the bot's LIVE cycle, not just standalone runs.
+
+**Source health audit (Task 3):**
+
+| Source | Status | Note |
+|---|---|---|
+| fetch_news_sentiment | OK | CNBC/MarketWatch/Yahoo headlines live incl. Iran strikes, ORCL, inflation (commit d378366 working) |
+| fetch_fred_indicators | OK | cpi 333.979, fed_funds 3.63, unemp 4.3, yield_curve +0.42 |
+| fetch_eia_energy | OK | BULLISH_OIL + BULLISH_GAS |
+| fetch_credit_regime | OK | NEUTRAL, VIX 22.22, DXY 100.01, credit_stress True |
+| fetch_fed_communications | OK | net_tone DOVISH, FED_DOVISH signal |
+| fetch_adsb_anomalies | OK | 41 aircraft (>20 integrity floor) |
+| fetch_reddit_trading_sentiment | OK | returns data |
+| short_interest/analyst/iv_rank/options/earnings | OK | ETFs (GLD/XLF) 404 on yfinance fundamentals — expected, not a bug |
+| **fetch_acled_conflicts** | **BROKEN** | HTTP 403 "Access denied" — Bearer token present but rejected (expired/invalid ACLED OAuth). Returns []. REDUNDANT (GDELT + news + ADS-B cover Iran), degraded-not-blind. Escalate: ACLED credential refresh. |
+| **fetch_google_trends** | **BROKEN** | HTTP 400 all batches — known Google endpoint breakage. Returns []. Low-criticality. |
+| **reddit_macro_themes** | **BROKEN** | www.reddit.com 403 "Blocked" (cloud-IP gate) — 0 active themes. Needs authenticated Reddit API (OAuth), same pattern as Bluesky auth (2baa9b5). |
+
+---
+
+### TASK 1 — TOP CROSS-ASSET SETUPS (post-CPI / next session)
+
+SETUP: XOM (+ energy complex)
+ASSET CLASS: stock | DIRECTION: long
+THESIS: Active US-Iran strikes + Hormuz disruption + EIA BULLISH_OIL/BULLISH_GAS (crude draw
+  -15MB). War-premium oil bid is the cleanest macro-confluence long. XOM already HOLD (stop $134).
+CATALYST: escalation headline; sustained crude > pre-strike level.
+CONFIDENCE: HIGH
+RISK_NOTE: ceasefire/de-escalation reverses the premium fast; size to oil-reversal risk.
+
+SETUP: GLD / gold
+ASSET CLASS: future (GLD proxy)/ETF | DIRECTION: long (THESIS) — see live contradiction below
+THESIS: Safe-haven bid from Iran strikes + Putin nuclear doctrine + VIX 22. gold_bull intact.
+CATALYST: risk-off escalation; Fed dovishness.
+CONFIDENCE: MEDIUM-HIGH thesis / LOW current execution
+RISK_NOTE: DXY +1.75% 20d headwind (gold FELL intraday, stopped -4%). Futures-layer 4% hard stop
+  too tight for war-premium vol -> churn (391->375 stop->re-entry). **Live GLD is SHORT -11,
+  opposite the gold_bull long thesis AND the risk-off macro — flagged below.**
+
+SETUP: JPM (financials)
+ASSET CLASS: stock | DIRECTION: long
+THESIS: Entered today score 9.5 (EMA stack, ADX 37.2, RSI 63, credit NEUTRAL). Financials lead
+  under DOVISH Fed tone + steepening curve (+0.42).
+CATALYST: bank NIM narrative; curve steepening.
+CONFIDENCE: HIGH (live)
+RISK_NOTE: -$128 unrealized; CPI-day whipsaw risk — covered by CPI gate proposal below.
+
+SETUP: Rate-sensitive growth / AI-capex (NVDA, AMD, ORCL, SMH)
+ASSET CLASS: stock | DIRECTION: AVOID / no new longs
+THESIS: ORCL $20B-raise reaction = market punishing AI-capex; risk-off + DXY strength +
+  persistent-energy-inflation (Goolsbee) all headwind long-duration growth.
+CONFIDENCE: HIGH (avoid) — stays on blackout list.
+
+SETUP: Airlines (LUV, DAL)
+DIRECTION: stay flat (closed today). Oil-spike victims; do not re-enter while war premium lives.
+CONFIDENCE: HIGH (stay out)
+
+TOP 3 for coordinator seeding: (1) XOM/energy long, (2) JPM hold, (3) GLD long thesis — but
+RESOLVE the live SHORT first. Do NOT seed: NVDA/AMD/ORCL/SMH/airlines.
+
+WATCHLIST ADDITIONS: none this run — reddit_macro_themes 403-blocked (0 themes), no structural
+theme surfaced for validation. No additions made to watchlist.json.
+
+---
+
+### TASK 4 — GOLD/GLD THESIS REVIEW + trade_decider CONTEXT
+
+THESIS STATUS: macro-supported LONG (safe-haven: Iran strikes, Putin nuclear doctrine, VIX 22)
+with a live DXY headwind (+1.75% 20d) that drove gold DOWN intraday and tripped the futures 4%
+stop. Thesis intact; execution is the problem.
+
+**CONTRADICTION FLAGGED (CRITICAL — coordinator/futures layer, NOT my edit scope):** live Alpaca
+book shows **GLD qty = -11 (SHORT)**, +$18 unrealized, while the futures layer's signal is
+`gold_bull` (LONG) and trade_log shows a 06-10 re-entry "qty 12 long @ 375.25." Either the long
+re-entry never filled and a prior short remains, or the futures layer holds gold opposite its own
+signal. A SHORT gold position is against BOTH the gold_bull signal AND today's risk-off macro —
+the same failure mode (position vs documented macro bias) that forced the LUV/DAL veto closes.
+ESCALATE: reconcile GLD direction before next futures cycle.
+
+trade_decider.py CONTEXT RECOMMENDATION (my scope — folds into the CPI defensive carve-out, no
+separate edit): treat gold/GLD as a DEFENSIVE that benefits from the geopolitical-shock + hot-
+inflation narrative — exempt from rate-sensitive conviction reductions, but caveat the DXY-strength
+headwind (a strong-dollar tape can override the safe-haven bid intraday, as it did today). The
+defensive carve-out in the CPI ladder (MAC-E006) already encodes "gold/GLD ... may be sized at 80%
+pre-print," so no standalone wording is proposed.
+
+---
+
+### TASK 2 — CPI-DAY SIZING GATE (MAC-E006, re-scoped via superpowers:brainstorming)
+
+STATUS: **PENDING_REVIEW** (strategy parameter — trade_decider.py SYSTEM_PROMPT wording ->
+coordinator sign-off). No new data source required (key off existing macro_events + per-cycle
+timestamp) — that is the explicit brainstorming conclusion.
+
+BRAINSTORMING (context -> approaches -> decision):
+- Context: NFP block (292-320) has explicit position-size % (60-70% pre-NFP, 80% post-ADP,
+  entry gate score>=9.0 + HIGH conv). The INFLATION DATA EVENTS block (171-182) handles CPI/PCE/PPI
+  with conviction reductions + HOT/COOL reactions but has NO explicit sizing ladder. That is the gap.
+- Approach A (CHOSEN): extend the existing INFLATION block with a co-located sizing-ladder
+  sub-clause mirroring NFP's percentages. Minimal, single source of truth for CPI logic, no
+  contradiction with the deployed/validated NFP wording.
+- Approach B (rejected): standalone CPI block parallel to NFP — duplicates structure, risks the two
+  inflation locations contradicting.
+- Approach C (rejected): generalize NFP+CPI+PCE+PPI into one "major data release" gate — rewrites
+  validated NFP wording, breaks comparability, unnecessary blast radius (YAGNI).
+
+EXACT WORDING — append inside the INFLATION DATA EVENTS block (after line 182), verbatim:
+```
+    CPI/PCE/PPI RELEASE-DAY SIZING LADDER (MAC-E006, proposed 2026-06-10):
+      Inflation prints are binary, single-session repricing events under the current Warsh Fed /
+      persistent-energy-inflation backdrop (Goolsbee, June 2026). Apply the SAME position-size
+      ladder used for NFP day to any CPI, PCE, or PPI release day, determined from the release
+      time supplied in macro_events:
+      - PRE-PRINT (release day, before the 8:30 AM ET print): Do not open any new swing position
+        unless score >= 9.0 AND macro_conviction is HIGH. Any entry that clears that gate is sized
+        at 50% of normal. No new entries in rate-sensitive sectors (tech, REITs, small-caps,
+        high-growth) at any score until the print lands.
+      - POST-PRINT (same session, after the 8:30 AM ET print, once direction is confirmed and >=1
+        hour of trade has settled): Resume new entries at 80% of normal size for the remainder of
+        the session. Apply the HOT/COOL reaction rules above to decide WHICH sectors qualify
+        (HOT -> defensives/energy only, rate-sensitive stays LOW; COOL -> growth/tech return at 80%).
+      - NEXT SESSION: Normal sizing resumes unless an INFLATIONARY_RISK / STAGFLATION /
+        HALT_CANDIDATE regime flag from the print is still active.
+      - DEFENSIVE CARVE-OUT: When macro_conviction is RISK-OFF and the new entry is a defensive
+        that benefits from a hot-inflation or geopolitical narrative (gold/GLD, utilities, energy
+        under an oil shock, short-volatility), the rate-sensitive avoidance does NOT apply and the
+        entry may be sized at 80% pre-print; the 50% day-of cap still applies to non-defensive names.
+      This ladder is ADDITIVE to the conviction reductions above: conviction rules decide whether a
+      candidate qualifies; the ladder decides how large a qualifying entry may be. It adds no new
+      data source — it keys off the existing macro_events release entry and the per-cycle timestamp.
+```
+GATE: coordinator-gated (SYSTEM_PROMPT sizing wording). ROLLBACK: delete the sub-clause.
+DEPLOY NOTE: May CPI released today (06-10) so the immediate window has passed, but the ladder is
+evergreen for the next CPI/PCE/PPI. The defensive carve-out also resolves the Task-4 gold context.
+
+---
+
+### PROPOSALS STATUS (this run)
+
+| ID | Title | Status | Priority |
+|---|---|---|---|
+| MAC-E009 | get_signal_block risk_score=0 cache bug | PENDING_REVIEW (exact patch ready) | **CRITICAL** |
+| MAC-E006 | CPI-day sizing ladder (re-scoped wording) | PENDING_REVIEW (exact wording ready) | HIGH |
+| GLD direction | live SHORT vs gold_bull long signal | ESCALATE — futures layer reconcile | **CRITICAL** |
+| ACLED 403 | OAuth token rejected (redundant source) | escalate — credential refresh | MEDIUM |
+| Google Trends 400 | endpoint breakage | note — low criticality | LOW |
+| reddit_macro_themes 403 | cloud-IP block, 0 themes | note — needs Reddit OAuth | MEDIUM |
+
+### PENDING FOR NEXT RUN
+1. Did coordinator apply MAC-E009 (risk_score wiring)? Did macro_cache risk_score go non-zero?
+2. Was the GLD SHORT vs gold_bull contradiction reconciled?
+3. MAC-E006 CPI ladder deployed to SYSTEM_PROMPT?
+4. ACLED token refreshed? Confirm all_events populated during a LIVE bot cycle (not just standalone).
+5. JPM hold status; XOM holding above $134; BAC put expired 06/10 — rolled or naked?
+
+_agent_macro · run complete · 2026-06-10 (night)_

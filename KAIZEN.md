@@ -218,8 +218,9 @@ The coordinator must NOT attempt to fix codebase issues itself — assign and mo
 
 agent_codebase has elevated scope (all files) and elevated caution:
 
-- **NEVER auto-apply any change** — proposals only, always flagged PENDING_REVIEW
-- **Never modify backtester.py** without explicit coordinator approval
+- **Self-Apply Lane applies** — codebase agent may directly apply reversible fixes in the categories listed above (caching, logging, parser fixes, tests, docs) without coordinator sign-off. Log under tag `SELF_APPLIED`.
+- **All other changes require coordinator sign-off** — strategy parameters, order paths, scoring weights, sizing. File proposal and wait. Do not stage work as PENDING_REVIEW — either apply it (Self-Apply Lane) or wait for explicit sign-off.
+- **Never modify backtester.py strategy logic** without explicit coordinator approval (mechanical/code-health fixes are Self-Apply Lane)
 - **Never modify config.py** under any circumstances
 - Smoke tests must include: full import chain, bot init, all layer hasattr checks,
   and a 10-iteration dry-run of the scan loop
@@ -279,7 +280,12 @@ May CPI releases June 10. The bot has an NFP-day sizing protocol but no equivale
 
 **Gap:** No CPI-day protocol in trade_decider system prompt wording.
 **Proposed scope:** Add CPI release day to the same 50%/80% sizing ladder as NFP day.
-**Next step needed:** `superpowers:brainstorming` to scope data source, implementation approach, and test before drafting wording. Holding here until data is available to validate.
+**Status (2026-06-10):** SCOPED via `superpowers:brainstorming` — no new data source needed
+(keys off existing macro_events + per-cycle timestamp). Exact SYSTEM_PROMPT wording drafted and
+filed as **MAC-E006 PENDING_REVIEW** in agent_macro_log.md (2026-06-10 night entry). Chosen
+approach: extend the existing INFLATION DATA EVENTS block with a co-located 50%/80% sizing
+sub-clause + defensive carve-out, rather than a duplicate standalone block. Awaiting coordinator
+sign-off to apply (strategy parameter).
 **Owner:** agent_macro | **Date added:** 2026-06-06
 
 ---
