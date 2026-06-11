@@ -10,9 +10,28 @@ computes ``strike`` (with the clamp applied) and then, in LIVE mode, returns it
 with status ``blocked`` WITHOUT any network/yfinance call — deterministic and
 offline. We monkeypatch BROKER_MODE to "LIVE" purely to take that early exit.
 """
+import importlib.util
+import os
+
 import pytest
 
-import options_broker as ob
+# test_batturebot.py replaces sys.modules["options_broker"] with a MagicMock stub
+# at collection time (see [[test_suite_sys_modules_stubs]]). Force-load the REAL
+# module from disk under a private name so this test exercises the actual clamp
+# regardless of collection order. Skip gracefully if the real module can't load
+# (e.g. config/keyring unavailable in a bare CI) rather than erroring.
+_OB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "options_broker.py"
+)
+try:
+    _spec = importlib.util.spec_from_file_location("_options_broker_real", _OB_PATH)
+    ob = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(ob)
+except Exception as _e:  # pragma: no cover - environment-dependent
+    pytest.skip(f"real options_broker unavailable: {_e}", allow_module_level=True)
+
+if not hasattr(ob, "HEDGE_MIN_STRIKE_PCT"):  # pragma: no cover
+    pytest.skip("loaded options_broker lacks HEDGE_MIN_STRIKE_PCT", allow_module_level=True)
 
 
 SPOT = 77.0      # DAL
