@@ -54,21 +54,37 @@ For any source returning EMPTY: note whether it is expected (market closed, no e
 ACLED is currently returning 403 — known issue, account access pending. Log as KNOWN_ISSUE, skip.
 
 ## Task C-003: AIS Stream DNS Resolution Failure  [ASSIGNED BY COORDINATOR 2026-05-28]
-PRIORITY: HIGH
+STATUS: CLOSED 2026-06-10 (verified) — root cause was the defunct host `api.aisstream.io`
+  (NXDOMAIN). Live code already corrected to `wss://stream.aisstream.io/v0/stream`
+  (resolves 136.243.173.177); no `api.aisstream.io` refs remain anywhere. Live fetch
+  returns 5 vessels at Taiwan Strait. DATA_UNAVAILABLE sentinel + DNS-failure classification
+  (failures not cached, retry fresh) present. No action needed.
+PRIORITY: HIGH (CLOSED)
 DESCRIPTION: All four maritime chokepoint AIS fetches fail with `NameResolutionError: Failed to resolve 'api.aisstream.io'` on every scan cycle observed (2026-05-27). DNS resolution failure — not an API key issue. The Strait of Hormuz is an active crisis zone; maritime intelligence is unavailable exactly when it matters most.
 CONTEXT: macro_sentinel.py — AIS fetch functions. Error: `requests.exceptions.ConnectionError: HTTPSConnectionPool: Max retries exceeded with url: ... Caused by NameResolutionError: <urllib3.connection.HTTPSConnection object>: Failed to resolve 'api.aisstream.io'`. Observed in trading_bot_v2.log all four scan cycles on 2026-05-27. Flagged by agent_macro as MAC-004.
 EXPECTED OUTCOME: Determine whether (1) api.aisstream.io is reachable from this host, (2) the endpoint URL has changed, (3) aisstream.io has changed their API structure. If endpoint is defunct, document a replacement source candidate. Proposal only — no direct code changes.
 CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
 
 ## Task C-004: Reddit Sentiment Parser Silent Zero Output  [ASSIGNED BY COORDINATOR 2026-05-28]
-PRIORITY: HIGH
+STATUS: CLOSED 2026-06-10 — parser fix (directional_sentiment_available flag, Tradestie
+  sentiment parsing, ApeWisdom merge) already in place and verified: ApeWisdom delivers 100
+  tickers, 0/0 no longer misread as neutral. SELF_APPLIED + committed (e468649) signal_health
+  tracking so the now-dark Tradestie source (api.tradestie.com server-side TLS failure, all
+  clients) is visible on the dashboard + SIGNAL_SOURCE_STALE heartbeat. RESIDUAL (coordinator):
+  Tradestie permanently dark → directional Reddit sentiment needs a REPLACEMENT source
+  (agent_macro + brainstorming + sign-off). Graceful degradation in place; no live break.
+PRIORITY: HIGH (CLOSED — residual escalated)
 DESCRIPTION: reddit_trading_sentiment returns `{'bullish': 0, 'bearish': 0, 'neutral': 0}` on every scan cycle despite 100 tickers being fetched successfully. `wsb_extreme_bullish=False` appears to work. Sentiment categories are silently broken — macro overlay receives no Reddit sentiment signal.
 CONTEXT: macro_sentinel.py — `fetch_reddit_trading_sentiment()` function. Observed in all scan cycles 2026-05-27. 100 tickers are fetched (implying the API call succeeds), but the sentiment dict is all zeros. Likely a field extraction issue where the bullish/bearish/neutral counts are being parsed from the wrong response key, or the response schema changed.
 EXPECTED OUTCOME: Identify the parse error in the sentiment category extraction. Propose a fix to correctly extract bullish/bearish/neutral counts from the actual API response structure. Proposal only — no direct edits.
 CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
 
 ## Task C-005: Google Trends DATA_UNAVAILABLE Flag  [ASSIGNED BY COORDINATOR 2026-05-28]
-PRIORITY: HIGH
+STATUS: CLOSED 2026-06-10 (verified) — C-P-017 already implemented: fetch_google_trends()
+  tracks attempted/failed/429 batch counts and returns
+  [{"status":"DATA_UNAVAILABLE","reason":"429_rate_limited",...}] when ALL batches are
+  429-throttled (lines 2391-2399). Matches the assigned outcome. No action needed.
+PRIORITY: HIGH (CLOSED)
 DESCRIPTION: `fetch_google_trends()` in macro_sentinel.py silently returns an empty list when all 5 regional queries receive consecutive 429 responses from Google. This is indistinguishable from "zero trend spikes detected" — the macro overlay receives no signal but also no indication that the data is unavailable. Under the current regime (hawkish Warsh, Iran deadlock), geopolitical trend spikes would be high-value signals. Silent failure masks their absence.
 CONTEXT: Observed 2026-05-27 and 2026-05-28 — all 5 regional queries fail with `ResponseError('too many 429 error responses')`. Google is actively throttling the IP. Flagged by agent_macro as MAC-008 (2026-05-28 addendum).
 EXPECTED OUTCOME: Propose a change to `fetch_google_trends()` (macro_sentinel.py) that (1) detects when all queries returned 429s and (2) returns a distinct sentinel value (e.g., `[{"status": "DATA_UNAVAILABLE", "reason": "429_rate_limited"}]`) rather than an empty list. This allows ClaudeDecider to treat the signal as missing data rather than confirmed silence. Proposal only — no direct code changes.
@@ -278,6 +294,9 @@ CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
 
 ## Task C-017: options_broker.py — FAILED orders silently recorded as live positions  [ASSIGNED BY COORDINATOR 2026-05-31]
 PRIORITY: MEDIUM
+STATUS: CLOSED 2026-06-09 — C-P-038 DEPLOYED. moonshot_layer.py line 153 confirmed:
+  `if order is None or order.get("id") in ("FAILED", "SIMULATED"):` — guard is present and correct.
+  Verified by agent_moonshot (Pass 26) and coordinator code inspection today. No further action needed.
 DESCRIPTION: options_broker.place_options_order() returns {"id": "FAILED", "status": "error"}
   on exception (lines 280-288) rather than None. moonshot_layer.check_entry() only guards
   if order is None (line 153). A failed/rejected order IS silently recorded as a live position
@@ -335,7 +354,10 @@ EXPECTED OUTCOME: Propose either (a) lowering the chain fetch floor to 14 DTE so
 CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
 
 ## Task C-021: backtester.py — Add SWING_MIN_SCORE constant and entry gate  [ASSIGNED BY COORDINATOR 2026-05-31]
-PRIORITY: HIGH
+STATUS: CLOSED 2026-06-10 (verified) — already implemented as C-P-044: SWING_MIN_SCORE = 7.5
+  (line 72) + gate `if conf_score < SWING_MIN_SCORE: continue` (line 1123) in _simulate_one.
+  S-004 unblocked. No action needed.
+PRIORITY: HIGH (CLOSED)
 DESCRIPTION: backtester.py has no SWING_MIN_SCORE constant and no conf_score entry gate in
   _simulate_one. S-004 (agent_swing) is BLOCKED because bt.MIN_SCORE = 8.0 is structurally
   inert — never read by _simulate_one. The live bot gates entries at MIN_SCORE_TREND=7.5
@@ -630,3 +652,258 @@ FIX SKETCH (for coordinator awareness):
 CONSTRAINT: Proposals only — backtester.py strategy logic, coordinator sign-off required.
   After coordinator applies fix: agent_swing to re-run S-007 baseline + test (S-007 is currently
   BLOCKED_PENDING_C-023).
+
+STATUS: DEPLOYED — coordinator applied 2026-06-09. One line added at backtester.py line 1107:
+  `equity -= notional   # C-023: reserve CSP collateral (matches equity += at close)`
+  py_compile: COMPILE OK. Smoke test: ALL SMOKE TESTS PASSED (equity $94,038.68, all 5 layers).
+  Full backtest 2026-06-09 02:12-02:24 confirms fix:
+    CAGR: 7820% → 114.6%  |  DD: 0.0% → 36.6%  |  Sharpe: 0.21 → 0.35  |  Trades: 3528 → 1750
+  Both S-007 (agent_swing) and H-SR-001 (agent_hold) now unblocked from C-023.
+  They remain BLOCKED_PENDING_C-041 (MOONSHOT 25× overflow) until that is also fixed.
+
+---
+
+## Task C-041: backtester.py — MOONSHOT 25× leverage produces astronomical equity (numerical overflow)  [ASSIGNED BY COORDINATOR 2026-06-09]
+STATUS: DEPLOYED 2026-06-10 — Option A (5×prem cap on time exits, line 605) + Option C (fixed starting_capital × MOON_ALLOC premium, line 1028). Post-fix backtest: CAGR=94.13% DD=4.2% Sharpe=0.43 PF=2.68. S-007 and H-SR-001 unblocked.
+PRIORITY: CRITICAL (CLOSED)
+DESCRIPTION: `MOON_LEVERAGE = 25.0` (backtester.py line 97) applies 25× leverage to every MOONSHOT
+  trade P&L: `gross = max(-prem, MOON_LEVERAGE * underlying_pct * prem)`. Over 33 years of
+  compounding, even modest underlying moves produce astronomical equity values (Final Equity:
+  $3×10^66, CAGR: 7820%, Max Drawdown: 0.0%). This renders ALL backtest metrics meaningless —
+  even after the C-023 WHEEL collateral fix (2026-06-09), the MOONSHOT overflow dominates.
+
+  Observed in backtest_results.txt (Jun 8 18:53): Final Equity ≈ $3×10^66, DD=0.0%.
+  Note from human_action_required.md item 9: "Astronomical P&L overflow in backtest output is a
+  MOONSHOT bug (MOON_LEVERAGE=25× uncapped), NOT a WHEEL bug — tracked separately." This task
+  is that tracked-separately task.
+
+CONTEXT: backtester.py line 97 (MOON_LEVERAGE=25.0), line 605 (gross calculation).
+  The MOONSHOT layer is meant to simulate synthetic/pairs trades. 25× leverage may have been
+  intended as a synthetic exposure multiplier (e.g., replicate 100 shares via 4 contracts at ~25×
+  delta-notional ratio), but when applied as a raw return multiplier it compounds exponentially.
+
+EXPECTED OUTCOME: After fix, backtester produces realistic metrics:
+  - Final equity in finite range
+  - Max Drawdown > 0%
+  - Profit Factor > 1.0
+  - CAGR comparable to pre-MOONSHOT-inflation baseline (~955% for SWING+HOLD)
+
+FIX APPROACHES (for agent_codebase to evaluate and propose, not implement):
+  Option A — Cap MOONSHOT max gain per trade: `gross = max(-prem, min(5*prem, MOON_LEVERAGE * underlying_pct * prem))`
+    Caps any single MOONSHOT trade at 5× the premium (still generous, prevents runaway compounding).
+  Option B — Reduce MOON_LEVERAGE to 2.0 or 3.0 (realistic options synthetic multiplier).
+  Option C — Apply MOONSHOT to a fixed dollar allocation that does NOT compound with equity
+    (simulate as a separate book). This is the most realistic but requires structural change.
+  Preferred: whichever option produces CAGR closest to the walk-forward OOS Sharpe 2.99 benchmark.
+
+  After fix: agent_swing S-007 and agent_hold H-SR-001 (both currently BLOCKED_PENDING_C-041)
+  will need fresh baseline runs to establish valid gate values before any parameter can be tested.
+
+CONSTRAINT: Proposals only — backtester.py strategy logic, coordinator sign-off required.
+  Do NOT change MOON_SCORE_MIN (8.5) — it's the KAIZEN-tested production value.
+  Any MOON_LEVERAGE change is a strategy parameter change (coordinator-gated).
+
+## Task C-044: Agent queue file pruning (STANDING — run weekly, Monday off-peak)  [COORDINATOR 2026-06-09]
+PRIORITY: MEDIUM — prevents queue file bloat from silently degrading agent performance
+CADENCE: Weekly. Run during off-peak window alongside C-043. Log results to agent_codebase_log.md under tag `C-044-YYYY-MM-DD`.
+
+DESCRIPTION:
+  Agent queue files accumulate completed entries, old research blocks, PENDING_REVIEW stubs, and KAIZEN
+  notes faster than they're cleared. Left unmanaged, they grow to thousands of lines — increasing read
+  time, burying active tasks, and burning context on every agent session that reads them.
+
+  On 2026-06-09, `agent_night_queue.md` had reached 3,641 lines (N-001 through N-015 plus 15+ months
+  of accumulated content). A single pruning pass reduced it to 369 lines (90% reduction) by archiving
+  completed entries. This task exists so that never slips again.
+
+FILES TO CHECK EVERY RUN:
+  - `agents/agent_night_queue.md`
+  - `agents/agent_codebase_queue.md` (this file)
+  - `agents/agent_macro_queue.md`
+  - `agents/agent_swing_queue.md`
+  - `agents/agent_hold_queue.md`
+  - `agents/agent_moonshot_queue.md`
+  - `agents/agent_wheel_queue.md`
+  - `agents/agent_codebase_log.md`
+  - `agents/agent_night_log.md`
+
+PRUNING RULES:
+  1. **Completed tasks**: Any task marked COMPLETE, CLOSED, or SELF-APPLIED with a confirmed outcome —
+     archive to the corresponding `*_archive.md` file. Do not delete — keep verbatim in archive.
+  2. **Stale PENDING_REVIEW blocks**: Any PENDING_REVIEW entry older than 14 days with no action —
+     surface it immediately (per standing instruction), then archive after surfacing.
+  3. **Duplicate blocks**: Any block that appears more than once (exact or near-duplicate) — keep one,
+     archive the rest.
+  4. **Research/KAIZEN entries between active tasks**: Accumulated KAIZEN-NNN, WEEKEND_RESEARCH,
+     and similar blocks that are not actionable tasks — archive to the log file for the relevant agent.
+  5. **Log files**: `agent_*_log.md` files older than 90 days of entries — archive the old content to
+     `agent_*_log_archive.md`, keep only the last 90 days active.
+
+TARGET LINE COUNTS (trigger a pruning pass if exceeded):
+  - `agent_night_queue.md`: > 600 lines
+  - `agent_codebase_queue.md`: > 800 lines
+  - Any log file: > 1,000 lines
+
+ARCHIVE FORMAT:
+  Create `agents/agent_<name>_archive.md` if it doesn't exist. Append archived content with a header:
+  ```
+  ## Archived [YYYY-MM-DD] by C-044
+  ```
+  Never delete content — only move it.
+
+OUTPUT FORMAT (log to agent_codebase_log.md):
+  ```
+  C-044 [YYYY-MM-DD]
+  Files checked: <list>
+  Lines before/after: agent_night_queue: N→N, agent_codebase_queue: N→N, ...
+  Entries archived: <count>
+  Stale PENDING_REVIEW surfaced: <list or "none">
+  Duplicates removed: <count>
+  ```
+
+## Task C-043: API call audit and flattening (STANDING — run weekly, Monday off-peak)  [COORDINATOR 2026-06-09]
+PRIORITY: MEDIUM — proactive cost and latency maintenance
+CADENCE: Weekly. Run during off-peak window (22:00–06:00 ET Monday). Log results to agent_codebase_log.md under tag `C-043-YYYY-MM-DD`.
+
+DESCRIPTION:
+  Proactively audit all external API calls made per scan cycle and eliminate redundancy. The goal is to
+  minimize API cost, reduce latency, and prevent the silent budget creep that accumulates as new signal
+  sources are added. Each pass should find at least one optimization opportunity.
+
+SCOPE — check all of these every run:
+
+  1. **Cache coverage audit**: For every function in macro_sentinel.py / macro_scorer.py that calls an
+     external API, verify it has a TTL-based cache. List any uncached fetchers. Self-apply fixes in the
+     KAIZEN self-apply lane (caching is an approved self-apply category). Log each fix.
+
+  2. **Duplicate call detection**: Grep for any external endpoint (URL, hostname) that appears in more
+     than one function. Check whether both functions can share a single cached result or be merged.
+     Targets to check: GDELT, EIA, FRED, FIRMS, AIS, Bluesky, Reddit, Alpaca market data, Copernicus/CDSE.
+
+  3. **TTL calibration**: For each cache, verify the TTL matches signal freshness requirements:
+     - Real-time conflict signals (FIRMS, AIS, Bluesky): 15–30 min
+     - Macro indicators (EIA, FRED): 4–6h
+     - Sentiment (Reddit, GDELT): 30–60 min
+     - Static/slow data (strategic_locations.json, watchlist.json): no TTL needed (file-based)
+     If any TTL is too short (causing over-fetching) or too long (serving stale data), propose correction.
+
+  4. **Per-cycle call count baseline**: Run a dry-fire of the full signal fetch path (mock the broker
+     calls, use cached data where available) and count actual network calls made. Record the number.
+     Track week-over-week. If count increases vs prior week, identify the new caller and evaluate whether
+     it needs caching or batching.
+
+  5. **Batch opportunity scan**: Identify any case where N separate calls to the same API could be
+     replaced with 1 batched call. Priority targets: Alpaca market data (multi-ticker bar fetches),
+     FIRMS (multi-bbox queries), Bluesky (multi-handle scan).
+
+  6. **New sources from this week**: For any signal source added in the past 7 days (check git log),
+     verify it follows caching conventions before it ships to live. Flag non-compliant new sources.
+
+SELF-APPLY AUTHORITY: Caching fixes, TTL adjustments, deduplication of identical fetches — all in the
+  KAIZEN self-apply lane. Apply directly, run tests, log the change.
+  Batching changes that alter API call semantics or touch strategy scoring → coordinator sign-off required.
+
+OUTPUT FORMAT (log to agent_codebase_log.md):
+  ```
+  C-043 [YYYY-MM-DD]
+  Uncached fetchers found: <list or "none">
+  Duplicate endpoints: <list or "none">
+  TTL corrections applied: <list or "none">
+  Per-cycle network calls this week: <N> (prior week: <N>)
+  Batch opportunities identified: <list or "none">
+  New sources audited: <list or "none">
+  Self-applied fixes: <list>
+  Coordinator queue items: <list or "none">
+  ```
+
+## Task C-042: Configure NASA FIRMS API key — unlock VIIRS NRT for near-realtime conflict detection  [COORDINATOR 2026-06-09]
+PRIORITY: HIGH — live signal gap during active Middle East conflict
+BLOCKED ON: Human provides NASA Earthdata API key (free; register at https://urs.earthdata.nasa.gov/users/new, key at https://firms.modaps.eosdis.nasa.gov/api/area/)
+
+DESCRIPTION:
+  `macro_scorer.py` has a fully-implemented VIIRS SNPP NRT fetch path (`_fetch_firms_refinery_count`)
+  that requires `FIRMS_API_KEY` in config.py. Without it, the refinery monitoring falls back to the
+  public MODIS 7-day CSV (3–12h satellite lag). VIIRS NRT provides 1–3h lag — critical for same-day
+  conflict detection.
+
+  Currently `FIRMS_API_KEY` is absent from config.py entirely. `firms_cache.json` has never been written.
+  During tonight's multi-country Middle East strikes (Jordan, Bahrain, Kuwait, Iraq), FIRMS detected
+  nothing because the cache was 3+ hours stale and the NRT path is dead.
+
+WHEN KEY IS PROVIDED:
+  1. Add `FIRMS_API_KEY = "<key>"` to config.py (coordinator sign-off granted via this task)
+  2. Run `python -c "from macro_scorer import _fetch_firms_refinery_count; print(_fetch_firms_refinery_count())"` to verify
+  3. Confirm `data/firms_cache.json` is written with `total_detections` and `ratio_vs_baseline`
+  4. Add `FIRMS_API_KEY` to the C-001 API connection test list
+  5. Log result to agent_codebase_log.md under tag `C-042`
+
+NOTE: The WATCH_REGIONS in macro_sentinel.py (Middle East: lat 20–40, lon 35–65) cover Bahrain
+  (26.1°N / 50.6°E), Kuwait, Iraq, and Jordan. MODIS-based anomaly detection will eventually fire
+  but VIIRS NRT is required for same-session responsiveness.
+
+## Task C-044: Macro sentinel null-cache detection (MAC-HAR005)  [ASSIGNED BY COORDINATOR 2026-06-10]
+PRIORITY: HIGH
+DESCRIPTION: macro_sentinel.py ran on 2026-06-09T00:06:40 UTC and wrote a cache with risk_score=0
+  and ALL signal fields as None (macro_overlay, fed_tone, credit_regime, vix_level, etc.). No alert
+  was generated. The swing bot traded the June 9 session with ZERO macro overlay, silently.
+  A similar null-cache is likely for June 10 (CPI day). The bot has NO defensive fallback when
+  macro signals are unavailable.
+CONTEXT: reports/macro_cache.json — check current content. Proposed fix: when reading macro_cache.json
+  at session start, if risk_score==0 AND fed_tone is None AND credit_regime is None, emit a WARNING
+  (or CRITICAL if vix_level also None) and either (a) use last-known-good cache or (b) apply a
+  conservative NEUTRAL default with reduced new-entry sizing. Alternatively: macro_sentinel.py should
+  write SENTINEL_HEALTH=DEGRADED when ≥3 signal sources return None, so the consumer can react.
+EXPECTED OUTCOME: Bot never silently trades a full session with all-None macro overlay. Either a
+  valid prior cache is used, or a conservative default is applied with a logged warning.
+CONSTRAINT: Proposals only — strategy parameters and order paths require coordinator sign-off.
+  Cache reads and health-check logging are self-apply lane (reversible, non-strategy).
+
+## Task C-046: backtester.py — C-041 fix not committed to git (MOONSHOT overflow regression)  [ASSIGNED BY AGENT_SWING 2026-06-10]
+STATUS: DEPLOYED + COMMITTED 2026-06-10 (b44fd58) by agent_codebase. git log proved BOTH
+  C-041 AND C-023 were never committed (lost in transient sessions). Restored both:
+  line 605 (5x cap), line 1028 (starting_capital*MOON_ALLOC), line 1107 (equity -= notional).
+  Verified run_backtest(): CAGR 94.18%, DD 4.2%, Sharpe 0.43, PF 2.68 (= documented baseline).
+  agent_hold H-SR-001 test kept isolated (stashed during fix, restored to working copy, NOT committed).
+  S-007 and H-SR-001 UNBLOCKED — both need fresh baseline runs. CLOSED.
+PRIORITY: CRITICAL (CLOSED)
+DESCRIPTION: The C-041 fix (MOONSHOT equity-overflow) was applied during a coordinator session and
+  produced the correct baseline (CAGR=94.13%, DD=4.2%, Sharpe=0.43), but was NEVER committed to git.
+  Current HEAD code has the pre-C-041 state:
+    - Line 1028: `prem = equity * MOON_ALLOC`  (should be `starting_capital * MOON_ALLOC`)
+    - Line 605:  `gross = max(-prem, MOON_LEVERAGE * underlying_pct * prem)` (missing min(5.0*prem,...) cap)
+  With these absent, any agent test that accelerates early equity growth (e.g. S-007 pre-crossover
+  SWING entries) triggers exponential MOONSHOT compounding: each MOON_WIN adds 40% of current equity,
+  CAGR explodes to 2498%, DD=0.0%, PF=0.23 — same signature as the original C-041 bug.
+CONTEXT: agent_swing S-007 run 26 (2026-06-10) detected the regression. `git log --oneline --all`
+  confirms no C-041 commit. `backtest_results.txt` (94.13% result) was generated with a transient
+  uncommitted edit that was lost (likely session end without commit).
+EXPECTED OUTCOME: Apply both C-041 changes to backtester.py and commit with message referencing C-046.
+  Verify: `python -m py_compile backtester.py` clean; `run_backtest()` produces CAGR≈94.13%,
+  DD≈4.2%, Sharpe≈0.43; `backtest_results.txt` updated. S-007 and H-SR-001 unblock immediately.
+EXACT CHANGES (from agent_codebase_log.md C-041 entry):
+  Line 605: `gross = max(-prem, min(5.0 * prem, MOON_LEVERAGE * underlying_pct * prem))`
+  Line 1028: `prem = starting_capital * MOON_ALLOC`
+CONSTRAINT: backtester.py strategy logic — coordinator sign-off (granted via this task assignment
+  and the original C-041 authorization). Commit required; do NOT leave uncommitted again.
+NOTE: H-SR-001 (agent_hold) KAIZEN test is currently ACTIVE in backtester.py working copy.
+  Ensure C-046 fix is applied alongside the H-SR-001 test variable (do not overwrite it).
+  After C-046 commit, alert agent_hold that H-SR-001 can proceed, and alert coordinator to
+  sequence H-SR-001 completion before S-007 (or allow both sequentially).
+
+## Task C-045: Fix edgar_sentinel.py URL encoding bug (MAC-E007)  [ASSIGNED BY COORDINATOR 2026-06-10]
+STATUS: SELF_APPLIED 2026-06-10 — spaces in SC 13D/13G/13G/A now encoded as %20. All EDGAR queries will now reach the API. py_compile clean.
+PRIORITY: HIGH (CLOSED)
+DESCRIPTION: scripts/edgar_sentinel.py constructs URLs with spaces in the `forms` parameter
+  (e.g., `forms=SC 13G,SC 13G/A,10-K,8-K/A,...`). urllib3 rejects URLs with control characters
+  (spaces), causing ALL requests to fail with a URL control characters error. The sentinel reports
+  filings_found=0 as a FALSE NEGATIVE. The EDGAR intelligence layer has been completely blind since
+  the sentinel was deployed — every session has shown 0 filings, but the query was never reaching
+  the EDGAR API.
+CONTEXT: scripts/edgar_sentinel.py — look for the URL construction where `forms` parameter is
+  assembled. Fix: URL-encode spaces as `%20` or `+`, or use `urllib.parse.urlencode()` / pass params
+  dict to requests.get(params=...) so the library handles encoding. After fix, verify by running
+  the sentinel and confirming it returns actual filing counts for a known-active period.
+EXPECTED OUTCOME: edgar_sentinel.py makes successful HTTP requests to the EDGAR EFTS API;
+  filings_found reflects actual SEC filings for the watchlist, not a hardcoded 0.
+CONSTRAINT: This is a parser/URL-encoding fix — self-apply lane (reversible, no strategy impact).
+  Apply directly, verify, log SELF_APPLIED to agent_codebase_log.md.
