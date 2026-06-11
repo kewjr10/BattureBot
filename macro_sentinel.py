@@ -12,6 +12,7 @@ Data sources (all free tier):
 - FRED: macro economic indicators
 """
 
+import math
 import requests
 import logging
 import time
@@ -802,12 +803,18 @@ def _classify_region(lat: float, lon: float) -> str:
         return "Suez Canal"
     if 22.0 <= lat <= 26.0 and 119.0 <= lon <= 121.5:
         return "Taiwan Strait"
+    # Persian Gulf sub-region (before broad Middle East catch)
+    if 23.0 <= lat <= 27.0 and 50.0 <= lon <= 56.0:
+        return "Persian Gulf"
     if 20.0 <= lat <= 40.0 and 35.0 <= lon <= 65.0:
         return "Middle East"
     if 44.0 <= lat <= 52.0 and 22.0 <= lon <= 40.0:
         return "Eastern Europe"
     if 22.0 <= lat <= 53.0 and 73.0 <= lon <= 135.0:
         return "East Asia"
+    # CONUS — North Carolina / Fort Liberty corridor
+    if 33.0 <= lat <= 37.0 and -82.0 <= lon <= -76.0:
+        return "CONUS East (NC)"
     return "Other"
 
 
@@ -995,6 +1002,196 @@ def _ais_unavailable(reason: str) -> list:
     vessels at chokepoints"; this sentinel means "could not collect data at all".
     A dark feed during a Strait-of-Hormuz crisis must never read as 'all clear'."""
     return [{"status": "DATA_UNAVAILABLE", "source": "ais", "reason": reason}]
+
+
+# ─────────────────────────────────────────────
+# Military Base Departure Surge Detector (MAC-ADSB-001)
+# ─────────────────────────────────────────────
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance in km between two (lat, lon) points."""
+    R = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (math.sin(dlat / 2) ** 2
+         + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2))
+         * math.sin(dlon / 2) ** 2)
+    return R * 2 * math.asin(min(1.0, a ** 0.5))
+
+
+_MONITORED_BASES_CACHE: list | None = None
+
+def _load_monitored_bases() -> list:
+    """Load strategic_locations.json entries with adsb_monitoring field. Module-level cache."""
+    global _MONITORED_BASES_CACHE
+    if _MONITORED_BASES_CACHE is not None:
+        return _MONITORED_BASES_CACHE
+    try:
+        with open("data/strategic_locations.json") as f:
+            data = json.load(f)
+        _MONITORED_BASES_CACHE = [
+            loc for loc in data.get("locations", [])
+            if loc.get("adsb_monitoring")
+        ]
+        logger.info(f"MAC-ADSB: loaded {len(_MONITORED_BASES_CACHE)} monitored bases from strategic_locations.json")
+    except Exception as e:
+        logger.warning(f"MAC-ADSB: failed to load strategic_locations.json: {e}")
+        _MONITORED_BASES_CACHE = []
+    return _MONITORED_BASES_CACHE
+
+
+# Proximity radius for "near a base" in km
+_BASE_PROXIMITY_KM = 75
+
+
+def fetch_military_departure_surges() -> list:
+    """
+    Detect coordinated military aircraft surges near monitored airbases by
+    cross-referencing live ADS-B positions against strategic_locations.json
+    entries with adsb_monitoring=True.
+
+    For each monitored base:
+      - Count military-prefix aircraft currently within _BASE_PROXIMITY_KM
+      - Compare against per-base baseline_daily_movements
+      - Fire a surge event when count >= baseline * surge_threshold
+
+    Baseline comparison uses the static baseline_daily_movements calibrated in
+    strategic_locations.json.  A rolling window in data/adsb_base_baseline.json
+    accumulates per-base counts across scan cycles for trend context.
+
+    Event types:
+      GEO_EVACUATION_GULF   — Gulf bases (Al Udeid, Al Dhafra, PSAB)
+      GEO_STAGING_CONUS     — CONUS staging (Fort Liberty = 82nd Airborne)
+      GEO_SURGE             — All other monitored bases (Ramstein, Incirlik, etc.)
+
+    Returns list of dicts (empty if no surge detected or API down).
+    Cache: data/adsb_surge_cache.json, 5-minute TTL.
+    """
+    CACHE_PATH    = "data/adsb_surge_cache.json"
+    BASELINE_PATH = "data/adsb_base_baseline.json"
+
+    cached = _load_cache(CACHE_PATH, 300)
+    if cached is not None:
+        return cached
+
+    bases = _load_monitored_bases()
+    if not bases:
+        return []
+
+    # Pull live military aircraft
+    try:
+        resp = requests.get("https://api.adsb.lol/v2/mil", timeout=15)
+        if resp.status_code != 200:
+            logger.warning(f"MAC-ADSB: adsb.lol returned {resp.status_code}")
+            return []
+        aircraft = resp.json().get("ac", [])
+    except Exception as e:
+        logger.warning(f"MAC-ADSB: adsb.lol fetch failed: {e}")
+        return []
+
+    # Filter to military-prefix aircraft with valid positions
+    mil_aircraft = []
+    for ac in aircraft:
+        callsign = (ac.get("flight") or "").strip().upper()
+        lat, lon = ac.get("lat"), ac.get("lon")
+        if not (lat and lon):
+            continue
+        if any(callsign.startswith(p) for p in _MILITARY_PREFIXES):
+            mil_aircraft.append({
+                "callsign": callsign,
+                "lat": float(lat),
+                "lon": float(lon),
+                "alt": ac.get("alt_baro"),
+                "speed": ac.get("gs"),
+            })
+
+    # Load / update rolling baseline
+    try:
+        with open(BASELINE_PATH) as f:
+            baseline_data: dict = json.load(f)
+    except Exception:
+        baseline_data = {}
+
+    now_ts = datetime.utcnow().isoformat()
+    surges = []
+
+    for base in bases:
+        base_id   = base["id"]
+        base_lat  = float(base["lat"])
+        base_lon  = float(base["lon"])
+        mon       = base["adsb_monitoring"]
+        static_bl = mon.get("baseline_daily_movements", 10)
+        thresh    = mon.get("surge_threshold", 2.0)
+
+        # Count military aircraft within proximity radius
+        nearby = [
+            ac for ac in mil_aircraft
+            if _haversine_km(base_lat, base_lon, ac["lat"], ac["lon"]) <= _BASE_PROXIMITY_KM
+        ]
+        current_count = len(nearby)
+
+        # Update rolling baseline (simple list of recent counts)
+        base_history: list = baseline_data.get(base_id, [])
+        base_history.append({"ts": now_ts, "count": current_count})
+        # Keep last 288 entries (~24h at 5-min intervals)
+        baseline_data[base_id] = base_history[-288:]
+
+        # Use rolling mean if we have enough history, else use static baseline
+        if len(base_history) >= 6:
+            rolling_mean = sum(h["count"] for h in base_history[-72:]) / min(len(base_history), 72)
+            effective_bl = max(static_bl, rolling_mean)
+        else:
+            effective_bl = static_bl
+
+        surge_ratio = current_count / effective_bl if effective_bl > 0 else 0.0
+
+        if surge_ratio >= thresh and current_count >= 2:
+            # Classify event type by base tier and region
+            country = base.get("country", "")
+            if country in ("QA", "AE", "SA") and base.get("tier") in ("critical", "high"):
+                event_type = "GEO_EVACUATION_GULF"
+            elif country == "US" and "deployment" in base.get("type", ""):
+                event_type = "GEO_STAGING_CONUS"
+            else:
+                event_type = "GEO_SURGE"
+
+            surges.append({
+                "event_type":        event_type,
+                "base_id":           base_id,
+                "base_name":         base["name"],
+                "country":           country,
+                "lat":               base_lat,
+                "lon":               base_lon,
+                "region":            _classify_region(base_lat, base_lon),
+                "current_count":     current_count,
+                "effective_baseline": round(effective_bl, 1),
+                "surge_ratio":       round(surge_ratio, 2),
+                "surge_threshold":   thresh,
+                "nearby_callsigns":  [ac["callsign"] for ac in nearby],
+                "watch_for":         mon.get("watch_for", []),
+                "interpretation":    mon.get("interpretation", ""),
+                "timestamp":         now_ts,
+                "source":            "adsb.lol",
+            })
+            logger.warning(
+                f"MAC-ADSB SURGE [{event_type}] {base['name']}: "
+                f"{current_count} aircraft (ratio {surge_ratio:.2f}x, thresh {thresh}x) — "
+                f"{mon.get('interpretation', '')}"
+            )
+
+    # Persist rolling baseline
+    try:
+        with open(BASELINE_PATH, "w") as f:
+            json.dump(baseline_data, f)
+    except Exception as e:
+        logger.warning(f"MAC-ADSB: failed to write baseline: {e}")
+
+    _save_cache(CACHE_PATH, surges)
+    logger.info(
+        f"MAC-ADSB: checked {len(bases)} bases, {len(mil_aircraft)} military aircraft — "
+        f"{len(surges)} surges detected"
+    )
+    return surges
 
 
 def fetch_ais_anomalies() -> list:
@@ -3715,6 +3912,7 @@ def get_signal_block(symbols: list) -> dict:
         "reddit":                 _run_reddit,
         "edgar":                  _run_edgar,
         "adsb":                   fetch_adsb_anomalies,
+        "adsb_surge":             fetch_military_departure_surges,
         "ais":                    fetch_ais_anomalies,
         "satellite":              fetch_satellite_positioning,
         "infrastructure":         fetch_conflict_infrastructure,
@@ -3833,6 +4031,7 @@ def get_signal_block(symbols: list) -> dict:
         "symbols":                  symbols,
         "geopolitical_events":      all_events,
         "aviation_anomalies":       results.get("adsb", []),
+        "military_base_surges":     results.get("adsb_surge", []),
         "maritime_anomalies":       results.get("ais", []),
         "satellite_intelligence":   results.get("satellite", {}),
         "infrastructure_alerts":    results.get("infrastructure", {}),
