@@ -17,6 +17,7 @@ also enforcing the same warm-up guard or an equivalent stability check.
 
 import json
 import logging
+import os
 import re
 import time
 from typing import List, Optional
@@ -465,6 +466,69 @@ CURRENT_CATALYSTS = """\
 HIGH_CONVICTION_SCORE = 9.2
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# CLAUDE_INVOCATION_MODE — master cost switch for the live Claude decision layer.
+# ─────────────────────────────────────────────────────────────────────────────
+# The 6-signal technical scoring stack (7.80 entry threshold, walk-forward OOS
+# Sharpe 2.99) IS the edge. Claude in THIS module is an advisory/annotation
+# overlay plus a macro halt_trading circuit-breaker — it does NOT gate individual
+# entries. A symbol that is absent from decide_batch() still trades on its own
+# technical merit (swing_trading_bot_v2.scan_market reads macro metadata with
+# dict.get(symbol, {}); membership is never required to enter). The per-cycle
+# Sonnet screen therefore spent ~$20/day annotating trades the quant system had
+# already cleared. This switch governs whether — and how — Claude is invoked.
+#
+#   "disabled"             — ZERO Claude API calls in the live decision path.
+#                            decide_batch() returns [] WITHOUT calling the API and
+#                            never sets halt_trading; escalate_candidates() and
+#                            decide_high_conviction() pass candidates through
+#                            unchanged. The technical score is the sole decision.
+#                            (Option A — DEFAULT.) macro_sentinel still provides an
+#                            independent risk_score>=MACRO_RISK_HALT circuit-breaker.
+#   "high_conviction_only" — No per-cycle Sonnet screen (decide_batch() returns []
+#                            with no API call). Opus escalation is armed ONLY for
+#                            setups scoring >= HIGH_CONVICTION_SCORE_STRICT (9.5);
+#                            in practice 0–1 Opus calls/day. (Option B.)
+#   "full"                 — Legacy behaviour: per-cycle Sonnet decide_batch() +
+#                            Opus escalation at HIGH_CONVICTION_SCORE (9.2).
+#
+# Toggle by editing the default below (NOT config.py) or by setting the
+# CLAUDE_INVOCATION_MODE environment variable to one of the three values — no
+# other code change is required (useful for a backtest A/B). daily_review.py is
+# unaffected; it owns a separate once/day Claude client.
+CLAUDE_INVOCATION_MODE = os.environ.get("CLAUDE_INVOCATION_MODE", "disabled").strip().lower()
+_VALID_INVOCATION_MODES = frozenset({"disabled", "high_conviction_only", "full"})
+if CLAUDE_INVOCATION_MODE not in _VALID_INVOCATION_MODES:
+    logger.warning(
+        f"CLAUDE_INVOCATION_MODE={CLAUDE_INVOCATION_MODE!r} invalid — must be one of "
+        f"{sorted(_VALID_INVOCATION_MODES)}. Falling back to 'disabled'."
+    )
+    CLAUDE_INVOCATION_MODE = "disabled"
+
+
+# Strict Opus escalation threshold used in "high_conviction_only" mode. Set
+# higher than HIGH_CONVICTION_SCORE (9.2) so the gate is genuinely rare — a
+# couple of calls a day at most, versus 288 Sonnet screens.
+HIGH_CONVICTION_SCORE_STRICT = 9.5
+
+
+def _batch_screen_enabled() -> bool:
+    """True only when the per-cycle Sonnet decide_batch() screen may call the API."""
+    return CLAUDE_INVOCATION_MODE == "full"
+
+
+def _escalation_enabled() -> bool:
+    """True when the Opus escalation / high-conviction review may call the API."""
+    return CLAUDE_INVOCATION_MODE in ("high_conviction_only", "full")
+
+
+def active_escalation_threshold() -> float:
+    """Score at/above which a setup earns an Opus review under the active mode."""
+    if CLAUDE_INVOCATION_MODE == "high_conviction_only":
+        return HIGH_CONVICTION_SCORE_STRICT
+    return HIGH_CONVICTION_SCORE
+
+
 # Extended prompt-cache TTL for the static system context (KAIZEN-015, 2026-06-11).
 # The default ephemeral cache lives 5 minutes; the live scan fires every 5 minutes
 # but each cycle spends ~30-90s building the signal block before the Claude call,
@@ -721,6 +785,20 @@ class ClaudeDecider:
         """
         self.halt_trading = False
 
+        # Cost switch (CLAUDE_INVOCATION_MODE): the per-cycle Sonnet screen only
+        # runs in "full" mode. In "disabled" (default) and "high_conviction_only"
+        # it is suppressed entirely — no API call, no cost — and halt_trading
+        # stays False so the technical 6-signal score governs entries this cycle.
+        # Claude here is advisory only (it never gates an individual entry), so
+        # returning [] simply means "no macro annotations this cycle".
+        if not _batch_screen_enabled():
+            logger.info(
+                f"decide_batch: per-cycle Claude screen skipped "
+                f"(CLAUDE_INVOCATION_MODE={CLAUDE_INVOCATION_MODE!r}); "
+                f"technical score governs entries."
+            )
+            return []
+
         if not self._client:
             logger.warning(
                 "ANTHROPIC_API_KEY not set -- trade_decider running in simulation mode, "
@@ -899,6 +977,10 @@ class ClaudeDecider:
         a candidate the first pass already approved — it can only refine it.
         """
         symbol = candidate.get("symbol", "")
+        # Cost switch (CLAUDE_INVOCATION_MODE): when escalation is disabled the
+        # Opus second pass is a no-op — return the first-pass candidate as-is.
+        if not _escalation_enabled():
+            return candidate
         if not self._client:
             logger.warning(
                 "decide_high_conviction: ANTHROPIC_API_KEY not set -- "
@@ -1075,13 +1157,22 @@ class ClaudeDecider:
           2+ eligible → ONE combined synchronous Opus call that reviews every
                         eligible candidate together (_escalate_combined) — one
                         Claude call, not N. Per-candidate sync fallback on failure.
+
+        Cost switch (CLAUDE_INVOCATION_MODE): when escalation is disabled
+        (mode "disabled") the candidates pass through untouched with no API call.
+        The eligibility bar is active_escalation_threshold() — 9.5 in
+        "high_conviction_only", 9.2 in "full".
         """
+        if not _escalation_enabled():
+            return candidates
+
+        _threshold = active_escalation_threshold()
         eligible_indices = [
             i for i, c in enumerate(candidates)
             if max(
                 c.get("confluence_score", 0) or 0,
                 c.get("macro_conviction", 0) or 0,
-            ) >= HIGH_CONVICTION_SCORE
+            ) >= _threshold
         ]
 
         if not eligible_indices:
