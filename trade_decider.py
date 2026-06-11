@@ -180,6 +180,28 @@ Reject events that lack at least one observable operational confirmation.
     STAGFLATION SIGNAL (hot inflation + GDP revision downward): Flag as HALT_CANDIDATE.
                  Do not recommend new longs except short-duration commodity plays and
                  gold-adjacent names (GLD, GDX) until regime clarifies.
+    CPI/PCE/PPI RELEASE-DAY SIZING LADDER (MAC-E006, deployed 2026-06-10):
+      Inflation prints are binary, single-session repricing events under the current Warsh Fed /
+      persistent-energy-inflation backdrop (Goolsbee, June 2026). Apply the SAME position-size
+      ladder used for NFP day to any CPI, PCE, or PPI release day, determined from the release
+      time supplied in macro_events:
+      - PRE-PRINT (release day, before the 8:30 AM ET print): Do not open any new swing position
+        unless score >= 9.0 AND macro_conviction is HIGH. Any entry that clears that gate is sized
+        at 50% of normal. No new entries in rate-sensitive sectors (tech, REITs, small-caps,
+        high-growth) at any score until the print lands.
+      - POST-PRINT (same session, after the 8:30 AM ET print, once direction is confirmed and >=1
+        hour of trade has settled): Resume new entries at 80% of normal size for the remainder of
+        the session. Apply the HOT/COOL reaction rules above to decide WHICH sectors qualify
+        (HOT -> defensives/energy only, rate-sensitive stays LOW; COOL -> growth/tech return at 80%).
+      - NEXT SESSION: Normal sizing resumes unless an INFLATIONARY_RISK / STAGFLATION /
+        HALT_CANDIDATE regime flag from the print is still active.
+      - DEFENSIVE CARVE-OUT: When macro_conviction is RISK-OFF and the new entry is a defensive
+        that benefits from a hot-inflation or geopolitical narrative (gold/GLD, utilities, energy
+        under an oil shock, short-volatility), the rate-sensitive avoidance does NOT apply and the
+        entry may be sized at 80% pre-print; the 50% day-of cap still applies to non-defensive names.
+      This ladder is ADDITIVE to the conviction reductions above: conviction rules decide whether a
+      candidate qualifies; the ladder decides how large a qualifying entry may be. It adds no new
+      data source — it keys off the existing macro_events release entry and the per-cycle timestamp.
 
   ADS-B DATA INTEGRITY:
     ADS-B count typically runs 200–300 military/unusual aircraft when the data source
@@ -1389,44 +1411,3 @@ def evaluate_entry(
                 logger.warning(
                     f"[CONCENTRATION] {symbol} entry would breach threshold: "
                     f"{conc.get('reason')}"
-                )
-                hedge_already_placed = bool(
-                    out.get("hedge_result") and out["hedge_result"].get("hedge_placed")
-                )
-                if (
-                    place_hedge
-                    and not hedge_already_placed
-                    and (side or "long").lower() == "long"
-                ):
-                    try:
-                        import options_broker
-                        hedge = options_broker.place_protective_put(
-                            symbol,
-                            out["planned_shares"],
-                            float(current_price),
-                        )
-                        out["hedge_result"] = hedge
-                        logger.info(f"[CONCENTRATION] hedge result: {hedge}")
-                    except ImportError:
-                        logger.warning(
-                            "[CONCENTRATION] options_broker unavailable; "
-                            "EOD check on swing_trading_bot will retry."
-                        )
-                    except Exception as e:
-                        logger.warning(
-                            f"[CONCENTRATION] protective put failed for {symbol}: {e}"
-                        )
-                        out["hedge_result"] = {"hedge_placed": False, "error": str(e)}
-                elif (side or "long").lower() == "short":
-                    # place_protective_put only buys puts; protective calls for
-                    # shorts go through the live bot's _place_hedge at EOD.
-                    logger.info(
-                        f"[CONCENTRATION] {symbol} SHORT side -- protective call deferred "
-                        f"to EOD enforcement on swing_trading_bot."
-                    )
-        except ImportError:
-            logger.debug("[CONCENTRATION] concentration_guard unavailable; skipping")
-        except Exception as e:
-            logger.warning(f"[CONCENTRATION] check failed for {symbol}: {e}")
-
-    return out
