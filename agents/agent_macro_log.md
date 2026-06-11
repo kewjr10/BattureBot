@@ -2,6 +2,7 @@
 _Entries appended by agent after each run._
 
 - 2026-06-10 — C-007 DEPLOYED: expanded Reddit directional coverage. Renamed `_fetch_wsb_public_directional`→`_fetch_reddit_trading_directional`, added r/ForexStrategy + r/Forex + r/FuturesTrading + r/algotrading (hot, tagged per-post `subreddit`), added `_fetch_user_trading_signals()` + wired u/frankzforexflips into `fetch_reddit_trading_sentiment`. Tests 18/18 green (5 new; fixed pre-existing GME keyword-tie test). Self-Apply Lane (data source + tests only).
+- 2026-06-10 — C-007 follow-up: broadened `_DIRECTIONAL_SUBS` to 17 hot-only subs (19 total endpoints) — added Daytrading, ThetaGang, OptionsWheel, stocks, investing, TheWallStreet, Dividends, DividendInvesting, DividendGang, worldnews, ukraine, Oil, energy. Endpoint list now built from a name tuple. Tests 18/18 green.
 
 ---
 

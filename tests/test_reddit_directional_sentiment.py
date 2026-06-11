@@ -326,12 +326,13 @@ def test_user_feed_network_exception_returns_empty():
 
 def test_subreddit_tagging_on_directional_fetch():
     """Every post from the directional fetch carries its source subreddit label."""
-    # Endpoint order: wsb hot, wsb new, ForexStrategy, Forex, FuturesTrading, algotrading
+    # First three endpoints are wsb hot, wsb new, then ForexStrategy (the rest of
+    # the expanded set exhausts the side_effect list and is harmlessly skipped).
     mock_wsb = _make_reddit_response([{"title": "yolo calls moon"}])
     mock_forex = _make_reddit_response([{"title": "GBP bullish breakout, buy"}])
     mock_empty = _make_reddit_response([])
     with patch("requests.get", side_effect=[
-        mock_wsb, mock_empty, mock_forex, mock_empty, mock_empty, mock_empty,
+        mock_wsb, mock_empty, mock_forex,
     ]):
         result = ms._fetch_reddit_trading_directional()
 

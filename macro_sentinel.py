@@ -1789,16 +1789,31 @@ _CONFLICT_ALERT_KW = [
 
 
 # C-007: directional-sentiment subreddit set. WSB stays on hot+new (highest-volume
-# retail equity flow); the forex / futures / algo subs use hot only and are tagged so
-# downstream scoring can weight them differently from the WSB firehose.
-# (subreddit_label, endpoint_url)
-_DIRECTIONAL_SUBREDDIT_ENDPOINTS = (
+# retail equity flow); every other sub uses hot.json ONLY to keep the per-cycle
+# request count manageable (1s sleep between each). Every post is tagged with its
+# source `subreddit` so downstream scoring can weight subs differently.
+_WSB_ENDPOINTS = (
     ("wallstreetbets", "https://www.reddit.com/r/wallstreetbets/hot.json"),
     ("wallstreetbets", "https://www.reddit.com/r/wallstreetbets/new.json"),
-    ("ForexStrategy",  "https://www.reddit.com/r/ForexStrategy/hot.json"),
-    ("Forex",          "https://www.reddit.com/r/Forex/hot.json"),
-    ("FuturesTrading", "https://www.reddit.com/r/FuturesTrading/hot.json"),
-    ("algotrading",    "https://www.reddit.com/r/algotrading/hot.json"),
+)
+# Non-WSB subs scanned hot-only. Canonical case used for the label (Reddit URLs
+# are case-insensitive). Spans forex/futures/algo, options-income, broad equity,
+# dividend/income, and macro/geopolitical (news drives oil & FX safe-haven flow).
+_DIRECTIONAL_SUBS = (
+    # forex / futures / algo / day-trading
+    "ForexStrategy", "Forex", "FuturesTrading", "algotrading", "Daytrading",
+    # options income
+    "ThetaGang", "OptionsWheel",
+    # broad equity
+    "stocks", "investing", "TheWallStreet",
+    # dividend / income
+    "Dividends", "DividendInvesting", "DividendGang",
+    # macro / geopolitical / commodity
+    "worldnews", "ukraine", "Oil", "energy",
+)
+# (subreddit_label, endpoint_url)
+_DIRECTIONAL_SUBREDDIT_ENDPOINTS = _WSB_ENDPOINTS + tuple(
+    (sub, f"https://www.reddit.com/r/{sub}/hot.json") for sub in _DIRECTIONAL_SUBS
 )
 
 
@@ -1838,12 +1853,15 @@ def _score_reddit_post(d: dict, subreddit: str) -> tuple:
 def _fetch_reddit_trading_directional() -> dict:
     """
     Pull directional trading posts via Reddit's public .json endpoints across the
-    trading subreddit set (_DIRECTIONAL_SUBREDDIT_ENDPOINTS): r/wallstreetbets
-    (hot + new) plus r/ForexStrategy, r/Forex, r/FuturesTrading, r/algotrading
-    (hot only). No OAuth credentials required — same transport as
-    fetch_reddit_conflict_signals(), which is proven working in production.
-    Replaces the dead Tradestie API (C-006) and broadens equity-only coverage to
-    forex/futures/algo flow (C-007).
+    trading subreddit set (_DIRECTIONAL_SUBREDDIT_ENDPOINTS): r/wallstreetbets on
+    hot + new, plus the _DIRECTIONAL_SUBS set on hot.json only — forex/futures/algo
+    (ForexStrategy, Forex, FuturesTrading, algotrading, Daytrading), options income
+    (ThetaGang, OptionsWheel), broad equity (stocks, investing, TheWallStreet),
+    dividend/income (Dividends, DividendInvesting, DividendGang), and macro/geopolitical
+    /commodity (worldnews, ukraine, Oil, energy). No OAuth credentials required — same
+    transport as fetch_reddit_conflict_signals(), proven working in production.
+    Replaces the dead Tradestie API (C-006) and broadens equity-only WSB coverage to
+    the full cross-asset retail flow (C-007).
 
     Applies _BULLISH_KW / _BEARISH_KW keyword analysis on each post title + flair
     to classify posts as bullish / bearish / neutral. Every post is tagged with its

@@ -52,7 +52,23 @@ For each theme in `result["active_themes"]`:
   3. Is the thesis durable (structural/multi-month) or ephemeral (1-2 day news)?
   4. If durable + criteria met: add to watchlist.json directly (per KAIZEN.md authority) with full thesis annotation
 
-Do NOT wait for coordinator sign-off on watchlist additions. Do NOT surface as PENDING_REVIEW unless the thesis requires config.py changes or live order paths. A watchlist addition is within scope — research the thesis, validate the names, add them.
+Do NOT wait for coordinator sign-off on watchlist addition
+
+---
+
+## BACKLOG (future sessions)
+
+### MAC-TG-001 — Telegram signal source integration
+**Priority:** HIGH — upstream of Reddit and Bluesky in the information cascade
+**Rationale:** Breaking geo/macro events (e.g. Iran bombing) appear on Telegram channels before Reddit, Bluesky, or news feeds. Telegram is the source; the others are lagging derivatives. Closing this gap compresses the entry delay on geopolitical spike trades.
+**Scope:** Monitor public Telegram channels for breaking geo/macro/forex signals. Two API paths:
+  - Telegram Bot API (via BotFather) — limited to channels where bot is admin
+  - MTProto API via Telethon/Pyrogram (user account) — reads any public channel; preferred
+**Confirmed channels to monitor:**
+  - @kiber_boroshno — Ukrainian/Eastern European geopolitical intel. Confirmed: reported two missile impacts on high-value manufacturing plant in Russia (2026-06-10, https://t.me/kiber_boroshno/13170). Likely upstream on Russia/Ukraine conflict events. Iran bombing was a separate catalyst — attribution unconfirmed for that channel. HIGH priority.
+**Research first:** Identify additional high-value public channels (breaking news, forex, geopolitical alerts — e.g. Reuters, regional conflict monitors, forex signal channels). Evaluate latency vs Reddit/Bluesky empirically before implementing.
+**No app approval process** — unlike Reddit OAuth, Telegram API credentials are self-service via my.telegram.org.
+**Status:** QUEUEDs. Do NOT surface as PENDING_REVIEW unless the thesis requires config.py changes or live order paths. A watchlist addition is within scope — research the thesis, validate the names, add them.
 
 ### 6. Signal quality check
 - Which macro_sentinel.py sources fired in the last 24h?
@@ -111,7 +127,7 @@ The DXY inverse-correlation filter in `forex_bot.py` (`_gate()`, lines 642–647
 Broadened directional Reddit sentiment beyond equity-only WSB.
 
 - Renamed `_fetch_wsb_public_directional()` → `_fetch_reddit_trading_directional()`; updated the sole caller in `fetch_reddit_trading_sentiment()`.
-- Added forex/futures/algo subs to the scan set (`_DIRECTIONAL_SUBREDDIT_ENDPOINTS`): r/ForexStrategy, r/Forex, r/FuturesTrading, r/algotrading (hot.json, limit=50, 1s sleep). WSB keeps hot+new.
+- Expanded the scan set (`_DIRECTIONAL_SUBREDDIT_ENDPOINTS`) to 19 endpoints — WSB on hot+new, plus 17 hot-only subs (`_DIRECTIONAL_SUBS`, limit=50, 1s sleep between each): forex/futures/algo (ForexStrategy, Forex, FuturesTrading, algotrading, Daytrading), options income (ThetaGang, OptionsWheel), broad equity (stocks, investing, TheWallStreet), dividend/income (Dividends, DividendInvesting, DividendGang), macro/geopolitical/commodity (worldnews, ukraine, Oil, energy).
 - Every post is now tagged with a `subreddit` key (WSB posts too) so downstream scoring can weight subs differently.
 - New `_fetch_user_trading_signals(username)` pulls `user/{username}/submitted.json` (limit=25), same keyword/ticker scoring; posts tagged `subreddit="u/{username}"` + `username`.
 - Wired `_fetch_user_trading_signals("frankzforexflips")` into `fetch_reddit_trading_sentiment()`; merged into `sentiment_summary`, `ticker_mentions`, and `result["subreddits"]["u_frankzforexflips"]`. User-feed posts also count toward `directional_sentiment_available`.
