@@ -197,6 +197,10 @@ def _make_bot_with_sim_broker() -> SwingTradingBot:
         b._high_water_marks = {}
         b._last_trail_update = {}
         b._position_snapshot = {}
+        b._same_day_exits = set()
+        # Stamp to today so scan_market's same-day reset branch is a no-op and
+        # does not read the real trade_log.jsonl during unit tests.
+        b._same_day_exits_date = date.today()
         b.api = MagicMock()
         b.ta = TechnicalAnalysis()
         b.moonshot = MagicMock()
@@ -919,6 +923,106 @@ class TestEODSafety:
 
         assert b.daily_halt is True, \
             "Cumulative losses exceeding -5% must set daily_halt"
+
+
+class TestBreakEvenArmCushion:
+    """Problem-1 regression (DAL 2026-06-11 break_even_stop_fill churn).
+
+    The Rule-1 break-even floor must NOT arm on a sub-percent blip above entry.
+    DAL filled @ 77.18 with a healthy 1.5*ATR stop (~73.30); a scale-in tick to
+    77.21 (+0.04%) clamped the stop up to break-even and the next tick filled it.
+    The floor must only arm once the position banks a real cushion (>=2%).
+    """
+
+    def _monitor_ctx(self, *, entry, stop_loss, highest_close, close):
+        b = _make_bot_with_sim_broker()
+        pos = _make_position(
+            entry_price=entry,
+            stop_loss=stop_loss,
+            take_profit_partial=entry * 1.06,
+            take_profit_full=entry * 1.12,
+            partial_exited=False,
+            highest_close=highest_close,
+            scale_in_done=True,          # isolate the stop logic from scale-in
+            stop_order_id="ord-1234",
+        )
+        b.open_positions["AAPL"] = pos
+        df = _make_trending_df(n=200)
+        df.iloc[-1, df.columns.get_loc("close")] = close
+        df.iloc[-1, df.columns.get_loc("high")]  = max(close, highest_close)
+        df.iloc[-1, df.columns.get_loc("low")]   = close * 0.999
+        b.api.get_market_data.return_value = df
+        return b, pos
+
+    def test_floor_does_not_arm_on_subpercent_blip(self):
+        # DAL-shaped: hwm only +0.04% above entry → stop must stay at ATR level.
+        entry = 77.18
+        b, pos = self._monitor_ctx(
+            entry=entry, stop_loss=73.30, highest_close=77.21, close=77.18,
+        )
+        with patch.object(b, "_update_stop_order"), \
+             patch.object(bot_mod.EarningsChecker, "is_near_earnings", return_value=False):
+            b.monitor_positions()
+        # Position must remain open with its wide ATR stop intact — NOT clamped
+        # up to ~break-even (which would be ~77.18).
+        assert "AAPL" in b.open_positions, "sub-cushion position must not be stopped"
+        assert pos.stop_loss < entry * 1.005, \
+            f"stop must NOT clamp to break-even on a +0.04% blip; got {pos.stop_loss}"
+        assert abs(pos.stop_loss - 73.30) < 0.01, \
+            f"stop should remain at the ATR level 73.30; got {pos.stop_loss}"
+
+    def test_floor_arms_after_real_two_percent_cushion(self):
+        # Genuine +3% high-water mark → Rule-1 floor still protects (>= entry).
+        entry = 100.0
+        b, pos = self._monitor_ctx(
+            entry=entry, stop_loss=94.0, highest_close=103.0, close=102.5,
+        )
+        with patch.object(b, "_update_stop_order"), \
+             patch.object(bot_mod.EarningsChecker, "is_near_earnings", return_value=False):
+            b.monitor_positions()
+        assert pos.stop_loss >= entry, \
+            f"after a real >=2% cushion the stop must lock at/above break-even; got {pos.stop_loss}"
+
+
+class TestSameDayReentryBlock:
+    """Problem-2 regression: a symbol that exited today must not re-enter the
+    same calendar day (stop-out → immediate re-entry cycling)."""
+
+    def test_close_position_records_same_day_exit(self):
+        b = _make_bot_with_sim_broker()
+        b._today = date.today()
+        pos = _make_position(entry_price=100.0, stop_loss=98.0, position_size=5)
+        b.open_positions["AAPL"] = pos
+        with patch("swing_trading_bot_v2.notifier"):
+            b._close_position("AAPL", pos, exit_price=99.0, exit_reason="stop_loss")
+        assert "AAPL" in b._same_day_exits, \
+            "an exited symbol must be added to the same-day re-entry block"
+
+    def test_load_today_exits_prepopulates_block(self, tmp_path):
+        log = tmp_path / "trade_log.jsonl"
+        today = date.today().isoformat()
+        rows = [
+            # exit today → blocked
+            {"symbol": "DAL", "layer": "SWING", "exit_date": today,
+             "exit_reason": "break_even_stop_fill"},
+            # entry row today (no exit_reason) → ignored
+            {"symbol": "MSFT", "layer": "SWING", "action": "entry",
+             "entry_date": today},
+            # exit but on a prior day → ignored
+            {"symbol": "AAPL", "layer": "SWING", "exit_date": "2026-06-01",
+             "exit_reason": "stop_loss"},
+            # non-SWING layer → ignored
+            {"symbol": "SPXS", "layer": "FUTURES", "exit_date": today,
+             "exit_reason": "stop_loss"},
+        ]
+        log.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+
+        b = _make_bot_with_sim_broker()
+        b._same_day_exits = set()
+        with patch.object(bot_mod, "_TRADE_LOG_PATH", str(log)):
+            b._load_today_exits()
+        assert b._same_day_exits == {"DAL"}, \
+            f"only today's SWING exits should be blocked; got {b._same_day_exits}"
 
 
 # ===========================================================================

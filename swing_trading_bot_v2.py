@@ -202,6 +202,11 @@ ATR_MULT_VOLATILE = 3.5
 MAX_ATR_PCT       = 0.04    # skip entry when ATR > 4% of price (raised from 2.5% — post-catalyst vol)
 SWING_STOP_ATR_MULT = 1.5   # SWING hard stop = 1.5*ATR (validated OOS PF); named so the stop-floor guard reuses it
 MIN_STOP_PCT      = 0.005   # protective-stop floor: never place a stop tighter than 0.5% of price (2026-06-10 $0.00/$0.02 stop autopsy)
+BREAKEVEN_ARM_PCT = 0.02    # Rule-1 break-even floor only ARMS once the position has gained >= 2% (a real cushion).
+                            # Without this, highest_close > entry by a single tick (e.g. a scale-in fill $0.03 above
+                            # entry) clamped the stop from a healthy 1.5*ATR (~5%) up to entry, and the next tick
+                            # down filled it at break-even — the DAL 2026-06-11 break_even_stop_fill churn. Matches the
+                            # +2% gate the monitor's explicit break-even trail already uses (see monitor_positions).
 MIN_SCORE_TREND   = 7.80   # walk-forward OOS-validated entry threshold (was 7.5; CLAUDE.md source of truth)
 PARTIAL_TARGET    = 0.06
 FULL_TARGET       = 0.12
@@ -2382,6 +2387,19 @@ class SwingTradingBot:
         # alerted so the CRITICAL notification fires once per churn episode.
         self._entry_history: Dict[str, List[float]] = {}
         self._churn_alerted: set = set()
+        # Same-day re-entry block: any symbol that EXITED today (any exit path —
+        # stop, target, veto, dead-money, time-stop) is barred from re-entry for
+        # the remainder of the calendar day. Stops the stop-out → immediate
+        # re-entry cycling that bled the account (DAL/BAC/GLD 2026-06-11). The
+        # date stamp lets scan_market clear the set on a new trading day; the
+        # set is also pre-populated from today's exits in trade_log.jsonl so a
+        # mid-day restart still honours blocks accrued before the restart.
+        self._same_day_exits: set = set()
+        self._same_day_exits_date: Optional[date] = date.today()
+        try:
+            self._load_today_exits()
+        except Exception as e:
+            logger.warning(f"_load_today_exits at startup failed (non-fatal): {e}")
         # Cached macro biases for the current scan cycle (refreshed per scan).
         self._cycle_macro_biases: Dict[str, str] = {}
         # Full macro_sentinel signal block for the current scan cycle (refreshed
@@ -2737,6 +2755,43 @@ class SwingTradingBot:
                     return long_q, "long"
 
         return 0, ""
+
+    def _load_today_exits(self) -> None:
+        """Pre-populate ``_same_day_exits`` from today's exits in trade_log.jsonl.
+
+        An exit record carries ``exit_reason`` (entry records carry
+        ``action == "entry"`` and no exit_reason). A symbol that exited today —
+        by any path — is barred from same-day re-entry. Called at startup so a
+        mid-day restart honours blocks accrued before the restart, and again on
+        a new-day reset (a no-op then, since no rows match today yet).
+        """
+        today_iso = date.today().isoformat()
+        if not os.path.exists(_TRADE_LOG_PATH):
+            return
+        loaded: set = set()
+        with open(_TRADE_LOG_PATH, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if rec.get("layer") != "SWING":
+                    continue
+                if not rec.get("exit_reason"):
+                    continue  # not an exit row
+                if rec.get("exit_date") == today_iso:
+                    sym = rec.get("symbol")
+                    if sym:
+                        loaded.add(sym)
+        if loaded:
+            self._same_day_exits |= loaded
+            logger.info(
+                f"Same-day re-entry block: pre-loaded {len(loaded)} symbol(s) "
+                f"that already exited today: {', '.join(sorted(loaded))}"
+            )
 
     def _duplicate_entry_blocked(self, symbol: str, action: str) -> bool:
         """Pre-placement duplicate-entry guard (Bug-2, 2026-06-10).
@@ -3260,6 +3315,18 @@ class SwingTradingBot:
             self.daily_halt = False
             self.daily_start_equity = 0.0
 
+        # New calendar day → clear the same-day re-entry block (and re-seed from
+        # the log, a no-op on a truly fresh day). Kept separate from the
+        # circuit-breaker reset above so the block is robust even if that state
+        # was already advanced this process.
+        if self._same_day_exits_date != today:
+            self._same_day_exits_date = today
+            self._same_day_exits = set()
+            try:
+                self._load_today_exits()
+            except Exception as e:
+                logger.warning(f"_load_today_exits on new-day reset failed (non-fatal): {e}")
+
         if self.daily_halt:
             logger.warning("Daily loss limit in effect — scan skipped for remainder of day.")
             return
@@ -3420,6 +3487,18 @@ class SwingTradingBot:
             available_slots = self.max_positions - len(self.open_positions)
 
             for signal in signals[:available_slots]:
+                # Same-day re-entry block: never re-enter a symbol that already
+                # exited today. The score may still be "armed" (e.g. DAL 9.0)
+                # right after a stop-out — without this guard the next scan cycles
+                # straight back in, churning commission/slippage on a name that
+                # just stopped. Cleared on the next trading day (scan_market).
+                if signal.symbol in self._same_day_exits:
+                    logger.info(
+                        f"{signal.symbol}: skipped — already exited today "
+                        f"(same-day re-entry block, score={signal.confluence_score:.1f})."
+                    )
+                    continue
+
                 # 10% confidence threshold: only enter if score clearly exceeds best active holding
                 if self.open_positions:
                     _best_score = max(pos.score for pos in self.open_positions.values())
@@ -4612,9 +4691,13 @@ class SwingTradingBot:
                 # profitable, clamp the OCO stop to entry so a once-winning
                 # trade cannot trail into a loss.
                 if tracked is not None and tracked.entry_price > 0 and tracked.highest_close > 0:
+                    # Arm Rule-1 break-even floor only after a real >=2% cushion —
+                    # not on a single tick above entry (DAL 2026-06-11 churn: a
+                    # scale-in fill $0.03 over entry clamped this OCO stop to
+                    # break-even and the next tick filled it). See BREAKEVEN_ARM_PCT.
                     _was_prof = (
-                        (side == "long"  and tracked.highest_close > tracked.entry_price) or
-                        (side == "short" and tracked.highest_close < tracked.entry_price)
+                        (side == "long"  and tracked.highest_close >= tracked.entry_price * (1 + BREAKEVEN_ARM_PCT)) or
+                        (side == "short" and tracked.highest_close <= tracked.entry_price * (1 - BREAKEVEN_ARM_PCT))
                     )
                     _action = "BUY" if side == "long" else "SELL"
                     stop_price = self._floor_at_break_even(
@@ -5466,6 +5549,15 @@ class SwingTradingBot:
             )
 
         del self.open_positions[symbol]
+
+        # Same-day re-entry block: this symbol exited today (any path) — bar it
+        # from re-entry for the rest of the calendar day so the bot cannot cycle
+        # straight back into a just-stopped name (DAL/BAC/GLD 2026-06-11 churn).
+        self._same_day_exits.add(symbol)
+        logger.info(
+            f"{symbol}: added to same-day re-entry block (exit_reason={exit_reason}); "
+            f"no re-entry until next trading day."
+        )
 
         # The flag exits with the position: drop any one-time position-instance
         # concentration exemption so a future entry of this symbol follows normal
@@ -6753,12 +6845,15 @@ class SwingTradingBot:
                 elif pos.action == "SELL" and close < pos.highest_close:
                     pos.highest_close = close
 
-                # Entry-floor flag: once the position has been profitable at
-                # any point, every stop update is clamped to entry_price.
-                # Profitable trades never become losses (Rule 1).
+                # Entry-floor flag: once the position has banked a real cushion
+                # (>= BREAKEVEN_ARM_PCT), every stop update is clamped to entry.
+                # Profitable trades never become losses (Rule 1) — but the floor
+                # must NOT arm on a sub-percent blip above entry, or it yanks the
+                # ATR stop up to break-even and the spread fills it instantly
+                # (DAL 2026-06-11 break_even_stop_fill churn).
                 _was_profitable = (
-                    (pos.action == "BUY"  and pos.highest_close > pos.entry_price) or
-                    (pos.action == "SELL" and pos.highest_close < pos.entry_price)
+                    (pos.action == "BUY"  and pos.highest_close >= pos.entry_price * (1 + BREAKEVEN_ARM_PCT)) or
+                    (pos.action == "SELL" and pos.highest_close <= pos.entry_price * (1 - BREAKEVEN_ARM_PCT))
                 )
 
                 # Pre-iteration clamp: in case anything else mutated stop_loss
