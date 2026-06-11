@@ -466,7 +466,13 @@ HIGH_CONVICTION_SCORE = 9.2
 class ClaudeDecider:
     def __init__(self):
         self.halt_trading: bool = False
-        self._client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY else None
+        # timeout=30: single-attempt cap; max_retries=1: one SDK-level retry.
+        # Default SDK settings allow 2 retries with 60s timeouts = 3-6 min blocked
+        # per Claude call when the API is degraded.  30s + 1 retry = 60s max,
+        # which is survivable within a 5-min scan cycle.
+        self._client = anthropic.Anthropic(
+            api_key=ANTHROPIC_API_KEY, timeout=30.0, max_retries=1
+        ) if ANTHROPIC_API_KEY else None
 
     @staticmethod
     def _summarize_signal_block(signal_block: dict) -> dict:
@@ -1379,7 +1385,12 @@ def evaluate_entry(
                     symbol,
                     out["planned_shares"],
                     float(current_price),
-                    strike_pct=float(hype.get("recommended_put_strike_pct", 0.55) or 0.55),
+                    # Hard rule: protective puts must be <= 10% OTM. Default and
+                    # floor to 0.90 of spot; options_broker also clamps defensively.
+                    strike_pct=max(
+                        float(hype.get("recommended_put_strike_pct", 0.90) or 0.90),
+                        0.90,
+                    ),
                 )
                 out["hedge_result"] = hedge
                 logger.info(f"[HYPE] hedge result: {hedge}")
@@ -1411,3 +1422,44 @@ def evaluate_entry(
                 logger.warning(
                     f"[CONCENTRATION] {symbol} entry would breach threshold: "
                     f"{conc.get('reason')}"
+                )
+                hedge_already_placed = bool(
+                    out.get("hedge_result") and out["hedge_result"].get("hedge_placed")
+                )
+                if (
+                    place_hedge
+                    and not hedge_already_placed
+                    and (side or "long").lower() == "long"
+                ):
+                    try:
+                        import options_broker
+                        hedge = options_broker.place_protective_put(
+                            symbol,
+                            out["planned_shares"],
+                            float(current_price),
+                        )
+                        out["hedge_result"] = hedge
+                        logger.info(f"[CONCENTRATION] hedge result: {hedge}")
+                    except ImportError:
+                        logger.warning(
+                            "[CONCENTRATION] options_broker unavailable; "
+                            "EOD check on swing_trading_bot will retry."
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            f"[CONCENTRATION] protective put failed for {symbol}: {e}"
+                        )
+                        out["hedge_result"] = {"hedge_placed": False, "error": str(e)}
+                elif (side or "long").lower() == "short":
+                    # place_protective_put only buys puts; protective calls for
+                    # shorts go through the live bot's _place_hedge at EOD.
+                    logger.info(
+                        f"[CONCENTRATION] {symbol} SHORT side -- protective call deferred "
+                        f"to EOD enforcement on swing_trading_bot."
+                    )
+        except ImportError:
+            logger.debug("[CONCENTRATION] concentration_guard unavailable; skipping")
+        except Exception as e:
+            logger.warning(f"[CONCENTRATION] check failed for {symbol}: {e}")
+
+    return out

@@ -20,6 +20,13 @@ from config import ALPACA_API_KEY, ALPACA_SECRET_KEY, BROKER_MODE
 
 logger = logging.getLogger(__name__)
 
+# CLAUDE.md hard rule: a protective put hedge must be <= 10% OTM, i.e. its
+# strike must be >= 90% of spot. Anything deeper is effectively worthless as
+# protection (DAL 2026-06-11: strike_pct=0.55 placed a $43 put on a $77 stock —
+# 44% OTM). This is the authoritative floor on strike_pct for ANY caller; the
+# default below is also raised to it so a caller that omits strike_pct complies.
+HEDGE_MIN_STRIKE_PCT = 0.90   # = 1 - MAX_HEDGE_OTM_PCT (0.10)
+
 # ---------------------------------------------------------------------------
 # Broker client (lazy init — avoids import errors if alpaca-py not installed)
 # ---------------------------------------------------------------------------
@@ -297,7 +304,7 @@ class AlpacaOptionsBroker:
         symbol:           str,
         equity_shares:    int,
         equity_price:     float,
-        strike_pct:       float = 0.55,
+        strike_pct:       float = HEDGE_MIN_STRIKE_PCT,
         dte_days:         int   = 90,
         max_premium_pct:  float = 0.03,
     ) -> dict:
@@ -307,7 +314,41 @@ class AlpacaOptionsBroker:
 
         Never raises; on any failure returns a dict with hedge_placed=False.
         """
-        contracts = max(1, math.ceil(equity_shares / 100))
+        # Hard-rule floor (CLAUDE.md): a protective put must be <= 10% OTM. Clamp
+        # strike_pct UP to HEDGE_MIN_STRIKE_PCT so a stale/misconfigured caller
+        # (e.g. the legacy 0.55 default) can never place a near-worthless deep-OTM
+        # put. For a put, a smaller strike_pct is deeper OTM, so the floor is a max().
+        _orig_strike_pct = float(strike_pct)
+        strike_pct = max(_orig_strike_pct, HEDGE_MIN_STRIKE_PCT)
+        if strike_pct != _orig_strike_pct:
+            logger.warning(
+                f"{symbol}: protective-put strike_pct={_orig_strike_pct:.2f} is deeper than "
+                f"10% OTM — clamped to {strike_pct:.2f} per the <=10% OTM hard rule "
+                f"(strike {round(float(equity_price) * _orig_strike_pct, 2)} -> "
+                f"{round(float(equity_price) * strike_pct, 2)} on spot {float(equity_price):.2f})."
+            )
+        contracts = math.ceil(equity_shares / 100)
+        # Sub-contract guard: a position with < 100 shares cannot be hedged with a
+        # standard equity option contract (1 contract = 100 shares). Forcing max(1, ...)
+        # previously caused every hedge attempt for typical paper-account positions
+        # (~26 shares of QQQ/SMH) to either fail with an API error or place a 4x
+        # oversized hedge, permanently tripping the BP_ENCUMBRANCE gate. Correct
+        # behavior is to skip the hedge and let the caller decide. (C-P-052 / C-025)
+        if contracts == 0:
+            logger.warning(
+                f"[BP_ENCUMBRANCE] {symbol}: {equity_shares} shares < 100 — "
+                f"sub-contract position, hedge skipped (no standard option contract)"
+            )
+            return {
+                "symbol":      symbol,
+                "contracts":   0,
+                "strike":      round(float(equity_price) * float(strike_pct), 2),
+                "expiry":      None,
+                "order_id":    None,
+                "status":      "sub_contract",
+                "hedge_placed": False,
+                "error":       "position_too_small_for_hedge",
+            }
         strike    = round(float(equity_price) * float(strike_pct), 2)
         target_date = datetime.now() + timedelta(days=int(dte_days))
         expiry_str: Optional[str] = target_date.strftime("%Y-%m-%d")
@@ -468,7 +509,7 @@ def place_protective_put(
     symbol:           str,
     equity_shares:    int,
     equity_price:     float,
-    strike_pct:       float = 0.55,
+    strike_pct:       float = HEDGE_MIN_STRIKE_PCT,
     dte_days:         int   = 90,
     max_premium_pct:  float = 0.03,
 ) -> dict:
@@ -488,7 +529,7 @@ def place_protective_put(
         logger.error(f"place_protective_put shim failed for {symbol}: {e}")
         return {
             "symbol": symbol,
-            "contracts": max(1, math.ceil(equity_shares / 100)),
+            "contracts": max(0, math.ceil(equity_shares / 100)),
             "strike": round(float(equity_price) * float(strike_pct), 2),
             "expiry": None,
             "order_id": None,
