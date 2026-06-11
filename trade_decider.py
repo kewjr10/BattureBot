@@ -463,6 +463,16 @@ CURRENT_CATALYSTS = """\
 HIGH_CONVICTION_SCORE = 9.2
 
 
+# Extended prompt-cache TTL for the static system context (KAIZEN-015, 2026-06-11).
+# The default ephemeral cache lives 5 minutes; the live scan fires every 5 minutes
+# but each cycle spends ~30-90s building the signal block before the Claude call,
+# so consecutive calls land MORE than 5 minutes apart and the cache expires before
+# every reuse — forcing a cache WRITE on every cycle. A 1-hour TTL keeps the prefix
+# warm across the whole session. See ClaudeDecider._cached_system(). GA in the
+# anthropic SDK (no beta header); falls back to 5-min behaviour if ever unsupported.
+SYSTEM_CACHE_TTL = "1h"
+
+
 class ClaudeDecider:
     def __init__(self):
         self.halt_trading: bool = False
@@ -590,6 +600,25 @@ class ClaudeDecider:
     def _supports_prefill(cls, model: str) -> bool:
         return model not in cls.MODELS_WITHOUT_PREFILL
 
+    @classmethod
+    def _cached_system(cls, base_system: str) -> list:
+        """Build the ``system`` parameter with a 1-hour prompt-cache breakpoint.
+
+        Root-cause cost fix (KAIZEN-015): with the default 5-minute ephemeral
+        TTL the cached system prompt expired before every reuse (scan cycle wall
+        time > 5 min), so each cycle paid a full cache WRITE instead of a cheap
+        cache READ. A 1-hour TTL keeps the static prefix warm across the trading
+        session — one write per ~hour of activity, reads on every cycle between.
+        ``type`` stays ``ephemeral``; only the TTL window changes.
+        """
+        return [
+            {
+                "type": "text",
+                "text": base_system,
+                "cache_control": {"type": "ephemeral", "ttl": SYSTEM_CACHE_TTL},
+            }
+        ]
+
     def _call_claude(
         self,
         user_message: str,
@@ -626,13 +655,7 @@ class ClaudeDecider:
                 response = self._client.messages.create(
                     model=model,
                     max_tokens=4096,  # C-P-053 2026-06-03: was 2048 — too low for full JSON response
-                    system=[
-                        {
-                            "type": "text",
-                            "text": system_prompt,
-                            "cache_control": {"type": "ephemeral"},
-                        }
-                    ],
+                    system=self._cached_system(system_prompt),
                     messages=messages,
                 )
                 body = response.content[0].text if response.content else ""
@@ -946,13 +969,7 @@ class ClaudeDecider:
                 "params": {
                     "model": self.MODEL_HIGH_CONVICTION,
                     "max_tokens": 4096,
-                    "system": [
-                        {
-                            "type": "text",
-                            "text": SYSTEM_PROMPT,
-                            "cache_control": {"type": "ephemeral"},
-                        }
-                    ],
+                    "system": self._cached_system(SYSTEM_PROMPT),
                     "messages": [
                         {"role": "user",      "content": user_msg},
                         {"role": "assistant", "content": "{"},
