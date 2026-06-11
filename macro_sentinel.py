@@ -711,15 +711,7 @@ class MacroSentinel:
         logger.info("Scanning SPR sour runway...")
         all_events.extend(detect_spr_sour_runway())
 
-        # Aggregate risk score (weighted average, capped at 100)
-        if all_events:
-            # Weight higher-scoring events more heavily
-            scores = sorted([e.score for e in all_events], reverse=True)
-            # Top event gets full weight, diminishing returns after
-            weighted = sum(s * (0.8 ** i) for i, s in enumerate(scores))
-            risk_score = min(int(weighted * 10), 100)
-        else:
-            risk_score = 0
+        risk_score = _compute_risk_score(all_events)
 
         state = MacroState(
             risk_score   = risk_score,
@@ -1796,13 +1788,90 @@ _CONFLICT_ALERT_KW = [
 ]
 
 
+def _fetch_wsb_public_directional() -> dict:
+    """
+    Pull r/wallstreetbets hot + new posts via Reddit's public .json endpoint.
+    No OAuth credentials required — same transport as fetch_reddit_conflict_signals(),
+    which is proven working in production. Replaces the dead Tradestie API.
+
+    Applies _BULLISH_KW / _BEARISH_KW keyword analysis on each post title + flair
+    to classify posts as bullish / bearish / neutral.
+
+    Returns:
+        {
+            "posts":         list of {title, score, comments, tickers, sentiment},
+            "bullish_count": int,
+            "bearish_count": int,
+            "total":         int,
+            "source":        "reddit_public",
+        }
+    """
+    posts_out: list = []
+    bullish_count = 0
+    bearish_count = 0
+
+    for endpoint in (
+        "https://www.reddit.com/r/wallstreetbets/hot.json",
+        "https://www.reddit.com/r/wallstreetbets/new.json",
+    ):
+        try:
+            resp = requests.get(
+                endpoint,
+                headers=_REDDIT_HEADERS,
+                params={"limit": 50},
+                timeout=10,
+            )
+            if resp.status_code != 200:
+                logger.warning(f"Reddit public .json {endpoint}: HTTP {resp.status_code}")
+                continue
+            children = resp.json().get("data", {}).get("children", [])
+            for child in children:
+                d = child.get("data", {})
+                title = d.get("title", "")
+                flair = (d.get("link_flair_text") or "").lower()
+                lower = title.lower() + " " + flair
+
+                bull_hits = sum(1 for kw in _BULLISH_KW if kw in lower)
+                bear_hits = sum(1 for kw in _BEARISH_KW if kw in lower)
+
+                if bull_hits > bear_hits:
+                    sentiment = "bullish"
+                    bullish_count += 1
+                elif bear_hits > bull_hits:
+                    sentiment = "bearish"
+                    bearish_count += 1
+                else:
+                    sentiment = "neutral"
+
+                tickers = _TICKER_RE.findall(title)
+                posts_out.append({
+                    "title":     title,
+                    "score":     d.get("score", 0),
+                    "comments":  d.get("num_comments", 0),
+                    "tickers":   tickers,
+                    "sentiment": sentiment,
+                })
+            time.sleep(1)
+        except Exception as e:
+            logger.warning(f"Reddit public .json fetch error ({endpoint}): {e}")
+
+    return {
+        "posts":         posts_out,
+        "bullish_count": bullish_count,
+        "bearish_count": bearish_count,
+        "total":         len(posts_out),
+        "source":        "reddit_public",
+    }
+
+
 def fetch_reddit_trading_sentiment() -> dict:
     """
     Fetches Reddit trading sentiment from two no-auth sources:
-    - Tradestie: https://api.tradestie.com/v1/apps/reddit
+    - Reddit public .json (r/wallstreetbets) with keyword-based bull/bear scoring
+      [C-006: replaced dead Tradestie TLS-EOF endpoint with proven-live transport]
     - ApeWisdom: https://apewisdom.io/api/v1.0/filter/all-stocks/page/1
     Merges mention counts from both sources to build top_tickers.
-    wsb_extreme_bullish = True if Tradestie WSB bullish ratio >= 0.7.
+    wsb_extreme_bullish = True if WSB bullish ratio >= 0.7.
     Cache: data/reddit_trading_cache.json, 5-minute TTL.
     """
     CACHE_PATH = "data/reddit_trading_cache.json"
@@ -1825,58 +1894,37 @@ def fetch_reddit_trading_sentiment() -> dict:
 
     ticker_mentions: dict = {}
 
-    # ── Source 1: Tradestie ──────────────────────────────────────────────
-    _tradestie_error = None
+    # ── Source 1: Reddit public .json — WSB keyword-based directional sentiment ──
+    # C-006: Tradestie API permanently dead (TLS EOF confirmed 2026-06-10).
+    # Replaced with Reddit's public .json endpoint — same transport already proven
+    # working in fetch_reddit_conflict_signals(). No OAuth credentials required.
+    # Keyword scoring via _BULLISH_KW / _BEARISH_KW (already defined in this module).
+    _wsb_error: Optional[str] = None
     try:
-        resp = requests.get(
-            "https://api.tradestie.com/v1/apps/reddit",
-            headers=_REDDIT_HEADERS,
-            timeout=15,  # C-004: 10s was too tight; endpoint is slow and was timing out
-        )
-        if resp.status_code == 200:
-            data = resp.json()
-            tradestie_posts = []
-            bullish_count = 0
-            total_count = 0
-            for item in data:
-                ticker = item.get("ticker", "")
-                sentiment_raw = (item.get("sentiment") or "neutral").lower()
-                mentions = int(item.get("no_of_comments") or 0)
-                if sentiment_raw == "bullish":
-                    sentiment = "bullish"
-                    bullish_count += 1
-                elif sentiment_raw == "bearish":
-                    sentiment = "bearish"
-                else:
-                    sentiment = "neutral"
-                total_count += 1
-                result["sentiment_summary"][sentiment] += 1
-                if ticker:
-                    ticker_mentions[ticker] = ticker_mentions.get(ticker, 0) + mentions
-                tradestie_posts.append({
-                    "title":     ticker,
-                    "score":     mentions,
-                    "comments":  mentions,
-                    "tickers":   [ticker] if ticker else [],
-                    "sentiment": sentiment,
-                })
-            result["subreddits"]["tradestie"] = tradestie_posts
-            if total_count > 0:
-                # C-004: directional (bull/bear) sentiment genuinely available
-                result["directional_sentiment_available"] = True
-            if total_count > 0 and bullish_count / total_count >= 0.7:
-                result["wsb_extreme_bullish"] = True
-            if total_count == 0:
-                _tradestie_error = "HTTP 200 but no directional rows"
-        else:
-            _tradestie_error = f"HTTP {resp.status_code}"
-    except Exception as e:
-        _tradestie_error = str(e)[:120]
-        logger.warning(f"Tradestie fetch error: {e}")
+        wsb_data = _fetch_wsb_public_directional()
+        wsb_posts = wsb_data["posts"]
+        wsb_bullish = wsb_data["bullish_count"]
+        wsb_total = wsb_data["total"]
 
-    # C-004: surface Tradestie (the sole bull/bear directional source) health so a
-    # dark source is visible on the SignalHealth dashboard, not just in logs. The
-    # directional_sentiment_available flag (set above) is the source of truth.
+        for post in wsb_posts:
+            result["sentiment_summary"][post["sentiment"]] += 1
+            for ticker in post.get("tickers", []):
+                ticker_mentions[ticker] = ticker_mentions.get(ticker, 0) + post.get("score", 0)
+
+        result["subreddits"]["wsb_public"] = wsb_posts
+
+        if wsb_total > 0:
+            result["directional_sentiment_available"] = True
+            if wsb_bullish / wsb_total >= 0.7:
+                result["wsb_extreme_bullish"] = True
+        else:
+            _wsb_error = "Reddit public .json returned 0 posts"
+    except Exception as e:
+        _wsb_error = str(e)[:120]
+        logger.warning(f"Reddit WSB public directional fetch error: {e}")
+
+    # Surface directional-sentiment health on the SignalHealth dashboard.
+    # directional_sentiment_available is the source of truth.
     try:
         import signal_health as _sh
         if result["directional_sentiment_available"]:
@@ -1884,7 +1932,7 @@ def fetch_reddit_trading_sentiment() -> dict:
         else:
             _sh.update_signal_health(
                 "reddit_directional", "error",
-                _tradestie_error or "Tradestie returned no directional data (source dark)",
+                _wsb_error or "Reddit public .json returned no directional data",
             )
     except Exception:
         pass
@@ -2352,6 +2400,11 @@ def fetch_google_trends() -> list:
     attempted_batches  = 0  # C-005: every batch attempted (success + failure)
     failed_batches     = 0  # C-005: batches that raised an error
     failed_429_batches = 0  # C-005: subset of failures that were 429 rate-limits
+    empty_batches      = 0  # C-P-017b: batches where pytrends returned empty DataFrame
+                             # without raising an exception (HTTP 400 / deprecated endpoint
+                             # silent failure).  Tracked separately from failed_batches
+                             # because pytrends swallows the 400 and returns [] instead of
+                             # raising, so the except branch never fires.
     for geo, cfg in _TRENDS_WATCHLIST.items():
         keywords = cfg["keywords"]
         # pytrends accepts max 5 keywords per payload
@@ -2366,6 +2419,12 @@ def fetch_google_trends() -> list:
                 )
                 df = pt.interest_over_time()
                 if df.empty:
+                    # C-P-017b: count silent-empty batches separately.  A single
+                    # empty batch is normal (low-volume keyword), but if *every*
+                    # batch comes back empty with no exception it almost certainly
+                    # means the batchexecute endpoint returned HTTP 400 and pytrends
+                    # silently yielded an empty DataFrame instead of raising.
+                    empty_batches += 1
                     continue
 
                 # Split into recent 7 days vs prior period
@@ -2417,6 +2476,23 @@ def fetch_google_trends() -> list:
             f"Google Trends: all {attempted_batches} batches rate-limited — returning DATA_UNAVAILABLE sentinel"
         )
         _save_cache(CACHE_PATH, sentinel)
+        return sentinel
+
+    # C-P-017b: Return DATA_UNAVAILABLE sentinel when ALL batches returned empty
+    # DataFrames silently and NO exception occurred.  This is the fingerprint of
+    # pytrends silently swallowing an HTTP 400 from the deprecated batchexecute
+    # endpoint — it's indistinguishable from a genuine "zero interest globally"
+    # reading but statistically impossible across every keyword/geo combination
+    # simultaneously.  Never write an all-empty result to cache (it would serve a
+    # false all-clear for the full 1-hour TTL).
+    if attempted_batches > 0 and empty_batches == attempted_batches and failed_batches == 0:
+        sentinel = [{"status": "DATA_UNAVAILABLE", "reason": "endpoint_silent_empty_all_batches",
+                     "total_batches": attempted_batches}]
+        logger.warning(
+            f"Google Trends: all {attempted_batches} batches returned empty silently "
+            f"(HTTP 400 / deprecated endpoint suspected) — returning DATA_UNAVAILABLE sentinel"
+        )
+        # Do NOT cache this sentinel — let the next cycle retry the live endpoint.
         return sentinel
 
     _save_cache(CACHE_PATH, flagged)
@@ -3277,6 +3353,31 @@ def read_signal_cache(max_age_seconds: int = SIGNAL_CACHE_MAX_AGE_SECONDS) -> Op
 
 
 # ─────────────────────────────────────────────
+# Risk Score Helper (shared by run_scan and get_signal_block)
+# ─────────────────────────────────────────────
+def _compute_risk_score(events: list) -> int:
+    """
+    Compute the aggregated macro risk score (0-100) from a list of events.
+
+    Accepts either MacroEvent objects (`.score` attribute access) or plain dicts
+    (`"score"` key access) so it can be called from both `MacroSentinel.run_scan()`
+    (which works with MacroEvent instances) and `get_signal_block()` (which
+    serialises events as plain dicts before scoring).
+
+    Scoring: top event carries full weight; each subsequent event decays by 0.8
+    (same weighted formula as the original inline logic in run_scan).
+    """
+    if not events:
+        return 0
+    scores = sorted(
+        [e["score"] if isinstance(e, dict) else e.score for e in events],
+        reverse=True,
+    )
+    weighted = sum(s * (0.8 ** i) for i, s in enumerate(scores))
+    return min(int(weighted * 10), 100)
+
+
+# ─────────────────────────────────────────────
 # Signal Block Assembler
 # ─────────────────────────────────────────────
 def get_signal_block(symbols: list) -> dict:
@@ -3585,6 +3686,10 @@ def get_signal_block(symbols: list) -> dict:
                 "opportunity": ev.opportunity,
             })
 
+    # MAC-E009: compute risk_score here so futures_layer (and any other caller
+    # of get_signal_block) receives the correct macro overlay instead of zero.
+    risk_score = _compute_risk_score(all_events)
+
     rt  = results.get("reddit_trading", {})
     rc  = results.get("reddit_conflict", [])
     ofl = results.get("options_flow", {})
@@ -3610,54 +3715,4 @@ def get_signal_block(symbols: list) -> dict:
         f"{len(eca.get('earnings_in_3_days', []))} earnings blackout tickers, "
         f"{len(results.get('google_trends', []))} Google Trends spikes, "
         f"fragrance={frg.get('signal', 'NEUTRAL')}, "
-        f"reddit_sentiment_posts={len((results.get('reddit_signals') or {}).get('trend', {}).get('posts', []))}, "
-        f"{len(si.get('flagged', []))} short-interest flags, "
-        f"{len(ar.get('flagged', []))} analyst-revision flags, "
-        f"credit_regime={cr.get('regime', 'NEUTRAL')}, "
-        f"{len(ivr.get('flagged', []))} IV-rank flags, "
-        f"fed_tone={fed.get('net_tone', 'NEUTRAL')}, "
-        f"{len(pm)} prediction-market signals, "
-        f"{len(kb)} Kpler blog signals, "
-        f"{len(ci.get('insider_signals', []))} CrowdIntel insider signals "
-        f"({'active' if ci.get('insider_signals') or ci.get('market_movers') or ci.get('top_edge_wallets') else 'standby'})"
-    )
-    signal_block = {
-        "timestamp":                datetime.utcnow().isoformat() + "Z",
-        "symbols":                  symbols,
-        "geopolitical_events":      all_events,
-        "aviation_anomalies":       results.get("adsb", []),
-        "maritime_anomalies":       results.get("ais", []),
-        "satellite_intelligence":   results.get("satellite", {}),
-        "infrastructure_alerts":    results.get("infrastructure", {}),
-        "news_sentiment":           results.get("news", {}),
-        "gps_jamming_zones":        results.get("gps_jamming", []),
-        "acled_conflicts":          results.get("acled_conflicts", []),
-        "eia_energy":               results.get("eia_energy", {}),
-        "fred_indicators":          results.get("fred_indicators", {}),
-        "cloudflare_outages":       results.get("cloudflare_outages", []),
-        "reddit_trading_sentiment": rt,
-        "reddit_conflict_signals":  rc,
-        "unusual_options_flow":     ofl,
-        "earnings_calendar":        eca,
-        "google_trends":            results.get("google_trends", []),
-        "fragrance_trend":          frg,
-        "reddit_sentiment":         results.get("reddit_signals", {"trend": {}, "top_symbol_scans": {}, "subreddits_covered": []}),
-        "short_interest":           si,
-        "analyst_ratings":          ar,
-        "credit_regime":            cr,
-        "iv_rank":                  ivr,
-        "fed_communications":       fed,
-        "prediction_markets":       pm,
-        "crowdintel_insider_signals":   ci.get("insider_signals", []),
-        "crowdintel_market_movers":     ci.get("market_movers", {}),
-        "crowdintel_top_edge_wallets":  ci.get("top_edge_wallets", []),
-        "kpler_blog_signals":           kb,
-    }
-
-    # Shared signal cache -- macro_sentinel is the single fetcher; all other
-    # agents (swing, hold, moonshot, wheel) read from this file instead of
-    # re-fetching upstream APIs. Cache lifetime is whatever cadence the
-    # macro agent runs at (currently ~5 min during market hours).
-    _write_signal_cache(signal_block)
-
-    return signal_block
+        f"reddit_sentiment
