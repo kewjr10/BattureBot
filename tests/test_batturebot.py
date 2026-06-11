@@ -1955,6 +1955,20 @@ class TestEscalateCandidatesBatch:
         "macro_conviction": 9.3, "confluence_score": 9.3,
     }
 
+    @pytest.fixture(autouse=True)
+    def _force_full_mode(self):
+        """Escalation is a no-op under the default "disabled" CLAUDE_INVOCATION_MODE.
+        These tests exercise the escalation path itself, so force "full" (which
+        arms escalation at the 9.2 threshold the 9.3-9.5 fixtures below rely on)
+        and restore the prior mode afterwards.
+        """
+        _prev = td.CLAUDE_INVOCATION_MODE
+        td.CLAUDE_INVOCATION_MODE = "full"
+        try:
+            yield
+        finally:
+            td.CLAUDE_INVOCATION_MODE = _prev
+
     def _make_decider(self):
         decider = td.ClaudeDecider.__new__(td.ClaudeDecider)
         decider.halt_trading = False
