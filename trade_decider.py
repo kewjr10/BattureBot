@@ -349,6 +349,20 @@ For each candidate, assess:
   recovers above threshold intraday, still hold the cooldown — re-entry chasing after a stop
   compounds losses more often than it recovers them.
 
+  FOMC MEETING WEEK SIZING PROTOCOL (MAC-E011, deployed 2026-06-12):
+  When the Federal Reserve FOMC meeting is scheduled within the next 5 trading days:
+    - Day of decision (typically Wednesday at 2:00 PM ET): NO new positions opened
+      before 2:30 PM ET. After 2:30 PM ET: position size capped at 50% of normal for
+      the remainder of the session.
+    - 2 days before FOMC decision: size new entries at 75% of normal.
+    - 1 day before FOMC decision: size new entries at 50% of normal.
+    - Gold/GLD, defensive consumer staples (WMT, COST), and USD-denominated assets
+      may be sized at 100% during FOMC week — these have reduced rate-surprise beta.
+    - Defensive carve-out: if MACRO_RISK >= 60, apply standard FOMC scaling regardless
+      of position type.
+  Current FOMC: June 16-17, 2026 (first meeting under Fed Chair Kevin Warsh).
+  Apply sizing carve-out for June 14-17, 2026 entries.
+
 HALT TRIGGER: If aggregate geopolitical risk score (sum of all event
 scores) exceeds 70, OR if any CRITICAL event lacks a clear resolution
 pathway and affects > 2 sectors, set halt_trading = true. No new entries
