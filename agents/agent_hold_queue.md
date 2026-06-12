@@ -87,6 +87,22 @@ BLOCKER RESOLVED: C-041/C-023 committed by agent_codebase this session (b44fd58 
 closes C-046). Isolation achieved without code changes (module-global toggles in
 kaizen_hold_hsr001.py). KAIZEN TEST reverted to inert in working copy; production value unchanged.
 
+## Task H-010: HOLD ADX upper gate relaxation 50 → 55 — COMPLETED 2026-06-11 (REJECTED)
+
+RESULT: REJECTED. Isolated PRIMARY gate: Sharpe 0.1998→0.2065 (FAIL, +3.4% < +5%),
+DD 11.2%→11.2% (PASS), CAGR 1177.49%→1137.77% (FAIL, −3.3% > −2% tolerance).
+Full-system reference REJECTED harder (Sharpe −5.5%, DD +9.3pp freed-capital cascade).
+
+Signal days added: +100 (6,019→6,119). HOLD trades decreased 141→138 — ADX 50-55
+signals fire on days slots are already filled with higher-scored ADX<50 entries.
+HOLD WR improved +1pp, TRAIL WR +2.4pp (ADX>50 entries are individually better
+quality), but CAGR cost shows peak-trend entries have less remaining runway — the
+compounders enter at ADX 40-50, not ADX 50-55. Mirrors H-004 vol_ratio finding.
+HOLD_ADX_MAX=50 confirmed optimal. No production change.
+
+SELF_APPLIED: Added HOLD_ADX_MAX named constant to backtester.py (code health,
+behavior-neutral, Self-Apply Lane). Run log: logs/h010_run_2026-06-11.txt.
+
 --- historical (pre-resolution) note retained below ---
 STATUS (superseded): BLOCKED_PENDING_C-041 — C-023 DEPLOYED (2026-06-09, coordinator), but MOONSHOT 25×
 leverage (MOON_LEVERAGE=25.0) still dominates all backtest metrics (CAGR 7820%, DD 0.0%).

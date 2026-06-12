@@ -88,6 +88,7 @@ HOLD_TRAIL_PCT_HIGH  = 0.10    # graduated trail: >100% gain       (C-P-033)
 HOLD_TRAIL_TIER1_PCT = 0.50    # graduated trail Tier 1 threshold (gain% to enter mid-tier)
 # KAIZEN TEST — agent_hold H-SR-001 2026-06-08
 # HOLD_TRAIL_TIER1_PCT_TEST = 0.30  # was 0.50 — BLOCKED pending C-023 (WHEEL collateral bug)
+HOLD_ADX_MAX         = 50      # max ADX for HOLD entry (above this = trend may be exhausted)
 HOLD_SPY_BEAR        = 20
 
 # MOONSHOT parameters
@@ -452,7 +453,7 @@ def _check_hold_row(row: pd.Series) -> Optional[HoldSignal]:
     pct52wh = float(row["Pct52wH"]); pct_ath = float(row["PctATH"])
     days_ath = float(row["DaysSinceATH"])
 
-    if adx < 25 or adx > 50: return None
+    if adx < 25 or adx > HOLD_ADX_MAX: return None
     if (pdi - ndi) < 12:     return None
     if pct52wh < -4.0:       return None
     if rsi < 50 or rsi > 85: return None

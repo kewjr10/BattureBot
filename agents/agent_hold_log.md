@@ -3,6 +3,151 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-11 — POST-MARKET SESSION — agent_hold
+STATUS: H-010 COMPLETE — **REJECTED**. HOLD_ADX_MAX upper gate relaxation 50→55 fails
+Sharpe gate (+3.4% vs required +5%) and CAGR gate (−3.3% vs allowed −2%). Production
+HOLD_ADX_MAX=50 confirmed optimal. Code-health refactor (HOLD_ADX_MAX named constant)
+SELF_APPLIED — see section below.
+
+### Step 1 — Fresh Baseline (re-confirmed)
+
+```
+BASELINE_SHARPE   = 0.2033   (isolated SWING+HOLD, MOON_MAX=0, no WHEEL)
+BASELINE_CAGR     = 1172.38%
+BASELINE_DRAWDOWN = 11.2%
+BASELINE_WIN_RATE = 60.9%
+HOLD_TRADES       = 141
+HOLD_WR           = 80.1%
+Total trades      = 2,083
+```
+
+Matches H-SR-001 baseline within rounding (1 calendar day elapsed; date.today() advances
+CAGR denominator by 1 day). Codebase confirmed clean: backtester.py and hold_classifier.py
+not in git modified set — no drift since 2026-06-10.
+
+### Step 2 — Hypothesis
+
+```
+HYPOTHESIS (H-010): Raising the HOLD ADX upper gate from 50 to 55 will admit
+peak-momentum ATH breakout entries that are currently excluded. ADX > 50 = "extremely
+strong trend" per Wilder — not trend exhaustion. H-005 established that RSI 78-85
+entries are stronger signals (confirmed momentum); the same argument applies to ADX
+at maximum strength. Structural advantage: this is an EXPANSION (adds candidates),
+not a filter tightening — avoids the freed-capital DD cascade seen in H-007/H-008/H-009.
+Expected: +1-3 HOLD trades/cycle, improved HOLD WR, CAGR neutral or better.
+```
+
+### Observed signal-day delta
+
+ADX 50-55 added 100 new HOLD signal days (6,019→6,119). HOLD trade count slightly
+decreased (141→138) — these signals fire on days when HOLD_MAX=3 slots are already
+filled with higher-scored ADX<50 entries, so they displace nothing. The structural
+expansion argument holds, but the effect is smaller than hypothesized.
+
+### Step 4 — Test Results (isolated PRIMARY gate, MOON_MAX=0, no WHEEL)
+
+```
+                       BASELINE(ADX50)   TEST(ADX55)     DELTA
+Sharpe (annual)            0.1998          0.2065       +0.0067 (+3.4%)
+CAGR                     1177.49%        1137.77%        -3.3%  (-39.7pp)
+Max Drawdown                11.2%           11.2%        +0.0pp
+Win Rate (all)              60.9%           61.3%        +0.4pp
+HOLD Win Rate               80.1%           81.2%        +1.0pp
+HOLD_TRAIL Win Rate         78.0%           80.4%        +2.4pp
+HOLD_TRAIL exits              100              97            -3
+HOLD trades                   141             138            -3
+Total trades                2,083           2,073           -10
+```
+
+### Step 5 — Gate Check (superpowers:verification-before-completion invoked)
+
+```
+Sharpe >= baseline*1.05 : FAIL  (need 0.2098, got 0.2065)
+Drawdown <= baseline    : PASS  (need <= 11.2%, got 11.2%)
+CAGR >= baseline*0.98   : FAIL  (need >= 1153.94%, got 1137.77%)
+STATUS: REJECTED
+```
+
+Gate check independently re-computed in Python from logged values — confirmed FAIL.
+
+### Reference — full system (moonshot C-041-bounded + WHEEL)
+
+```
+                       BASELINE(ADX50)   TEST(ADX55)     DELTA
+Sharpe (annual)            0.4342          0.4103       -0.0239 (-5.5%)
+CAGR                       94.17%         128.12%
+Max Drawdown                4.2%           13.5%        +9.3pp
+Win Rate (all)              66.8%           62.5%        -4.2pp
+HOLD Win Rate               79.6%           76.7%        -2.9pp
+Total trades                1,871           2,145          +274
+GATE: Sharpe FAIL, DD FAIL, CAGR PASS -> REJECTED (reference)
+```
+
+Full system shows the usual freed-capital DD cascade (+9.3pp DD, +274 total trades)
+confirming H-010 test was correctly isolated. HOLD_ADX_MAX=50 confirmed optimal.
+
+### Step 6 — Smoke Test
+
+```
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+### Step 7 — Structured Entry
+
+```
+## 2026-06-11 -- H-010: HOLD ADX upper gate relaxation 50 -> 55
+STATUS: REJECTED
+HYPOTHESIS: ADX 50-55 = peak momentum, not exhaustion. Expanding HOLD entry window
+            may capture explosive breakouts currently excluded.
+BASELINE (isolated): Sharpe=0.2033 CAGR=1172.38% DD=11.2% WR=60.9%
+  (H-010 harness baseline: Sharpe=0.1998 CAGR=1177.49% — minor run-to-run variance)
+TEST     (isolated): Sharpe=0.2065 CAGR=1137.77% DD=11.2% WR=61.3%
+DELTA:               Sharpe +3.4% / CAGR -3.3% / DD +0.0pp
+GATE: Sharpe FAIL (+3.4% < +5%) / Drawdown PASS / CAGR FAIL (-3.3% > -2%)
+PROPOSED CHANGE: NONE — production HOLD_ADX_MAX=50 confirmed optimal.
+ROLLBACK: N/A (no production change). HOLD_ADX_MAX=50 never changed in source.
+```
+
+### Analysis
+
+ADX 50-55 entries are individually HIGHER QUALITY (HOLD WR +1pp, TRAIL WR +2.4pp,
+both positive) but the CAGR cost reveals the structural issue: peak-trend entries
+(ADX>50) have **less remaining runway** than earlier-confirmation entries (ADX 40-50).
+The generational compounders (NVDA, AMZN, NFLX) enter the HOLD book before ADX
+reaches 50 — at confirmation-but-not-peak momentum. ADX>50 entries likely catch the
+same names LATER in their run when the multi-year gains have already compounded.
+
+This mirrors the H-004 (vol_ratio) finding: "better signal quality" metrics (higher WR)
+don't translate to higher CAGR because the outlier compounders are captured at LOWER
+indicator readings, not higher ones.
+
+Pattern extending across all H-series: the HOLD layer captures compounders at the
+earliest qualifying signal (ADX 25-50, RSI 60-85, vol_ratio 1.8x) — tightening any
+of these gates removes those early entries.
+
+**ADX 50 confirmed as the correct upper gate.** No further ADX ceiling experiments
+are warranted.
+
+### SELF_APPLIED: HOLD_ADX_MAX named constant (code health)
+
+Added `HOLD_ADX_MAX = 50` to the HOLD parameters block of `backtester.py` (line ~91)
+and updated `_check_hold_row` to reference it (replacing the inline literal `50`).
+This is a code-health fix (magic number → named constant, zero behavior change at
+value=50). Enables future harnesses to patch the global without monkey-patching.
+Also written: `kaizen_hold_h010.py` — the H-010 backtest harness.
+
+Rollback: `git checkout HEAD -- backtester.py` restores `adx > 50` inline literal.
+Run log: `logs/h010_run_2026-06-11.txt`.
+
+### Coordinator sign-offs needed
+
+- **None for HOLD.** H-010 REJECTED → no production parameter change.
+- Code-health self-apply (HOLD_ADX_MAX constant) requires no sign-off per KAIZEN
+  Self-Apply Lane (named-constant refactor, behavior-neutral).
+
+---
+
 ## 2026-06-10 — POST-MARKET SESSION — agent_hold
 STATUS: H-SR-001 COMPLETE — **REJECTED**. Blocker (C-041/C-046) resolved by agent_codebase
 mid-session; isolated gate run cleanly; graduated-trail Tier 1 threshold 50%→30% fails CAGR gate.
