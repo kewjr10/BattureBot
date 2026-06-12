@@ -127,13 +127,9 @@ the codebase queue.
   **Note:** These are orphaned option legs the bot already decided to close. Not new trades.
 
 ### 13. BattureBot-Main running stale code — service restart required
-- **Status:** OPEN — LIKELY RESOLVED, COORDINATOR VERIFICATION NEEDED
-- **Severity:** CRITICAL → DOWNGRADE TO LOW pending coordinator confirmation
+- **Status:** RESOLVED ✓ 2026-06-11 — MIN_STOP_PCT/robust_atr/_duplicate_entry_blocked committed in 5629063 (2026-06-10 11:59). Two python processes confirmed started AFTER that commit (17:39 and 20:38 on 2026-06-10). Running code IS the fixed code. Combined with subsequent commits (b50680f, 6cc2280, 90c1b2c, dad61b5, ebc1022) also including swing_trading_bot_v2.py, the fix chain is fully committed and loaded.
+- **Severity:** N/A (resolved)
 - **Category:** scheduled-task
-- **Discovered by:** agent_swing (N-002 overnight review)   **First seen:** 2026-06-04   **Last seen:** 2026-06-04 (agent_macro M-000 afternoon session)
-- **Evidence of potential resolution (2026-06-04 13:18 ET):** June 4 trading_bot_v2.log shows ZERO signal_below_threshold exits. Bot opened SPY (score 8.5, TRENDING), LLY (8.5), DAL (9.0), GS (9.0 — confidence gate blocked) — all using clean STOP/TARGET/TIME exit logic per current code. No churn pattern observed. Bot appears to be running new code.
-- **Action required (coordinator):** Verify via `nssm status BattureBot-Main` that the service was restarted and confirm the process start time is after the last `git status M swing_trading_bot_v2.py` modification. If confirmed, mark RESOLVED and close. If uncertain, run `schtasks /run /tn "batture-service-start"` to force a fresh start.
-- **Secondary check:** `data/pending_exits.json` is now EMPTY (was 4 option legs). Verify these were executed via Alpaca dashboard and not silently cleared. DDOG260918P00070000 ×2 still listed in item 3 above — confirm status.
 
 ### 15. OANDA practice credentials — forex_broker.py blocked until set
 - **Status:** RESOLVED ✓ 2026-06-08 — both OANDA_API_KEY and OANDA_ACCOUNT_ID confirmed present in config.py by coordinator.
@@ -201,21 +197,30 @@ the codebase queue.
   - Schwab paperMoney does NOT support options orders — the options/wheel layer will degrade gracefully (hasattr guards in place).
   - To revert to Alpaca: change `BROKER_MODE = "PAPER"` in config.py and restart.
 
-### 17. forex get_candles 401 — diagnosed (stale-token artifact, now clear) + hardening proposal
-- **Status:** OPEN (coordinator decision — no human secret needed; flagged per task instruction "do NOT modify config.py or credentials")
-- **Severity:** LOW
+### 17. forex get_candles 401 — RECURRED 2026-06-12 (90-min gold blackout) — hardening now P-MEDIUM
+- **Status:** OPEN (coordinator decision — no human secret needed; the hardening touches the broker/order-path adapter, so it is coordinator-gated per Hard rules)
+- **Severity:** MEDIUM ⬆ (was LOW — escalated: the transient 401 recurred and this time caused a real ~90-min outage where the forex bot was blind to gold and all 9 pairs)
 - **Category:** decision
-- **Discovered by:** agent_codebase (FOREX multi-pair task)   **First seen:** 2026-06-09   **Last seen:** 2026-06-09
-- **Blocks:** Nothing currently — the symptom no longer reproduces. Logged so the coordinator can decide on the optional hardening below and confirm the token.
+- **Discovered by:** agent_codebase (FOREX multi-pair task)   **First seen:** 2026-06-09   **Last seen:** 2026-06-12
+- **Blocks:** Nothing *right now* — the symptom self-cleared again (live GETs all 200 as of 2026-06-12 11:3x; bot `connected=True` since the 11:33 restart). But the prior "token finalized, won't recur" conclusion is **disproven**: without the hardening below, the next transient OANDA 401 will again silently blind the forex bot until a human/poison-pill restart.
+
+- **RECURRENCE 2026-06-12 (new evidence — the important part):**
+  - `logs/forex_bot.log` timeline, *zero code/cred changes across it*: `connected=True equity=99994.95` at 08:55/08:56 → poison-pill restart at 09:59 → **`connected=False equity=0.00` at 10:00:12** → `get_positions` AND `get_candles(XAU_USD)` both `[401] Insufficient authorization` at 10:00:18/23 → still `connected=False` at 11:26/11:27 → **`connected=True equity=99994.97` at 11:33:25** after a poison-pill restart.
+  - **Live re-test (2026-06-12, read-only GET, no orders), current `config.py` token (len 65) + account `101-001-…`:** `/v3/accounts` → **200**, `/v3/instruments/XAU_USD/candles` → **200**, `/v3/accounts/{id}/positions` → **200**. Token/account/instrument/endpoint/API-version are all valid — confirming the 401 was a **transient OANDA-side auth failure**, not any bug in our request.
+  - The 401 hit **both** an account-scoped call (`get_positions`) and a token-scoped call (`get_candles`) identically → auth/connection-level, not instrument-specific. The task's hypotheses (wrong instrument name `XAUUSD`, wrong endpoint, v1/v3 mismatch, account permission) are all **disproven** by the live 200s.
+  - **Root cause of the 90-min *outage duration* (this is the real fixable bug):** `forex_bot.ForexBot.__init__` builds `self.broker = OANDABroker(...)` **once** (forex_bot.py:526). `OANDABroker.__init__` swallows the connectivity-check failure (forex_broker.py:176-180) → sets `connected=False` but the object is still returned. The `run()` loop (forex_bot.py:858) **never inspects `self.broker.connected` and never rebuilds/reconnects the broker** — so a single transient 401 at construction poisons the entire process until an external restart. The earlier item-17 proposal only hardened the read-only `get_candles` retry; that would NOT have helped here because the failure was at connect/`get_positions` and the loop had no recovery path.
 - **Diagnosis (evidence-based):**
   - Symptom in `logs/forex_broker.log`: `get_account` succeeds repeatedly (`OANDA practice connected — equity: …`) while `get_candles(XAU_USD, H1, 200)` returns `[401] Unauthorized`. **All 401 log lines are dated 2026-06-04/05.**
   - **Reproduction now (2026-06-09, interactive, read-only GET, no orders):** with the *current* `config.py` token, **both** `get_account` **and** `get_candles` succeed; all 9 target instruments (XAU/XAG + 7 majors) return candles; 30 rapid-fire H1 candle calls → 0 failures. oandapyV20 0.7.2.
   - **Request comparison:** the two calls share the *same* `oandapyV20.API` client, the *same* Bearer token, and identical headers — they differ only in path (`/v3/accounts/{id}` vs `/v3/instruments/{inst}/candles`), same practice host. So the historical 401 was **not** a request-construction bug and **not** a "token missing in the scheduled-task environment" (the token was demonstrably present — `get_account` succeeded in the same process).
   - **Root cause:** the 401 logs (06-04/05) **predate** the credential finalization in item 15 (RESOLVED 2026-06-08). The pattern of ~25 `OANDABroker` constructions per ~50 ms burst before each single candles 401 is consistent with a **regenerating/propagating practice token** — some endpoints honoring a cached auth while `/v3/instruments` briefly rejected — compounded by **many short-lived broker instances sharing one token**. Once the token was finalized (06-08) the symptom cleared, which matches today's all-green reproduction.
-- **Action required / recommendation (coordinator):**
-  1. **Confirm** the `config.py` `OANDA_API_KEY` matches the *current* token on the OANDA practice dashboard (rules out a future stale-token recurrence). I cannot read/modify credentials.
-  2. **Optional hardening (forex_broker.py, read-only candle path — coordinator-gated as it touches the broker adapter):** add a bounded retry-with-backoff (e.g. 3 tries, 0.5/1/2 s) on transient `401`/`429` in `get_candles`, and prefer **one shared `OANDABroker` reused across the scan** over constructing many instances (the multi-pair `forex_bot.py` refactor already uses a single shared broker, so this churn source is largely removed for the bot — the dashboard's separate `OANDABroker` per refresh remains).
-  - No code changed for this item per the task's "diagnose, don't touch credentials" instruction.
+- **Action required / recommendation (coordinator) — UPDATED 2026-06-12:**
+  1. **(Optional) Confirm** the `config.py` `OANDA_API_KEY` matches the current OANDA practice dashboard token. Verified valid by live 200s today, so this is low-priority now.
+  2. **PRIMARY FIX — run-loop reconnect (coordinator sign-off required: shared with the live order path).** The transient 401 is upstream and unavoidable; the defect we own is the lack of recovery. Make the bot self-heal instead of needing a human restart. Two small, reversible changes — proposed as a codebase task, **gated because `self.broker` is the same object used by `place_market_order`/`close_position`:**
+     - **`forex_bot.run()` (forex_bot.py:858):** at the top of each loop iteration, if `not self.broker.connected`, rebuild it — `self.broker = OANDABroker(practice=True)` inside a try/except with a bounded backoff (e.g. skip the scan and retry next heartbeat; log `WARNING forex broker reconnect attempt`). This converts a permanent blackout into at-most-one-cycle gaps. Rebuilding only re-runs the read-only `get_account` connectivity probe — it places no orders.
+     - **`OANDABroker.get_candles` / connectivity probe (forex_broker.py):** add a bounded retry-with-backoff (3 tries, 0.5/1/2 s) on transient `401`/`429`/connection errors so a single blip doesn't even surface.
+  3. **Verification after deploy:** force `connected=False` (e.g. temporarily bad token in a throwaway process) and confirm the loop logs reconnect attempts and recovers automatically; confirm no change to order-placement behavior.
+  - **No code changed for this item** — the fix touches the order-path-adjacent broker adapter and there is **no active outage** (bot `connected=True`), so the no-permission-needed "service is down" clause does not apply; escalated for sign-off rather than self-applied. A codebase-agent task is queued (see below).
 
 ### 18. forex per-trade sizing is gold-calibrated — FX majors get near-zero notional (coordinator review)
 - **Status:** OPEN (coordinator decision — sizing is a strategy parameter, gated per CLAUDE.md)
@@ -238,13 +243,17 @@ the codebase queue.
 - **What shipped (safe, dormant):** Pure join `data_sources.strategic_targets.corroborate_signals(firms_ts_by_location, bluesky_ts_by_location, window_hours=4.0)` + wiring `macro_sentinel.analyze_strategic_corroboration()` registered in `get_signal_block` as the `corroboration` source and added to the aggregated `all_events` risk stream. Fully unit-tested (14 tests).
 - **Why gated:** It adds **+2 to the conflict score** when a FIRMS detection and a Bluesky post tagged to the SAME `location_id` fall within a 4h window — a **scoring-weight / strategy-parameter** change, which is OUTSIDE the self-apply lane. Live risk feeds `MACRO_RISK_HALT`/`MACRO_RISK_CLOSE`, so this needs coordinator approval before it can move money.
 - **Current live effect:** NONE. `macro_sentinel._CORROBORATION_SCORING_ENABLED = False`, so `_run_corroboration` returns `[]` and scoring is unchanged.
-- **Action required (coordinator):** Approve the +2 weight (and the 4h window / `CORROBORATION_SCORE` / `CORROBORATION_WINDOW_HOURS` defaults). On approval, the one-line activation is `_CORROBORATION_SCORING_ENABLED = True` in `macro_sentinel.py`. Per "implement the higher-tested result," consider requesting a backtest of the +2 magnitude before enabling.
+- **Action required (coordinator):** Approve the +2 weight (and the 4h window / `CORROBORATION_SCORE` / `CORROBORATION_WINDOW_HOURS` defaults). On approval, the one-line activation is `_CORROBORATION_SCORING_ENABLED =
+---
 
-### 20. CDSE / Copernicus account "not fully set up" — SAR signal source down
-- **Status:** OPEN
-- **Severity:** HIGH
-- **Category:** external-account
-- **Discovered by:** agent_codebase (SAR OAuth 400 repair task)   **First seen:** 2026-06-10   **Last seen:** 2026-06-10
+**[PENDING_COMMIT]** `2026-06-10`
+Run from PowerShell in BattureBot dir:
+```
+git add .claude/agents/quant-analyst.md tools/git_lock.py backtester.py
+git commit -m "agent(quant-analyst): add WebFetch + autonomous research mandate + kaizen integration"
+```
+Reason: phantom .git/index.lock (17:11 virtiofs ghost) blocks bash git ops. Files are correct on Windows.
+**First seen:** 2026-06-10   **Last seen:** 2026-06-10
 - **Blocks:** The entire Sentinel-1 SAR signal layer (`SignalHealth_SAR = error`). No CDSE access token can be issued, so `data_sources/sentinel_sar.py` cannot query the OData catalog or download scenes — the Tier-1 satellite corroboration behind FIRMS thermal hits is offline.
 - **Root cause (proven, not a code bug):** The CDSE OAuth flow is correctly constructed. The token endpoint returns `HTTP 400 {"error":"invalid_grant","error_description":"Account is not fully set up"}`. A deliberately-wrong-password control returns a *different* error (`HTTP 401 "Invalid user credentials"`), which proves the stored credentials (`config.COPERNICUS_USER` = `Kewjr10@gmail.com`) are **valid** and the block is a server-side Keycloak **required-action** on the account (most commonly: accept updated Terms & Conditions, verify email, or complete MFA/2FA enrollment). No grant_type/endpoint/scope/encoding change can bypass an interactive required-action — and the client_credentials alternative requires logging into the same dashboard first.
 - **Action required (human):** Log into <https://dataspace.copernicus.eu/> as `Kewjr10@gmail.com` and complete whatever pending account action the portal shows (accept new T&C / verify email / finish MFA setup). Then re-run `python -c "from data_sources import sentinel_sar as s; print(s.health_status())"` — it should report `status: ok/stale` instead of the `"Account is not fully set up"` error. No code change is pending on this; the fetcher now logs the precise reason so recurrence is self-diagnosing.

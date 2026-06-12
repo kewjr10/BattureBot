@@ -936,3 +936,30 @@ EXPECTED OUTCOME: fetch_reddit_macro_themes() returns non-empty active_themes wh
   accessible. Verify by running the function and confirming non-empty output.
 CONSTRAINT: Request-header fix — Self-Apply Lane eligible (reversible, no strategy change).
   Apply directly, verify, log SELF_APPLIED to agent_codebase_log.md.
+
+## Task C-049: forex bot — auto-reconnect on transient OANDA 401 (no more manual-restart blackouts)  [ESCALATED 2026-06-12, NEEDS COORDINATOR SIGN-OFF]
+PRIORITY: MEDIUM
+DESCRIPTION: On 2026-06-12 a transient OANDA-side 401 ("Insufficient authorization") at 10:00
+  left forex_bot's OANDABroker constructed with connected=False. The run() loop never inspects
+  self.broker.connected and never rebuilds the broker, so the bot was blind to gold + all 9 FX
+  pairs for ~90 min until a manual poison-pill restart at 11:33 recovered it. The 401 is an
+  upstream transient (live re-test 2026-06-12: /v3/accounts, /v3/instruments/XAU_USD/candles,
+  /v3/accounts/{id}/positions all return 200 with the current config.py token) — the defect we
+  own is the absence of recovery. Full diagnosis: agents/human_action_required.md item 17.
+CONTEXT:
+  - forex_bot.py:526 builds self.broker once in __init__; forex_bot.py:858 run() loop never reconnects.
+  - forex_broker.py:176-180 swallows the connectivity-check failure (connected=False, object still returned).
+  - forex_broker.py get_candles (~line 506) has no retry on transient 401/429.
+PROPOSED FIX (two parts):
+  1. forex_bot.run(): at top of each loop iteration, if not self.broker.connected, rebuild
+     self.broker = OANDABroker(practice=True) in try/except with bounded backoff; skip the scan
+     and retry next heartbeat on failure; log WARNING on reconnect attempt + INFO on success.
+  2. forex_broker.get_candles + connectivity probe: bounded retry-with-backoff (3 tries, 0.5/1/2s)
+     on transient 401/429/connection errors.
+EXPECTED OUTCOME: a transient OANDA 401 self-heals within one scan cycle instead of requiring a
+  human restart. Verify by forcing connected=False in a throwaway process and confirming the loop
+  logs reconnect attempts and recovers; confirm zero change to order-placement behavior.
+CONSTRAINT: NOT Self-Apply — self.broker is shared with the live order path (place_market_order/
+  close_position), so this is coordinator-gated per CLAUDE.md Hard rules. Do NOT apply until the
+  coordinator signs off. No active outage (bot connected=True), so this is a hardening task, not
+  an emergency. Propose the exact patch, await approval, then deploy + restart.
