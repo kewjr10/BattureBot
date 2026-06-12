@@ -636,7 +636,7 @@ class ForexBot:
             last = daily.iloc[i]
             today = daily.index[i].date()
 
-            if sig is None:
+            if sig not in ("LONG", "SHORT"):   # covers None, NaN, "", any non-direction
                 continue
             if str(self.state["last_signal_date"].get(inst.oanda)) == str(today):
                 continue
@@ -965,4 +965,40 @@ def _acquire_single_instance_lock() -> bool:
     try:
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
     except OSError as exc:
-        logger.
+        logger.error("could not write lockfile %s: %s", PID_FILE, exc)
+    return True
+
+
+def _release_single_instance_lock() -> None:
+    """Remove the PID lockfile on clean exit — only if we still own it."""
+    try:
+        if not PID_FILE.exists():
+            return
+        try:
+            owner = int(PID_FILE.read_text(encoding="utf-8").strip())
+        except (ValueError, OSError):
+            owner = None
+        if owner is None or owner == os.getpid():
+            PID_FILE.unlink()
+    except OSError as exc:
+        logger.warning("could not remove lockfile %s: %s", PID_FILE, exc)
+
+
+def main() -> int:
+    # Broker connects in ForexBot.__init__; acquire the single-instance lock
+    # only after a successful init so a failed start never leaves a blocking lock.
+    bot = ForexBot()
+    if not _acquire_single_instance_lock():
+        return 0
+    try:
+        bot.run()
+    except KeyboardInterrupt:
+        logger.info("KeyboardInterrupt — clean exit.")
+        return 0
+    finally:
+        _release_single_instance_lock()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
