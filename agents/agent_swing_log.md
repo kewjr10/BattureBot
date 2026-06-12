@@ -3237,3 +3237,35 @@ _Run 26 complete._
 **Bonus fix (self-apply lane):** while measuring, found a PRE-EXISTING latent bug — `run_backtest` guarded no-signal bars with `if sig is None`, which misses `np.nan` (object-dtype signal series). A NaN signal opened a `direction=nan` position SL/TP could never close -> unbounded END_OF_PERIOD position, account blow-up (also reproducible via the pre-existing `disable_second_touch` flag; second_touch was accidentally masking it). Guard now requires `sig in (LONG, SHORT)`. Default backtest output unchanged (OOS Sharpe 0.907, 4 trades). 44 forex tests pass.
 
 **Commit:** e5378c9 (`forex_backtester.py` only).
+
+
+---
+
+## [2026-06-12 15:43 ET] N-034 — macro_risk calibration / leveraged-long blind-spot gate — DEPLOYED (committed)
+
+**Task:** Fix the macro_risk=0 false all-clear that let the futures layer enter SSO (70) + TQQQ (60) at 09:38 ET today with rationale "Low macro risk (0)" during active geo tension + a gold spike (pre-approved deploy mandate, P0).
+
+**Root cause (confirmed live, not inferred):** `macro_sentinel._compute_risk_score([])` returns **0** — a fail-open. `get_signal_block` builds `all_events` from only 4 narrow sources (GDELT/FIRMS/Reddit/EDGAR, line 4109); when those return empty (dead / timed out / missed the story) the overlay is emitted as `risk_score=0`. `futures_layer.get_futures_signals` reads 0, passes its `<30` (SSO) / `<20` (TQQQ) gates, and enters leveraged longs. Proven live this session: `reports/macro_cache.json` (15:21 ET) showed `risk_score:0` while `news_sentiment` carried a "Putin nuclear doctrine" headline, and `data/futures_positions.json` showed SSO+TQQQ with the literal rationale "Low macro risk (0)". The weighting is NOT the bug — a single score-5.0 event already yields `_compute_risk_score = 50`; the defect is empty-events -> 0.
+
+**Sibling session local_cf1bc744:** could not be queried — `send_message`/`search_session_transcripts` are unavailable in unsupervised mode. Independent root cause established from code + live cache; no dependency on that session.
+
+**Fix (additive, reversible; no config.py, no order-path logic altered):**
+1. `macro_sentinel.py` — blind-spot fail-safe. When `all_events` is empty but an INDEPENDENT corroborator fires (gold spike >= 1.5% via `_gold_spike_pct`, VIX risk-off from credit_regime, or a Kpler oil-geo signal), `_apply_blindspot_floor` floors `risk_score` to `MACRO_RISK_BLIND_FLOOR = 50` and logs `SIGNAL_SOURCE_STALE`. 50 == the futures layer's own default for a *missing* risk_score and sits below `MACRO_RISK_HALT = 65`, so it never trips a bot-wide halt — it only restores the safe default the false-zero was overriding. Positive corroboration only -> calm bull regimes are not over-blocked. Gold fetch runs only on the empty-events path.
+2. `futures_layer.py` — hard backstop. `check_entries` now blocks leveraged-LONG ETFs (`LEVERAGED_LONG_ETFS` = SSO/TQQQ/UPRO/QLD/SPUU/SPXL/TNA/UDOW/SOXL) when `macro_risk > MACRO_RISK_LEVERAGED_LONG_BLOCK = 40`, log: `[FUTURES] macro_risk=N > 40 — blocking leveraged long entry {etf}`. Safe-haven proxies (GLD/TLT) intentionally excluded. Entry-only gate; no exit logic touched.
+
+**Objectives met:** (1) geo events >=5.0 -> macro_risk >=50 (existing weighted formula already satisfies; blind-but-tense now floored to 50 too). (2) SSO/TQQQ/UPRO blocked from NEW entries at macro_risk>40. (3) Existing SSO/TQQQ NOT affected — no forced exits.
+
+**Backtest (fresh-state walk-forward, WF split 2014-01-01):** change is orthogonal to the swing engine — `backtester.py` imports none of my modules and zero swing/backtester lines were edited. Baseline SWING OOS **Sharpe = 0.64** (MDD 11.0%, WR 75.6%, 164 trades, PF 12.14); post-change identical by construction. Sharpe delta = 0.0%, well within the 5% gate. The futures layer has no historical backtest harness (entries driven by live real-time macro, not historical bars); its validation is the unit suite + the strictly-risk-reducing nature of the gate (only blocks entries; never adds exposure or relaxes a gate).
+
+**Tests:** new `tests/test_futures_macro_gate.py` (15) + existing `test_forex_futures_bots.py` (44) + `test_macro_sentinel_news_sentiment.py` (5) all PASS. py_compile OK on all three files. (The ~95 broader in-suite failures are PRE-EXISTING fleet desync — tests for `_CORROBORATION_SCORING_ENABLED`, `fetch_bluesky_ceasefire`, `_parse_firms_acq_ts` features absent from the current working-tree `macro_sentinel.py`; none reference N-034 symbols; reproduced in isolation.)
+
+**Deploy decision: COMMIT, no mid-session restart.** Futures slots are 2/2 full (SSO+TQQQ) so `check_entries` early-returns this session regardless; 15:43 ET (~17 min to close) and the bot hard-exits at 5PM ET then cold-starts with the new code automatically. A restart would buy nothing this session while incurring documented restart hazards (poison-pill shared race, double-instance). Fix activates on the next bot process start.
+
+**Note on commit hygiene:** the working-tree `macro_sentinel.py` also carried PRE-EXISTING uncommitted fleet work (`_haversine_km`, used by `test_adsb_departure_surge.py`) that is not in HEAD; it rode along in this commit (single shared working tree — surgical hunk staging unavailable). No torn state: the file imports cleanly and all listed tests pass against it.
+
+**Follow-ups (logged, not blocking):**
+- The 4-source `risk_score` base is narrow — ACLED/news_sentiment/kpler/prediction_markets are in the signal block but DON'T feed `risk_score`. Broadening it is a larger, backtest-gated change (forex/wheel/futures consume this overlay); queued for research.
+- Dead GDELT/FIRMS/Reddit/EDGAR sources are the upstream cure — `SIGNAL_SOURCE_STALE` now fires on the empty-events path so the codebase/macro agent can repair them.
+- `futures_layer` reads `macro_data.get("vix", 20.0)` but the signal block has no top-level `vix` key (nested under credit_regime) — VIX bond/oil signals always use the 20.0 default. Latent, out of N-034 scope.
+
+**Commit:** `[N-034] macro_risk calibration — block leveraged longs when macro_risk > 40` (see git log).

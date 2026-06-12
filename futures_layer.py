@@ -46,6 +46,16 @@ FUTURES_TARGET_PCT = 0.08   # +8% target
 FUTURES_MAX_HOLD  = 10      # max days (leveraged ETF decay)
 MACRO_RISK_INVERSE_BLOCK = 40.0  # no inverse ETF below this macro risk
 
+# N-034: hard backstop against entering leveraged LONGS into an elevated-macro-risk
+# regime. The primary cure is the blind-spot floor in macro_sentinel (which keeps
+# macro_risk from falsely reading 0); this is defense-in-depth at the single entry
+# chokepoint. Safe-haven proxies (GLD/TLT) are intentionally NOT listed — you WANT
+# those when macro risk is high.
+MACRO_RISK_LEVERAGED_LONG_BLOCK = 40.0
+LEVERAGED_LONG_ETFS = {
+    "SSO", "TQQQ", "UPRO", "QLD", "SPUU", "SPXL", "TNA", "UDOW", "SOXL",
+}
+
 _POS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "futures_positions.json")
 
 
@@ -198,6 +208,17 @@ class FuturesLayer:
                 logger.debug(
                     f"FUTURES: blocking inverse {etf} — macro_risk {macro_risk:.0f} < "
                     f"{MACRO_RISK_INVERSE_BLOCK}"
+                )
+                continue
+
+            # N-034: block leveraged LONG entries when macro risk is elevated.
+            # A false-zero macro_risk previously let SSO/TQQQ enter during an active
+            # geo shock ("Low macro risk (0)"); this is the hard backstop.
+            if etf in LEVERAGED_LONG_ETFS and macro_risk > MACRO_RISK_LEVERAGED_LONG_BLOCK:
+                logger.info(
+                    f"[FUTURES] macro_risk={macro_risk:.0f} > "
+                    f"{MACRO_RISK_LEVERAGED_LONG_BLOCK:.0f} — blocking leveraged "
+                    f"long entry {etf}"
                 )
                 continue
 
