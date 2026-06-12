@@ -98,6 +98,14 @@ SECOND_TOUCH_LOOKBACK = 80   # bars to scan for a prior same-direction signal
 # Concurrent losing trade limit
 MAX_CONCURRENT_LOSERS = 2
 
+# Geopolitical-spike override (mirrors forex_bot._in_spike_window — kept here in
+# the source-of-truth backtester so the live `_gate` and the backtest measure the
+# same bypass). A >= +GEO_SPIKE_THRESH 1-bar Close return within the last
+# GEO_SPIKE_WINDOW_BARS bars marks an acute safe-haven/supply shock during which
+# the usual mean-reversion ("second touch") wait can cost the explosive move.
+GEO_SPIKE_THRESH      = 0.020   # +2.0% 1-bar return = geopolitical shock
+GEO_SPIKE_WINDOW_BARS = 4       # override window duration (daily bars)
+
 # Swing pivot approximation window (mirrors Shved Supply & Demand zones)
 PIVOT_WINDOW = 10
 
@@ -408,6 +416,24 @@ def has_second_touch(sigs: pd.Series, signal_idx: int, direction: str) -> bool:
     return bool((sigs.iloc[start:signal_idx] == direction).any())
 
 
+def in_spike_window(
+    closes: pd.Series,
+    thresh: float = GEO_SPIKE_THRESH,
+    window: int = GEO_SPIKE_WINDOW_BARS,
+) -> bool:
+    """True if a >= +`thresh` 1-bar Close return occurred in the last `window`
+    bars of `closes`. Mirrors forex_bot._in_spike_window exactly so the live
+    `_gate` and this backtest agree on when the geo-spike override is active.
+
+    `closes` must be the Close series up to and including the signal bar.
+    """
+    if closes is None or len(closes) < 2:
+        return False
+    rets = closes.pct_change().dropna()
+    recent = rets.iloc[-window:]
+    return bool((recent >= thresh).any())
+
+
 def get_dxy_trend(dxy_daily: Optional[pd.DataFrame], as_of: pd.Timestamp) -> str:
     """
     DXY trend at the most recent bar strictly before `as_of`.
@@ -459,6 +485,7 @@ def run_backtest(
     period_end: str,
     initial_equity: float = STARTING_CAPITAL,
     disable_second_touch: bool = False,
+    spike_bypass_second_touch: bool = False,
 ) -> Dict:
     """
     Single-pass backtest for [period_start, period_end].
@@ -539,9 +566,16 @@ def run_backtest(
         if open_pos is not None:
             continue   # single-instrument: one position at a time
 
-        # Signal was generated at close of bar i-1
+        # Signal was generated at close of bar i-1.
+        # generate_signals fills no-signal bars with np.nan (object dtype), and
+        # `np.nan is None` is False — so a bare `is None` guard lets a NaN signal
+        # through. It then dodges every `sig == "LONG"/"SHORT"` gate, opens a
+        # position with direction=nan that SL/TP can never close (runs unbounded
+        # to END_OF_PERIOD with sign-corrupted PnL → account blow-up). The
+        # second-touch filter happened to mask this by blocking NaN-direction
+        # bars; any bypass exposed it. Guard on a valid directional signal only.
         sig = sigs.iloc[i - 1]
-        if sig is None:
+        if sig not in ("LONG", "SHORT"):
             continue
 
         # --- News / event filter ---
@@ -579,7 +613,22 @@ def run_backtest(
             continue
 
         # --- Second-touch filter ---
-        if not disable_second_touch and not has_second_touch(sigs, i - 1, sig):
+        # Geo-spike override (N-033): hypothesis was that during an acute spike
+        # window the wait for a second touch costs the explosive move, so bypass
+        # it (mirrors the live DXY spike override). TESTED_REJECTED 2026-06-12 on
+        # this source-of-truth backtester: spike_bypass_second_touch=True moves
+        # XAUUSD OOS (2024-01-01–present) Sharpe 0.907 → 0.583 — DOWN, below the
+        # KAIZEN ×1.05 gate (0.952) and far below the N-033 mandate gate (3.765).
+        # (Return/win-rate/MaxDD improve, but Sharpe — the gate metric — degrades;
+        # n=4–5 trades makes all of these statistically thin.) Param retained,
+        # DEFAULT OFF, so live behavior is unchanged and the result is
+        # reproducible. NOTE: the N-033 mandate cited a baseline OOS Sharpe of
+        # 3.586; the source of truth is 0.907 (see forex_backtest_results.txt) —
+        # the 3.586 figure is unverified and was escalated to the coordinator.
+        spike_active = spike_bypass_second_touch and in_spike_window(
+            df["Close"].iloc[: i])  # Close series up to & incl. signal bar i-1
+        if (not disable_second_touch and not spike_active
+                and not has_second_touch(sigs, i - 1, sig)):
             touch_blocks += 1
             continue
 
