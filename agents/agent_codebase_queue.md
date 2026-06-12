@@ -907,3 +907,32 @@ EXPECTED OUTCOME: edgar_sentinel.py makes successful HTTP requests to the EDGAR 
   filings_found reflects actual SEC filings for the watchlist, not a hardcoded 0.
 CONSTRAINT: This is a parser/URL-encoding fix — self-apply lane (reversible, no strategy impact).
   Apply directly, verify, log SELF_APPLIED to agent_codebase_log.md.
+
+## Task C-047: moonshot_layer.py — Deduplicate get_options_chain() calls per entry  [ASSIGNED BY COORDINATOR 2026-06-11]
+PRIORITY: LOW
+DESCRIPTION: moonshot_layer.check_entry() calls get_options_chain() twice per candidate symbol:
+  once in the feasibility check path and once when selecting the contract. This doubles API
+  round-trips and rate-exposure for each moonshot scan cycle. Observed and reported by
+  agent_moonshot across 3 consecutive sessions (Passes 24-27) without a C-P proposal on file.
+CONTEXT: moonshot_layer.py — check_entry() function. Look for two separate calls to
+  options_broker.get_options_chain() or equivalent. The fix is to fetch the chain once,
+  pass the result to select_contract(), and reuse it in the feasibility check. Alternatively,
+  cache per-symbol for the duration of the scan cycle.
+EXPECTED OUTCOME: Propose an exact patch that reduces get_options_chain() calls from 2 to 1
+  per candidate per scan cycle. Include latency estimate (expected ~50% reduction in options
+  API calls per cycle). Verify no change to selection logic. Proposal only.
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-048: Fix reddit_macro_themes 403 — add User-Agent header  [ASSIGNED BY COORDINATOR 2026-06-12]
+PRIORITY: MEDIUM
+DESCRIPTION: data_sources/reddit_macro_themes.py receives 403 errors from Reddit public API because
+  it sends requests without a User-Agent header. Reddit rejects browser-less requests with a 403.
+  fetch_reddit_macro_themes() is returning empty active_themes as a result, depriving the macro
+  layer of Reddit trend intelligence.
+CONTEXT: data_sources/reddit_macro_themes.py — look for all requests.get() calls that lack a
+  User-Agent header. Fix: add _REDDIT_HEADERS = {"User-Agent": "Mozilla/5.0 ..."} (copy the pattern
+  from macro_sentinel.py where this was already solved) and pass to all requests.get() calls.
+EXPECTED OUTCOME: fetch_reddit_macro_themes() returns non-empty active_themes when Reddit is
+  accessible. Verify by running the function and confirming non-empty output.
+CONSTRAINT: Request-header fix — Self-Apply Lane eligible (reversible, no strategy change).
+  Apply directly, verify, log SELF_APPLIED to agent_codebase_log.md.

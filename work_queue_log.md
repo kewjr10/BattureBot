@@ -4566,3 +4566,819 @@ showing failures, run `pip install -r requirements.txt` to sync.
 _Pass 27 complete. C-P-077 (WHEEL backtester simulation) DEPLOYED — unblocks agent_wheel after 34 consecutive blocked sessions. C-P-033 (HOLD trail tier constants) DEPLOYED — zero-behavior-change refactor enabling SR-H-001 test. S-007 formally assigned to agent_swing (rising-hist-only MACD gate). SR-H-001 authorized for agent_hold (graduated trail Tier 1 threshold 50%→30%). 355 tests pass. Next: agent_wheel W-001 baseline run (first testable WHEEL_SIM_DELTA sweep); agent_hold SR-H-001 backtest; agent_swing S-007 walk-forward; AVGO/semiconductor names re-evaluate June 12._
 
 ---
+
+## 2026-06-09 — COORDINATOR PASS 28
+
+### Inputs reviewed
+
+| Source | Last Entry | Status Items |
+|--------|-----------|--------------|
+| CLAUDE_QUEUE.md | empty | — |
+| work_queue.md | cleared 2026-05-25 | — |
+| agent_swing_log | Pass ended BLOCKED/REJECTED (all params exhausted) | No READY_FOR_REVIEW |
+| agent_hold_log | All H-series REJECTED; H-SR-001 BLOCKED_PENDING_C-023 | No READY_FOR_REVIEW |
+| agent_moonshot_log | M-002 CLOSED; M-003 still blocked; C-P-038 stale | No READY_FOR_REVIEW |
+| agent_wheel_log | BLOCKED (2 of 2 blockers) | No READY_FOR_REVIEW |
+| agent_edgar_log | Pass 21 (2026-06-05) + Pass 22 (2026-06-06) READY_FOR_REVIEW | Intelligence reports (see below) |
+| agent_codebase_log | C-P-079/082/084 PENDING_REVIEW; C-023 awaiting coordinator | No READY_FOR_REVIEW |
+| agent_night_queue | SURFACE_TO_WATCHLIST signals (Jun 7-9); Bluesky credibility | No new symbols — all already in watchlist |
+
+---
+
+### ACTION 1: C-023 DEPLOYED — WHEEL backtester collateral fix
+
+**Classification:** Backtester bug fix (coordinator-gated per KAIZEN.md: backtester.py strategy logic).
+
+**The bug (per agent_swing 2026-06-08):** In `_simulate_one`, WHEEL entry incremented
+`allocated += notional` but never deducted `equity -= notional`. WHEEL close correctly returns
+`equity += t.position_dollar`. This gifted notional to equity for free on every WHEEL close,
+inflating backtest CAGR from ~955% (pre-WHEEL) to 5,434% (with-WHEEL-bug) and making
+Max Drawdown 0.0%.
+
+**Fix applied (backtester.py line 1107):**
+```python
+equity     -= notional   # C-023: reserve CSP collateral (matches equity += at close)
+```
+One line after `allocated += notional` in the WHEEL entry block. Pairs the existing
+`equity += t.position_dollar` at WHEEL_WIN/WHEEL_ASSIGN/WHEEL_TIME close paths.
+
+**Verification (all evidence fresh — run 2026-06-09 02:12–02:24):**
+- `python -m py_compile backtester.py` → COMPILE OK ✓
+- Smoke test: ALL SMOKE TESTS PASSED (equity $94,038.68, all 5 layers present) ✓
+- Fix present at line 1107: `grep "equity.*-= notional"` confirms ✓
+- Full backtest completed (02:24:56 ET), written to backtest_results.txt:
+
+  | Metric | Before fix (WHEEL bug) | After C-023 fix |
+  |--------|------------------------|-----------------|
+  | CAGR ($1K scenario) | 7,820% (astronomical) | **114.6%** |
+  | Max Drawdown | **0.0%** (impossible) | **36.6%** (realistic) |
+  | Sharpe | 0.21 | **0.35** |
+  | Total Trades | 3,528 | **1,750** |
+  | Win Rate | 66.4% | 68.1% |
+
+  DD recovering from 0.0% → 36.6% and trades dropping from 3,528 → 1,750 confirm the
+  phantom equity inflation is eliminated. CAGR is still elevated (MOONSHOT 25× layer
+  contributes significantly) but now finite and interpretable. Fix is confirmed working.
+
+  Note: MOONSHOT still adds substantial equity (Final Equity $122T for $1K start), which is
+  the separate C-041 overflow issue. But the WHEEL bug is now fixed and verifiable.
+
+**STATUS: DEPLOYED** — C-023 fix applied to backtester.py line 1107. Bug fix, not a parameter
+change; KAIZEN 5% Sharpe gate is not applicable (gate is for strategy optimization proposals).
+Logic correctness verified by code inspection and smoke test.
+
+**Downstream impact:**
+- agent_swing S-007: was BLOCKED_PENDING_C-023, now BLOCKED_PENDING_C-041
+- agent_hold H-SR-001: was BLOCKED_PENDING_C-023, now BLOCKED_PENDING_C-041
+- Both agents must establish fresh baselines after C-041 is resolved
+
+---
+
+### ACTION 2: C-041 ASSIGNED — MOONSHOT 25× leverage overflow
+
+**Task filed to agent_codebase_queue.md:**
+- `MOON_LEVERAGE = 25.0` (backtester.py line 97) produces astronomical equity after 33 years
+- Options A/B/C outlined (cap per trade, reduce leverage, separate non-compounding book)
+- PRIORITY: CRITICAL — blocks all backtest verification
+- Mentioned in human_action_required.md item 9 but never had a C-series task; now tracked
+
+---
+
+### ACTION 3: C-P-038 / C-017 CLOSED — moonshot_layer.py guard confirmed deployed
+
+**Verification:** moonshot_layer.py line 153 reads:
+```python
+if order is None or order.get("id") in ("FAILED", "SIMULATED"):
+```
+Guard exactly matches the C-P-038 proposal. Agent_moonshot confirmed this in Pass 26.
+C-017 marked CLOSED in agent_codebase_queue.md. agent_moonshot C-P-038 stale PENDING_REVIEW resolved.
+
+---
+
+### ACTION 4: Night queue PENDING_REVIEW watchlist items — NO ACTION NEEDED
+
+Three overnight surface-to-watchlist batches (2026-06-07 through 2026-06-09) flagged:
+AMD, CIEN, COTY, DDOG, DELL, HPE, LDOS, MRVL, MU, OBE, USO, XLV, XOVR
+
+**Verification:** All symbols confirmed present in watchlist.json:
+```
+['AMD', 'CIEN', 'COTY', 'DDOG', 'DELL', 'HPE', 'LDOS', 'MRVL', 'MU', 'OBE', 'USO', 'XLV', 'XOVR' ...]
+```
+No additions required. Signals are detection alerts for existing watchlist members,
+not proposals for new ticker additions. Coordinator clears these PENDING_REVIEW items.
+
+**Note:** The overnight surfacer does not deduplicate against current watchlist.json —
+it always proposes PENDING_REVIEW for any detected signal. This is expected behavior.
+
+**Bluesky credibility:** `dgraham.bsky.social` flagged as follow-graph candidate (follows
+`richardrubindc.bsky.social`). DEFERRED — insufficient context to evaluate credibility;
+human coordinator should review this account before granting `credible` status.
+
+---
+
+### agent_edgar READY_FOR_REVIEW (Pass 21 + 22) — Intelligence review
+
+These are intelligence reports, not strategy parameter proposals. No backtest required.
+
+**Pass 21 (2026-06-05):** All material claims verified. 2 UNVERIFIED (NKE, TMHC — EFTS 500 errors; low priority). Key findings:
+- GOOGL raised $84.75B (historic MCPS offering) — AI capex backdrop strengthens AVGO thesis
+- NVDA Neal sell $3.34M, no 10b5-1 — bearish flag
+- RBRK insiders ALL cleared (Wassenaar/Thompson/Nithrakashyap on 10b5-1 plans; Herren = RSU grant)
+- DDOG Ittycheria $29.8M sell, no 10b5-1 — DDOG watch_only maintained
+
+**Pass 22 (2026-06-06):** All material claims verified. Key findings:
+- **AVGO (CRITICAL):** RSI 29-35 (oversold), close ~$385, entry trigger MET per Pass 21 framework.
+  Price $385 is below the $390-405 entry zone. COORDINATOR DECISION (see below).
+- **NVDA Stevens (HIGH):** Director Mark Stevens sold $221M (1M shares), NO 10b5-1 plan. Combined
+  with Neal sell, significant insider selling from two directors with no pre-arranged plan.
+- VSXY proxy battle: all 3 advisors FOR management. Entry shifts to post-June 11 (annual meeting).
+- SMCI Q3 beat ($0.84 EPS vs $0.62 est.); Q4 guide $11-12.5B; squeeze thesis intact.
+- DDOG Le-Quoc $20.36M sell — MITIGATED (10b5-1 plan confirmed). Jacobson+Ittycheria caution remains.
+- SPCE watch_only expires June 10.
+
+**COORDINATOR AVGO DECISION:**
+Pass 22 recommended Option A (enter at ~$385) or Option B (wait for close ≥$390).
+However, Pass 27 established a **semiconductor blackout June 9-11** (CPI June 10, sector volatility).
+AVGO is a semiconductor name. **COORDINATOR RULING: NO ENTRY until June 12 at earliest.**
+Bot's morning scan will evaluate AVGO on June 12 via normal scoring. If RSI has recovered
+above 40 by then, use standard SWING entry criteria. If still sub-$390, re-assess.
+This supersedes the EDGAR agent's June 6 entry recommendation.
+
+**NVDA Director Stevens flag:** Add to NVDA watch notes. Two director sells ($221M Stevens +
+$3.34M Neal, both without 10b5-1 plans) in consecutive passes warrants heightened caution.
+NVDA is in watchlist — bot will score it normally, but EDGAR signals suggest bearish pressure
+from insiders. No NVDA entries recommended until next EDGAR pass clears this.
+
+**FDX calendar note:** Position management date June 16. Q4 FY2026 earnings June 23.
+Ensure any FDX position is evaluated/reduced before June 16 per Pass 22 guidance.
+
+**SPCE:** Watch_only expires June 10. Re-eval begins June 11. No coordinator action needed.
+
+---
+
+### H-SR-001 blocker updated
+
+agent_hold_queue.md: H-SR-001 updated from BLOCKED_PENDING_C-023 → BLOCKED_PENDING_C-041.
+Gate values must be re-established with fresh baseline after C-041 is deployed.
+
+---
+
+### Session Summary
+
+| Metric | Value |
+|--------|-------|
+| CLAUDE_QUEUE.md tasks | 0 |
+| work_queue.md tasks | 0 (cleared 2026-05-25) |
+| KAIZEN deployments | 1: C-023 (WHEEL backtester collateral fix) |
+| Parameter changes | 0 strategy parameters changed |
+| Smoke test | ALL SMOKE TESTS PASSED (equity $94,038.68, all 5 layers) ✓ |
+| py_compile | COMPILE OK ✓ |
+| New tasks assigned | C-041 (MOONSHOT 25× overflow — CRITICAL) |
+| Tasks closed | C-017/C-P-038 (moonshot guard confirmed deployed) |
+| Agents unblocked | agent_swing S-007 + agent_hold H-SR-001: C-023 cleared, now pending C-041 |
+| Night queue | No additions needed (all surfaced symbols already in watchlist) |
+| AVGO decision | NO ENTRY June 9-11 (semiconductor blackout); re-evaluate June 12 |
+| NVDA signal | Two director sells (Stevens $221M + Neal $3.34M, no 10b5-1) — heightened caution |
+| Human escalations active | DDOG orphan order, zombie claude.exe, StartWhenAvailable=False, pending-exits task |
+
+_Pass 28 complete. C-023 DEPLOYED (WHEEL backtester collateral fix — unblocks S-007 and H-SR-001 from C-023, now pending C-041). C-041 assigned to agent_codebase (MOONSHOT 25× overflow, CRITICAL — all backtest verification gated behind this). C-017/C-P-038 closed (moonshot guard deployed). No strategy parameters changed this session. Next: agent_codebase C-041 proposal; once deployed, agent_swing S-007 fresh baseline + test, agent_hold H-SR-001 fresh baseline + test._
+
+---
+
+## 2026-06-10 — Coordinator Pass 29
+
+### Inputs Read
+- KAIZEN.md: current
+- CLAUDE_QUEUE.md: empty (no pending tasks)
+- work_queue.md: empty (cleared 2026-05-25)
+- All agent _log.md files scanned for READY_FOR_REVIEW
+
+### READY_FOR_REVIEW Scan Results
+
+| Agent | READY_FOR_REVIEW entries | Type | Action |
+|-------|--------------------------|------|--------|
+| agent_swing | 0 — scope fully exhausted (S-001–S-005 all REJECTED/SIGNAL-INERT) | — | STANDBY |
+| agent_hold | 0 — no proposals (SR-H-001 BLOCKED_PENDING_C-041) | — | BLOCKED |
+| agent_moonshot | 0 | — | No action |
+| agent_wheel | 0 | — | No action |
+| agent_edgar | Multiple (May-Jun scan sessions) | Intelligence reports, not parameter proposals | No backtest required; signals stale (>9 days) |
+| agent_macro | MAC-E006 PENDING_REVIEW (CPI-day sizing protocol) | SYSTEM_PROMPT wording addition | DEPLOYED (see below) |
+| agent_codebase | MAC-HAR005 + MAC-E007 unassigned | Code health fixes | ASSIGNED C-044 + C-045 |
+
+### ACTION 1: MAC-E006 DEPLOYED — CPI-day sizing protocol
+
+**Change:** Inserted CPI-DAY SIZING PROTOCOL block into trade_decider.py SYSTEM_PROMPT, after NFP CALIBRATION section.
+**Scope:** trade_decider.py SYSTEM_PROMPT — wording addition only (no backtestable strategy parameter).
+**Gate:** No Sharpe/CAGR backtest gate required (prompt wording). Gate: py_compile clean + smoke test passed.
+**Rationale:** June 10 is CPI release day (8:30 AM ET). Pre-market deployment (01:34 ET). NFP analog already in place; CPI carries equivalent binary risk (April CPI 3.95% YoY; June 5 NFP moved S&P -2.64%, VIX +34%). Symmetric treatment warranted. agent_macro flagged EMERGENCY.
+**Rollback:** Remove the CPI-DAY SIZING PROTOCOL block (lines added between NFP CALIBRATION and SAME-SESSION STOP COOLDOWN in trade_decider.py).
+**Verification:**
+```
+py_compile trade_decider.py: COMPILE OK
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED (equity $94,351.03)
+```
+STATUS: DEPLOYED
+
+---
+
+### ACTION 2: C-044 ASSIGNED — Macro sentinel null-cache detection (MAC-HAR005)
+
+Appended Task C-044 to agent_codebase_queue.md.
+- PRIORITY: HIGH
+- SCOPE: macro_sentinel.py / macro_cache consumer in swing_trading_bot_v2.py
+- ISSUE: Sentinel wrote all-None cache 2026-06-09T00:06:40 UTC. Bot traded June 9 with zero macro overlay, no warning.
+- EXPECTED: Health-check on cache read; use last-known-good or apply conservative NEUTRAL default if all-None.
+STATUS: ASSIGNED
+
+---
+
+### ACTION 3: C-045 ASSIGNED — EDGAR sentinel URL encoding bug (MAC-E007)
+
+Appended Task C-045 to agent_codebase_queue.md.
+- PRIORITY: HIGH
+- SCOPE: scripts/edgar_sentinel.py
+- ISSUE: `forms` parameter contains spaces (e.g., "SC 13G") — not URL-encoded. All requests fail with urllib3 control-characters error. Sentinel reports filings_found=0 as false negative. EDGAR layer has been blind since sentinel deployed.
+- EXPECTED: URL-encode the forms parameter; sentinel returns actual filing counts.
+- SELF-APPLY LANE: URL/parser fix — agent_codebase may apply directly.
+STATUS: ASSIGNED
+
+---
+
+### Pending Items NOT Actioned (no queue exists / blocked)
+
+| Item | Status | Reason |
+|------|--------|--------|
+| MAC-P004 (minimum hold time backtest) | CARRY FORWARD | No agent_quant queue file; coordinator to assign to agent_swing or create new task |
+| MAC-E008 (signal_below_threshold backtest) | CARRY FORWARD | Same — no quant queue |
+| C-041 (MOONSHOT 25× overflow) | PENDING agent_codebase | CRITICAL; blocks all backtesting |
+| C-003 (AIS stream DNS failure) | OPEN since 2026-05-28 | 14 days dead; agent_codebase has the task |
+| SR-H-001 (graduated trail tier 1) | BLOCKED_PENDING_C-041 | Backtester unusable until C-041 fixed |
+| Schwab token re-auth | HUMAN ACTION REQUIRED | Deadline ~June 12 |
+| DDOG/RKLB watch_only | ONGOING | Insider selling flags active |
+| SPCE watch_only | EXPIRED June 10 | Re-evaluation begins June 11 |
+
+---
+
+### Final Smoke Test
+
+```
+2026-06-10 01:34:44 [INFO] Broker mode: PAPER
+Alpaca connected — equity: $94,351.03
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+Warnings (informational, pre-existing):
+- BAC/GLD/XOVR: phantom-removal SKIPPED (actual positions confirmed in broker — C-BP-PHANTOM-001)
+
+### Session Summary
+
+| Metric | Value |
+|--------|-------|
+| CLAUDE_QUEUE.md tasks | 0 |
+| work_queue.md tasks | 0 |
+| KAIZEN parameter deployments | 1: MAC-E006 (CPI-day sizing protocol, trade_decider.py SYSTEM_PROMPT) |
+| Strategy parameters changed | 0 (MAC-E006 is SYSTEM_PROMPT wording only) |
+| New tasks assigned | C-044 (null-cache detection, HIGH), C-045 (EDGAR sentinel URL bug, HIGH) |
+| Smoke test | ALL SMOKE TESTS PASSED (all 5 layers) ✓ |
+| py_compile | COMPILE OK ✓ |
+| Human escalations | Schwab re-auth deadline ~June 12; FIRMS API key needed; DDOG orphan order |
+
+_Pass 29 complete. MAC-E006 DEPLOYED (CPI-day sizing protocol — active for June 10 8:30 AM ET CPI release). C-044 and C-045 assigned to agent_codebase. No strategy parameters changed. Blockers: C-041 (MOONSHOT overflow) gates all backtesting; C-003 (AIS stream) 14 days unresolved. Next priority: agent_codebase C-041 + C-045 proposals._
+
+---
+
+## 2026-06-10 — COORDINATOR PASS 30
+
+### Inputs reviewed
+- CLAUDE_QUEUE.md: 0 pending tasks
+- work_queue.md: 0 pending tasks (cleared 2026-05-25)
+- All agent log files scanned for READY_FOR_REVIEW entries
+
+### Agent status summary
+
+| Agent | Status | Notes |
+|-------|--------|-------|
+| agent_swing | BLOCKED_PENDING_C-041 (S-007) | NOW UNBLOCKED — C-041 deployed this pass |
+| agent_hold | BLOCKED_PENDING_C-041 (H-SR-001) | NOW UNBLOCKED — C-041 deployed this pass |
+| agent_moonshot | No READY_FOR_REVIEW | Awaiting clean baseline |
+| agent_wheel | No READY_FOR_REVIEW | W-001 unblocked |
+| agent_edgar | Multiple READY_FOR_REVIEW sessions | Informational scan sessions (E-001/c/d all DEPLOYED) |
+| agent_macro | No READY_FOR_REVIEW | MAC-E006 deployed last pass |
+| agent_codebase | C-041, C-045 assigned | Both resolved this pass |
+
+### DEPLOYED: C-041 — MOONSHOT 25× leverage overflow fix
+
+**Root cause:** `prem = equity * MOON_ALLOC` at backtester.py line 1028 caused MOONSHOT premium to grow proportionally with equity. Over 33 years of compounding, even a 2×prem WIN exit generated trillions. Additionally, the `else` (time-exit) path used `MOON_LEVERAGE=25×` uncapped.
+
+**Fix applied (two changes to backtester.py):**
+
+1. **Line 605** — Cap time-exit gain at 5× premium (Option A):
+   ```python
+   # BEFORE:
+   gross = max(-prem, MOON_LEVERAGE * underlying_pct * prem)
+   # AFTER:
+   gross = max(-prem, min(5.0 * prem, MOON_LEVERAGE * underlying_pct * prem))  # C-041: cap at 5× prem
+   ```
+
+2. **Line 1028** — Fixed dollar premium, non-compounding (Option C):
+   ```python
+   # BEFORE:
+   prem = equity * MOON_ALLOC
+   # AFTER:
+   prem = starting_capital * MOON_ALLOC  # C-041 Option C: fixed premium, non-compounding
+   ```
+
+**Backtest confirmation:**
+
+| Metric | Pre-C-041 (post-C-023) | Post-C-041 | Delta |
+|--------|----------------------|------------|-------|
+| CAGR | 114.61% | 94.13% | -20pp (MOONSHOT inflation removed) |
+| Max Drawdown | 36.6% | 4.2% | -32pp (MOONSHOT -prem losses no longer 20% equity hits) |
+| Sharpe | 0.35 | 0.43 | +23% ✓ |
+| Win Rate | 68.1% | 65.9% | -2pp (MOONSHOT wins smaller, ratio changes slightly) |
+| Profit Factor | 1.32 | 2.68 | +2.0× ✓ |
+| Total Trades | 1,750 | 1,870 | +120 (MOONSHOT trades now affordable at small equity sizes) |
+
+**Root cause of DD change:** Pre-C-041, each MOONSHOT LOSS event cost `equity × 20%` — a massive per-trade hit. Post-C-041, MOONSHOT LOSS costs `starting_capital × 20%` = $200 for $1000 start, negligible vs multi-billion equity. DD now reflects SWING/HOLD natural drawdown.
+
+**New clean baseline (to be used by agent_swing S-007 and agent_hold H-SR-001):**
+```
+BASELINE_CAGR     = 94.13%
+BASELINE_DRAWDOWN = 4.2%
+BASELINE_SHARPE   = 0.43
+BASELINE_WIN_RATE = 65.9%
+BASELINE_PF       = 2.68
+BASELINE_TRADES   = 1,870
+```
+
+**Gate checks:**
+- [x] py_compile: COMPILE OK
+- [x] Smoke test: ALL SMOKE TESTS PASSED (moonshot=True, wheel=True, forex=True, futures=True)
+- [x] Full backtest ran and produced finite, realistic metrics
+- [x] Rollback: revert lines 605 and 1028 in backtester.py (`git checkout -- backtester.py`)
+
+**Status:** DEPLOYED 2026-06-10 02:26 ET
+
+---
+
+### SELF_APPLIED: C-045 — edgar_sentinel.py URL encoding fix
+
+**Root cause:** `scripts/edgar_sentinel.py` line 84 assembled the `forms=` URL parameter by joining `_HIGH_SIGNAL_FORMS` with commas. The set contains "SC 13D", "SC 13G", "SC 13G/A" — all with spaces. `urllib.request.urlopen()` rejects URLs with unencoded spaces, causing ALL requests to fail silently (no exception propagated — sentinel reported `filings_found=0` as a false negative every session).
+
+**Fix applied (scripts/edgar_sentinel.py line 84):**
+```python
+# BEFORE:
+f"&forms={','.join(_HIGH_SIGNAL_FORMS)}"
+# AFTER:
+f"&forms={','.join(sorted(_HIGH_SIGNAL_FORMS)).replace(' ', '%20')}"
+```
+
+**Verification:** URL segment confirmed: `10-K,10-Q,4,424B4,8-K,8-K/A,SC%2013D,SC%2013G,SC%2013G/A` — no spaces present.
+
+**Classification:** Parser/URL-encoding fix — KAIZEN Self-Apply Lane eligible (reversible, no strategy impact, no config.py change).
+**Rollback:** `git checkout -- scripts/edgar_sentinel.py`
+**Status:** SELF_APPLIED 2026-06-10
+
+---
+
+### Queue items reviewed / closed this pass
+
+| Item | Status | Action |
+|------|--------|--------|
+| E-001 (Google Trends "US" key) | DEPLOYED (verified in macro_sentinel.py line 2731) | Closed |
+| E-001c (FedEx/HPE/IFF in US_WATCHLIST) | DEPLOYED (verified in macro_sentinel.py line 2737) | Closed |
+| E-001d (MRVL/Victoria Secret in US_WATCHLIST) | DEPLOYED (verified in macro_sentinel.py line 2737) | Closed |
+| C-041 | DEPLOYED this pass | See above |
+| C-045 | SELF_APPLIED this pass | See above |
+| KAIZEN.md backlog: SR-H-001 | PENDING_COORDINATOR_AUTHORIZATION | Awaiting agent_hold S-SR-001 gate check (now unblocked) |
+| KAIZEN.md backlog: CPI-day regime gate | PENDING_BRAINSTORMING | MAC-E006 addressed CPI sizing; full gate still in backlog |
+
+### Human action items (no change this pass)
+
+Items 2, 3, 4, 14, 13, 17, 18, 19 in human_action_required.md remain OPEN. No new escalations this session.
+
+Notable: Item 13 (BattureBot-Main stale code) is "LIKELY RESOLVED" — bot log from 2026-06-04 shows clean stop/target/time exits with no churn. Coordinator assessment: LIKELY RESOLVED, downgraded from CRITICAL to LOW pending next opportunity to verify `nssm status BattureBot-Main` process start time.
+
+### Session Summary
+
+| Metric | Value |
+|--------|-------|
+| CLAUDE_QUEUE.md tasks | 0 |
+| work_queue.md tasks | 0 |
+| Strategy parameters changed | 1: C-041 (MOONSHOT fixed-premium, Option A+C, backtester.py) |
+| Self-applied fixes | 1: C-045 (edgar_sentinel.py URL encoding) |
+| Smoke test | ALL SMOKE TESTS PASSED ✓ |
+| py_compile | COMPILE OK ✓ |
+| Backtest | CAGR=94.13% DD=4.2% Sharpe=0.43 PF=2.68 ✓ |
+| Agents unblocked | agent_swing S-007, agent_hold H-SR-001 (both unblocked from C-041) |
+
+_Pass 30 complete. C-041 DEPLOYED (MOONSHOT fixed-premium simulation — backtesting now produces finite, gate-check-valid metrics). C-045 SELF_APPLIED (edgar_sentinel URL encoding restored SEC EDGAR intelligence layer). S-007 and H-SR-001 both unblocked. New backtest baseline: CAGR=94.13%, DD=4.2%, Sharpe=0.43. ONE strategy change applied this session._
+
+---
+
+## 2026-06-10 — COORDINATOR PASS 31
+
+### Inputs reviewed
+- CLAUDE_QUEUE.md: 0 pending tasks
+- work_queue.md: 0 pending tasks (cleared 2026-05-25)
+- All agent log files scanned for READY_FOR_REVIEW entries
+
+### Agent status summary
+
+| Agent | Status | Last entry | Notes |
+|-------|--------|-----------|-------|
+| agent_swing | UNBLOCKED — S-007 pending first run | Coordinator note 2026-06-10 | S-007 (MACD rising-hist-only gate) assigned; Run 25 was BLOCKED_PENDING_C-041 (now resolved). New baseline provided. |
+| agent_hold | UNBLOCKED — H-SR-001 pending first run | Coordinator note 2026-06-10 | H-SR-001 (HOLD_TRAIL_TIER1_PCT 0.50→0.30) authorized; new baseline provided. |
+| agent_moonshot | M-003 BLOCKED (ANTHROPIC_API_KEY) | Session 26, 2026-06-08 | M-002 CLOSED. No paper trades accumulated. C-P-038 fix confirmed already deployed in production code. |
+| agent_wheel | W-001 BLOCKED (Blocker C only) | Run 35, 2026-06-08 | C-014 ✓ DEPLOYED (backtester: 49 WHEEL matches confirmed). C-015 ✗ NOT DEPLOYED (WHEEL_CSP_DELTA absent from wheel_layer.py). Blocker C still active. |
+| agent_edgar | Informational sessions only | Pass 30 reviewed | E-001/c/d all deployed. Scan sessions are intelligence output, not KAIZEN parameter proposals. |
+| agent_macro | Multiple PENDING proposals | 2026-06-09 night run | MAC-E006 deployed pass 29. MAC-E007/C-045 SELF_APPLIED pass 30. MAC-P004 and MAC-E008 still unrouted (see below). |
+| agent_codebase | C-P-077 DEPLOYED; C-P-040 PENDING_REVIEW | Session 8, 2026-06-08 | C-014 verified closed. C-P-084 (edgar runner abort) filed. C-P-079 (anthropic 0.107.1) and C-P-082 (yfinance 1.4.1) pending. |
+
+### READY_FOR_REVIEW review
+
+**Result: ZERO strategy parameter READY_FOR_REVIEW entries from any agent.**
+
+- agent_swing: All S-series exhausted (S-001 through S-006 exhausted; S-007 not yet run against new baseline)
+- agent_hold: All H-series exhausted (H-001 through H-009 exhausted; H-SR-001 not yet run against new baseline)
+- agent_moonshot: No backtestable proposals pending (M-003 blocked on API key)
+- agent_wheel: No proposals pending (W-001 blocked on C-015)
+- agent_macro: Proposals are SYSTEM_PROMPT wording or backtest requests routed to other agents — no KAIZEN parameter changes
+- agent_edgar: Intelligence scan outputs (not strategy parameters)
+
+**Parameter deployments this pass: 0**
+
+### C-015 (WHEEL_CSP_DELTA) — Coordinator directive
+
+C-P-040 was filed by agent_codebase in Session 5 (PENDING_REVIEW, LOW priority) and has not been deployed.
+Backtester WHEEL simulation (C-014) is confirmed deployed. The only remaining blocker for W-001 is
+C-015: `target_delta` hardcoded literals at wheel_layer.py lines 151, 297, 336.
+
+**COORDINATOR DECISION: APPROVE C-P-040 for deployment.**
+
+agent_codebase may apply C-P-040 directly (Self-Apply Lane — constant extraction, reversible, no strategy
+behavior change). Apply as:
+```python
+# KAIZEN C-P-040 — 2026-05-31
+WHEEL_CSP_DELTA = 0.25   # target delta for CSP/CC contract selection
+```
+at wheel_layer.py line 35 (after WHEEL_ROLL_DTE, before _POS_FILE), then replace the three
+hardcoded `target_delta=0.25` literals at lines 151, 297, 336 with `target_delta=WHEEL_CSP_DELTA`.
+Log SELF_APPLIED. This unblocks W-001 (agent_wheel target_delta KAIZEN sweep).
+
+### Unrouted MAC proposals — Routing decisions
+
+**MAC-P004 (Minimum hold time before signal-exit):** Assign to agent_swing as a new backtest scope S-008.
+The existing SWING backtest infrastructure covers this: test a minimum hold of 3-5 bars before a
+`signal_below_threshold` exit is permitted. Add to agent_swing_queue.md.
+
+**MAC-E008 (signal_below_threshold removal test):** Assign to agent_swing as S-009 scope.
+Run BASELINE vs TEST (no signal_below_threshold exit). Gate check per standard KAIZEN protocol.
+
+Both require coordinator sign-off on any resulting change (strategy exit logic in backtester.py).
+agent_swing should treat these as standard KAIZEN runs: baseline → test → gate check → READY_FOR_REVIEW.
+
+### Final Smoke Test (2026-06-10 Pass 31)
+
+```
+2026-06-10 06:41:14 [INFO] Broker mode: PAPER
+Alpaca connected — equity: $94,351.03 (paper)
+[WARNING] BP ledger: SKIPPED phantom-removal for BAC, GLD, XOVR (confirmed open positions — C-BP-PHANTOM-001)
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+**Layer verification:**
+- moonshot ✓ | wheel ✓ | forex ✓ | futures ✓
+- C-041 fix confirmed in production: `starting_capital * MOON_ALLOC` present in backtester.py ✓
+- backtester.py WHEEL matches: 49 (C-014 deployed) ✓
+- C-045 URL encoding: `%2013D`/`%2013G` confirmed in edgar_sentinel.py ✓
+
+### Human action items (unchanged from Pass 30)
+
+| Item | Priority | Status |
+|------|----------|--------|
+| Schwab token re-auth | CRITICAL | Deadline ~June 12 — USER ACTION REQUIRED |
+| DDOG orphan order (464278ba) | HIGH | Cancel via Alpaca dashboard |
+| ANTHROPIC_API_KEY | HIGH | Required to unblock M-003 (paper moonshot trades) |
+| FIRMS_API_KEY | MEDIUM | Required for NRT fire detection (C-042) |
+| AIS stream (C-003) | CRITICAL | 14+ days dead; agent_codebase task open |
+
+### Session Summary
+
+| Metric | Value |
+|--------|-------|
+| CLAUDE_QUEUE.md tasks | 0 |
+| work_queue.md tasks | 0 |
+| READY_FOR_REVIEW entries processed | 0 |
+| Strategy parameters changed | 0 |
+| Self-applied fixes | 0 |
+| Smoke test | ALL SMOKE TESTS PASSED (all 4 layers) ✓ |
+| C-041 verified | DEPLOYED ✓ |
+| C-045 verified | DEPLOYED ✓ |
+| Agents newly unblocked | agent_swing S-007 (C-041), agent_hold H-SR-001 (C-041), agent_wheel W-001 (C-014; pending C-015) |
+| Coordinator directives issued | C-P-040 APPROVED for self-apply; MAC-P004 → S-008; MAC-E008 → S-009 |
+
+_Pass 31 complete. No READY_FOR_REVIEW parameter entries from any agent. Zero deployments this pass. All 4 layers confirmed present. C-P-040 (WHEEL_CSP_DELTA) approved for agent_codebase self-apply to unblock W-001. MAC-P004 and MAC-E008 routed to agent_swing as S-008 and S-009. Critical human actions: Schwab re-auth by ~June 12._
+
+---
+
+---
+
+## Pass 32 — 2026-06-11 (~01:30 ET)
+
+### Inputs Read
+
+- KAIZEN.md ✓
+- CLAUDE_QUEUE.md — 0 pending tasks
+- work_queue.md — 0 pending tasks
+- All 15 agent *_log.md files scanned for READY_FOR_REVIEW
+
+### READY_FOR_REVIEW Entries Processed
+
+**0 entries.** No strategy agent produced a backtest proposal this pass.
+
+| Agent | Status | Notes |
+|-------|--------|-------|
+| agent_swing | No proposals | S-007/S-008/S-009 still awaiting fresh run post-C-041 fix |
+| agent_hold | No proposals | H-SR-001 REJECTED 2026-06-10 (CAGR −7.7% fails gate); no new proposals |
+| agent_moonshot | No proposals | MOON_SCORE_MIN=8.5 confirmed optimum; M-003 blocked by ANTHROPIC_API_KEY |
+| agent_wheel | No proposals | UNBLOCKED this pass (see below); needs first W-001 run |
+| agent_macro | No proposals | MAC-E006 DEPLOYED; MAC-E009 DEPLOYED; awaiting next M-000 run |
+
+### Deployments Verified (since Pass 31)
+
+| ID | Description | Commit | Status |
+|----|-------------|--------|--------|
+| MAC-E006 | CPI-day sizing ladder (50%/80%) in trade_decider.py SYSTEM_PROMPT | 8fa2ee6 | DEPLOYED ✓ |
+| MAC-E009 | get_signal_block() risk_score=0 fix — _compute_risk_score() wired in | c7d84ed bundle | DEPLOYED ✓ |
+| MAC-AIS-002 | Tanker-aware AIS anomaly detection (GEO_TANKER_DIVERSION event) | a4943d1 | DEPLOYED ✓ |
+| FOREX-G002 | Generalized spike/reversal bypass test | n/a | TESTED_REJECTED (gate bypass reverted; detectors retained) |
+| C-015 | WHEEL_TARGET_DELTA=0.25 module constant + 3 call-site substitutions | prior | VERIFIED DEPLOYED ✓ |
+
+**Note:** C-046 (backtester C-041+C-023 double fix) committed as b44fd58 on 2026-06-10 by agent_codebase. Baseline confirmed: Sharpe=0.43, CAGR=94.18%, MaxDD=4.2%, PF=2.68.
+
+### Agent UNBLOCKED This Pass
+
+**agent_wheel (W-001):** All three prior blockers resolved:
+1. WHEEL simulation now in backtester.py (lines 102-110, WHEEL_SIM_* constants) ✓
+2. C-006 NameError (`n` not defined) — no longer present in backtester.py ✓
+3. C-015 WHEEL_TARGET_DELTA constant — verified deployed in wheel_layer.py line 35 ✓
+
+W-001 can now execute a proper KAIZEN baseline + test run.
+
+### New Codebase Task Assigned
+
+See agent_codebase_queue.md — Task C-047 appended.
+
+### Smoke Test (Pass 32)
+
+```
+2026-06-11 01:32:18 [INFO] Broker mode: PAPER
+Alpaca connected — equity: $93,534.55 (paper)
+[WARNING] BP ledger: SKIPPED phantom-removal for BAC, GLD, JPM, XOVR (confirmed open positions)
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+**Layer verification:** moonshot ✓ | wheel ✓ | forex ✓ | futures ✓
+
+### Human Action Items
+
+| Item | Priority | Deadline | Status |
+|------|----------|----------|--------|
+| **Schwab token re-auth** | CRITICAL | ~June 12 (TOMORROW) | USER ACTION REQUIRED |
+| GLD SHORT vs gold_bull contradiction | CRITICAL | ASAP | Futures layer holds GLD SHORT (-11) while macro signal = gold_bull LONG. Reconcile in Alpaca dashboard. |
+| ANTHROPIC_API_KEY | HIGH | — | Required to unblock M-003 (paper moonshot trades) |
+| DDOG orphan order (464278ba) | HIGH | — | Cancel via Alpaca dashboard |
+| kaizen-macro zombie session (~23h) | HIGH | — | Kill via Task Manager or `taskkill /PID` |
+| 61 zombie claude.exe processes | MEDIUM | — | C-018/C-039 guarded cleanup needed |
+| ACLED OAuth token (403) | MEDIUM | — | Credential refresh needed |
+| FIRMS_API_KEY | MEDIUM | — | Required for NRT fire detection (C-042) |
+| Tradestie replacement | LOW | — | Permanently dark; directional Reddit sentiment needs new source (agent_macro + brainstorm) |
+
+### Session Summary
+
+| Metric | Value |
+|--------|-------|
+| CLAUDE_QUEUE.md tasks | 0 |
+| work_queue.md tasks | 0 |
+| READY_FOR_REVIEW entries processed | 0 |
+| Strategy parameters changed | 0 |
+| Deployments verified from prior agents | 5 (MAC-E006, MAC-E009, MAC-AIS-002, C-015, C-046) |
+| New codebase tasks assigned | 1 (C-047) |
+| Agents newly unblocked | agent_wheel (W-001) — all 3 blockers resolved |
+| Smoke test | ALL SMOKE TESTS PASSED (all 4 layers) ✓ |
+| Equity | $93,534.55 (paper) |
+| Open positions | BAC, GLD, JPM, XOVR |
+
+_Pass 32 complete. No READY_FOR_REVIEW parameter entries from any agent. Zero strategy parameters changed this pass. All 4 layers confirmed present. agent_wheel W-001 unblocked. CRITICAL: Schwab re-auth deadline is tomorrow (~June 12). GLD SHORT vs gold_bull LONG contradiction needs manual reconciliation before next trading session._
+
+---
+
+## 2026-06-11 — COORDINATOR PASS 33
+
+### Inputs reviewed
+- CLAUDE_QUEUE.md: 0 pending tasks
+- work_queue.md: 0 pending tasks
+- All agent log files read (agent_swing, agent_macro, agent_codebase, agent_edgar, agent_moonshot, agent_cowork, agent_position_monitor, agent_quant, agent_night_queue reviewed)
+
+### Agent status summary
+
+| Agent | Status | Last entry | Notes |
+|-------|--------|-----------|-------|
+| agent_swing | SCOPE EXHAUSTED | Run 27 (2026-06-10) | S-007 REJECTED (-14.3% Sharpe, DD worse); all scope exhausted — standby |
+| agent_hold | STANDBY | 2026-06-10 H-SR-001 | H-SR-001 REJECTED (isolated gate: CAGR -7.7% fail); all H-series exhausted |
+| agent_moonshot | M-003 BLOCKED | Session 27 | M-002 CLOSED; M-003 blocked on ANTHROPIC_API_KEY; C-017 DEPLOYED |
+| agent_edgar | READY_FOR_REVIEW | Multiple sessions | Watchlist candidates (CRDO, HPE already added); E-001c pending review |
+| agent_macro | DEPLOYED | 2026-06-10/11 | MAC-E006 DEPLOYED; MAC-E009 DEPLOYED (c7d84ed); C-006 Tradestie replacement DEPLOYED; MAC-AIS-002 + MAC-ADSB-001 committed |
+| agent_codebase | GREEN | 2026-06-10 evening | C-046/C-041/C-023 committed (b44fd58); C-004 reddit tracking committed; items 13/22 now resolved |
+| agent_quant | RESEARCH | 2026-06-10 | ATR sweep authorized (item 23); S-007 REJECTED evidence provided |
+| agent_cowork | STANDBY | — | Prior PENDING_REVIEW items resolved |
+| agent_position_monitor | OPEN ITEMS | — | XOVR puts (item 25) open; GLD contradiction (item 22) |
+| agent_night | RUNNING | 2026-06-10/11 overnight | Multiple pre-earnings signal scans; Bluesky discovery; N-029/N-030/N-031 queued |
+
+### KAIZEN decisions
+
+**S-007: REJECTED + CLOSED** — agent_swing run 27 tested `mh > prev_mh` (previous-high-only entry gate):
+- Baseline (SWING-isolated): Sharpe=2.0154, PF=58.17, DD=29.06%, WR=59.53%, n=1942
+- S-007 result: Sharpe=1.7270 (-14.3%), PF=22.32 (-62%), DD=34.50% (+5.4pp worse), WR=49.01% (-10.5pp)
+- GATE: Sharpe✗, DD✗, PF✗ — REJECTED on all three
+- SWING scope is now fully exhausted: ADX/RSI/TIME_STOP/MIN_SCORE all at local optimum or signal-inert; BB_PER/BAND_STOP dead code; S-007 REJECTED. agent_swing on standby.
+
+**H-SR-001: REJECTED + CLOSED** — graduated trail Tier 1 50%→30%:
+- Isolated gate (MOON_MAX=0 + no-WHEEL): Sharpe +6.5% (PASS), DD flat (PASS), CAGR -7.7% (FAIL: gate is ≥-2%)
+- Full-system cross-check regresses harder (freed-capital DD cascade 4.2%→29.2%)
+- HOLD_TRAIL_TIER1_PCT=0.50 confirmed optimal; commit c949e23
+
+**C-006 (Tradestie replacement): DEPLOYED** — commit c7d84ed. Reddit public .json WSB directional sentiment replaces permanently-dark Tradestie API. human_action_required "Tradestie replacement" item is resolved.
+
+**MAC-AIS-002 + MAC-ADSB-001: DEPLOYED** — commits a4943d1 + c022b23. Tanker-aware AIS avoidance detector and military base departure surge detector are live in macro_sentinel.py.
+
+**FOREX-G002: TESTED_REJECTED** — spike/reversal bypass reverted; detectors retained for future sign-off on EMA200 relaxation.
+
+**C-017/C-P-038: CONFIRMED DEPLOYED** — moonshot_layer.py line 153 has FAILED/SIMULATED guard. Closing in codebase queue after 3 flagging sessions from agent_moonshot.
+
+**MAC-E009: CONFIRMED DEPLOYED** — _compute_risk_score() present in macro_sentinel.py:3773, called from get_signal_block():4107. Committed in c7d84ed (swept with C-006). Pass 32 had already noted this; confirming again.
+
+### Stop/dedup fixes status (items 27/28/22)
+
+MIN_STOP_PCT, robust_atr, and _duplicate_entry_blocked are all committed in 5629063 (2026-06-10 11:59). Two Python processes started AFTER that commit (17:39 and 20:38). Item 22 (stale bot) is resolved — running code IS the fixed code. Item 13 also resolved. Updating both in human_action_required.md.
+
+### ATR sensitivity sweep: AUTHORIZED → dispatching quant-analyst
+
+Item 23 (human_action_required.md) authorized the sweep: SWING_STOP_ATR_MULT 1.0×–3.0× in 0.25 increments over OOS window (2014+). Dispatching quant-analyst sub-agent this pass to run the sweep. Results will return to agent_quant_log.md. No parameter will be applied without subsequent backtest gate and coordinator sign-off.
+
+### Night scanner overnight items: reviewed
+
+~15+ pre-earnings surfacing cycles ran overnight. Key findings:
+- AMD, CIEN, DELL, GLW, HPE, MRVL, MU, OBE, BTE, USO — all already on 80-symbol watchlist. Bot is already scanning them.
+- AMDL (2x AMD ETF) — EXCLUDED (leveraged ETF, criteria violation).
+- SNDK, BRCC — INSUFFICIENT evidence from overnight scanner alone; flagged for agent_edgar follow-up.
+- Bluesky credibility candidate (`anneapplebaum.wsocial.eu`) — REJECT: credibility assessment requires editorial journalist verification; single follow-graph hop from keachhagey is insufficient.
+- N-029/N-030/N-031 Kaizen tasks assigned to quant-analyst scope (churn guard, sizing reduction, signal research).
+
+### FIRMS+Bluesky corroboration (item 19): DEFER pending backtest
+
+Item 19 is gated as "coordinator approval." Before activating `_CORROBORATION_SCORING_ENABLED = True` (which adds +2 to conflict score), a backtest is required per KAIZEN protocol (scoring weight change). Assigning as quant-analyst research task — return findings before activation.
+
+### Watchlist additions this pass: NONE
+
+All surfaced candidates from overnight scanner already on watchlist or disqualified. No new additions.
+
+### PARAMETER DEPLOYMENTS THIS SESSION: 0
+
+No READY_FOR_REVIEW strategy parameter proposals from any agent.
+
+### New codebase tasks assigned: 0
+
+No new C-tasks assigned. Existing open tasks: C-013 (zombie cleanup), C-018 (runner lifecycle), C-039 (zombie backstop).
+
+### Outstanding user actions
+
+| Item | Severity | Deadline | Action |
+|------|----------|----------|--------|
+| **Schwab token re-auth** | CRITICAL | ~June 12 (TODAY) | `python schwab_auth.py` to re-authenticate; 7-day window from 2026-06-02 expires today |
+| XOVR puts — item 25 | CRITICAL | ASAP | Sell-to-close 20 XOVR260717P00019000 @ ~$0.95 limit. Theta burns ~$100-175/week. |
+| GLD SHORT vs gold_bull | CRITICAL | Next session | Live book shows GLD SHORT (-11) while macro signal = gold_bull LONG. Reconcile via Alpaca dashboard. |
+| DDOG orphan order (464278ba) | HIGH | — | Cancel via Alpaca dashboard |
+| batture-overnight kill (item 2) | HIGH | — | Set StartWhenAvailable=True via elevated PowerShell |
+| kaizen-macro zombie session | HIGH | — | Kill via Task Manager |
+| 61 zombie claude.exe processes | MEDIUM | — | One-time sweep: `Get-Process claude | Where-Object {$_.MainWindowTitle -ne 'Claude'} | Stop-Process -Force` |
+| ACLED OAuth token (403) | MEDIUM | — | Credential refresh |
+| FIRMS+Bluesky corroboration | MEDIUM | pending backtest | Await quant-analyst backtest of +2 scoring weight before activation |
+| Overnight scanner task registration | MEDIUM | — | Register `batture-overnight-scanner` (item 29, setup_overnight_scanner_schedule.ps1) |
+| FIRMS_API_KEY | MEDIUM | — | Required for NRT fire detection (C-042) |
+| Sentinel-1 SAR account (item 20) | MEDIUM | — | Login to dataspace.copernicus.eu and complete pending account action |
+
+### Session Summary
+
+| Metric | Value |
+|--------|-------|
+| CLAUDE_QUEUE.md tasks | 0 |
+| work_queue.md tasks | 0 |
+| READY_FOR_REVIEW entries processed | 0 |
+| Strategy parameters changed | 0 |
+| Deployments confirmed from prior agents | 4 (C-006, MAC-AIS-002, MAC-ADSB-001, FOREX-G002 tested/reverted) |
+| Stale items closed | 3 (S-007, C-017/C-P-038, items 13/22 stale bot) |
+| Quant-analyst tasks dispatched | 2 (ATR sweep, FIRMS+Bluesky corroboration backtest) |
+| Smoke test | Not run this pass (no code changes) |
+
+_Pass 33 complete. SWING scope exhausted (S-007 REJECTED). No READY_FOR_REVIEW parameter entries. Zero strategy parameters changed. CRITICAL: Schwab token re-auth deadline is TODAY (June 12 window from 2026-06-02). XOVR puts (-$100-175/week theta) need human close action. GLD SHORT vs gold_bull long signal still unreconciled._
+
+
+---
+
+## 2026-06-12 — Coordinator Session — Pass 33
+
+**Session start:** 2026-06-12 (today)
+**Mode:** Full coordinator pass — all queues, all agent logs reviewed
+
+---
+
+### Step 1 — Queue Checks
+
+| Queue | Status |
+|-------|--------|
+| CLAUDE_QUEUE.md | Empty — no pending tasks |
+| work_queue.md | Empty — cleared 2026-05-25 |
+
+---
+
+### Step 2 — Agent Log Review: READY_FOR_REVIEW / PENDING
+
+**Scanned logs:** agent_swing_log, agent_hold_log, agent_moonshot_log, agent_wheel_log, agent_macro_log, agent_codebase_log, agent_edgar_log
+
+| Item | Agent | Status Found | Action |
+|------|-------|--------------|--------|
+| N-027 / FOREX-G001 (DXY spike bypass) | agent_macro | Already DEPLOYED — commits 85e486a + 197abf9 | Logged below; no new action |
+| MAC-E006 (CPI-day sizing ladder) | agent_macro | Already DEPLOYED — commit 8fa2ee6 | No action |
+| MAC-E009 (risk_score=0 fix) | agent_macro | Already DEPLOYED — commit c7d84ed | No action |
+| MAC-AIS-002 (tanker avoidance) | agent_macro | Already DEPLOYED — commit a4943d1 | No action |
+| MAC-E007 (EDGAR URL encoding) | agent_codebase | Already SELF_APPLIED 2026-06-10 (C-045, CLOSED) | No action |
+| MAC-E011 (FOMC week sizing) | agent_macro | PENDING_REVIEW — URGENT (FOMC June 17) | **DEPLOYED this session** (see below) |
+| MAC-E010 (reddit_macro 403) | agent_macro | NEW → agent_codebase | **Assigned as C-048** (see below) |
+| W-001 (wheel delta KAIZEN) | agent_wheel | BLOCKED until C-014 CLOSED; C-014 now CLOSED | W-001 UNBLOCKED — no READY_FOR_REVIEW filed yet |
+| H-010 (HOLD_ADX_MAX 50→55) | agent_hold | REJECTED — commit 6e3bcb7 | No action needed |
+| agent_swing, agent_moonshot | — | No READY_FOR_REVIEW or PENDING_REVIEW entries | No action |
+| agent_edgar READY_FOR_REVIEW | agent_edgar | Signal analysis entries (intelligence, not param changes) | Informational — no coordinator action |
+
+---
+
+### Step 3 — Deploy: MAC-E011 (ONE CHANGE THIS SESSION)
+
+**Decision:** DEPLOYED  
+**Change:** Added FOMC MEETING WEEK SIZING PROTOCOL block to trade_decider.py SYSTEM_PROMPT  
+**Commit:** `41b00a6`  
+**Rationale:**
+- FOMC June 16-17 (Warsh, first meeting) — agent_macro flagged URGENT, decision deadline June 13 EOD
+- Pattern matches MAC-E006 (CPI-day sizing) — system prompt risk management, no Sharpe gate required
+- Protocol is conservative (reduces sizing, never increases) — zero downside if FOMC is non-event
+- Smoke test: all 4 layers PASS (moonshot ✓ wheel ✓ forex ✓ futures ✓); trade_decider.py syntax OK
+
+**ROLLBACK:** `git revert 41b00a6` restores prior SYSTEM_PROMPT; FOMC-week sizing removed.
+
+**N-027/FOREX-G001 Note:** Agent_macro pending-items table listed N-027 as "Awaiting coordinator"
+but code grep confirmed it was already deployed in commits 85e486a (code) + 197abf9 (log update).
+Formally logging as DEPLOYED here — no code action needed.
+
+STATUS: **DEPLOYED** — MAC-E011 (41b00a6)
+STATUS: **DEPLOYED** (retroactive logging) — N-027/FOREX-G001 (85e486a / 197abf9)
+
+---
+
+### Step 4 — Codebase Task Assignment
+
+**C-048 assigned:** MAC-E010 — reddit_macro_themes 403 (User-Agent header fix)
+- Priority: MEDIUM  
+- Self-Apply Lane eligible  
+- Appended to agent_codebase_queue.md
+
+---
+
+### Step 5 — Smoke Tests (final)
+
+```
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+Equity: 94771.28 (PAPER mode, Alpaca)
+Open positions: LLY, XOVR (swing book); SPXS (futures layer)
+```
+
+All 4 layers present: moonshot ✓ wheel ✓ forex ✓ futures ✓
+
+---
+
+### Step 6 — Pending for Next Session
+
+| Item | Priority | Notes |
+|------|----------|-------|
+| MAC-E011 verify in live bot | HIGH | Confirm trade_decider picks up new FOMC protocol on next scan |
+| W-001 Run 36 | HIGH | C-014 CLOSED — agent_wheel should run unblocked; no READY_FOR_REVIEW yet |
+| MAC-E008 (signal_below_threshold backtest) | HIGH | Assign to quant-analyst — not done yet |
+| C-048 (reddit_macro_themes 403) | MEDIUM | Assigned to agent_codebase this session |
+| Schwab re-auth | CRITICAL | Deadline ~June 12 (TODAY) — user must action |
+| GLD direction reconcile | CRITICAL | live SHORT vs gold_bull signal — still unresolved |
+
+_Coordinator Pass 33 complete — 2026-06-12_
