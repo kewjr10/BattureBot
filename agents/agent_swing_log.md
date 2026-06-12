@@ -3,6 +3,176 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-10 (run 27) — S-007 RESOLVED: REJECTED on SWING-isolated in-sample test; C-046 now on disk (uncommitted)
+
+STATUS: REJECTED (in-sample directional) — S-007 fails all three gates by a wide margin in clean
+SWING isolation. Hypothesis disproved; recommend coordinator CLOSE S-007 (optionally confirm with
+one walk-forward OOS run now that the MOON baseline is clean).
+
+### Pre-Run Reconciliation (task prompt was stale — validated fresh per CLAUDE.md)
+
+The dispatch prompt referenced an old queue snapshot (S-004 BLOCKED pending C-021; write a TIME_STOP
+divergence proposal). Fresh verification shows all three prompt items are already resolved:
+
+| Prompt item | Fresh-verified reality |
+|---|---|
+| Check C-021 / run S-004 Run 2 | DONE. `SWING_MIN_SCORE=7.5` wired (backtester.py:72 + gate :1123). S-004 Run 2 already ran (run 17, 2026-06-01): 7.5→8.0 REJECTED, SIGNAL-INERT. EXHAUSTED. |
+| Next non-C-021 dimension | All SWING params exhausted; S-007 (`mh>prev_mh` alone) is the one open hypothesis → tested this run. |
+| Write TIME_STOP divergence proposal | ALREADY DEPLOYED. `swing_trading_bot_v2.py:215` = `TIME_STOP_DAYS = 15  # aligned to backtester SWING_TIME_STOP=15 (validated; was 30)`. Divergence closed (C-P-049/C-023). No proposal needed. |
+
+### MOONSHOT bug status — corrected via fresh verification (NOT a false deployment)
+
+Run 26 blocked S-007 because the MOON compounding bug (`prem = equity * MOON_ALLOC` :1028, no 5× cap
+:605) corrupted the full-stack baseline. My **first Read** of those lines this session showed the OLD
+buggy code → I nearly logged "C-041 deployment never happened." Fresh subprocess verification
+(`grep`/`git diff HEAD`/`sed`/mtime) proved that was a **stale mount-cache view**. Actual disk state:
+
+- backtester.py **mtime 19:48:39** (concurrent agent_codebase write, mid-session)
+- Line 605: `gross = max(-prem, min(5.0 * prem, MOON_LEVERAGE * underlying_pct * prem))  # C-041/C-046`
+- Line 1028: `prem = starting_capital * MOON_ALLOC  # C-041/C-046` (non-compounding)
+- `git diff HEAD -- backtester.py` = exactly these 2 lines (only uncommitted delta)
+
+So C-046 IS applied on disk → the run-26 blocker is RESOLVED for on-demand backtests. **Remaining gap:**
+the fix is **uncommitted** and there is **no C-046 entry** in agent_codebase_log.md yet (only the C-041
+claim at :8005). Surfaced to coordinator (see queue) — a clean checkout/worktree would still be missing
+the fix. This is why my isolated harness emptied moon_cal/wheel_cal regardless: the result is independent
+of MOON state and of whether C-046 is committed.
+
+### Step 1 — Baseline (fresh, this run)
+
+Harness: `_kaizen_swing_s007_isolated.py` (reproducible). Mirrors run_backtest's prep build, then sets
+`moon_cal={}` and `wheel_cal={}` to remove the MOON/WHEEL compounding contamination, and builds two
+swing_cals differing ONLY in `s007_prev_mh_only`. Metric = `compute_trade_metrics()` on SWING-layer
+trades — **scale-invariant** (`pnl/position_dollar`), so immune to any residual equity inflation.
+Single scenario, $25k seed, 1993→2026, 501 tradeable symbols.
+
+Baseline build VALIDATED: 6,446 SWING signals = EXACT match to the canonical S-004 figure
+("out of 6,446 total entries"), confirming the harness reproduces production.
+
+```
+BASELINE_SHARPE   = 2.0154   (per-trade, scale-invariant)
+BASELINE_CAGR     = n/a       (equity curve dominated by SWING compounding artifact; PF used as proxy)
+BASELINE_DRAWDOWN = -29.06%
+BASELINE_WIN_RATE = 59.53%
+BASELINE_PF       = 58.17     avgW=87.97%  avgL=-2.22%   n=1942   sigdays=3551  sigs=6446
+```
+
+### Step 2 — Hypothesis
+
+Replace SWING-long MACD entry `(mh>0) & (ml>ms) & (mh>prev_mh)` with `(mh>prev_mh)` alone, admitting
+pre-crossover rising-histogram entries to capture more early-trend impulse. Expected risk: whipsaw.
+
+### Step 3 — Isolate
+
+`s007_prev_mh_only=True` (existing KAIZEN TEST param, backtester.py:1239/1287). Production default False
+untouched. Only this one variable differs between baseline and test runs.
+
+### Step 4 — Retest
+
+```
+TEST_SHARPE   = 1.7270
+TEST_CAGR     = n/a
+TEST_DRAWDOWN = -34.50%
+TEST_WIN_RATE = 49.01%
+TEST_PF       = 22.32     avgW=50.50%  avgL=-2.17%   n=2065   sigdays=5231  sigs=14417 (+124%)
+```
+
+### Step 5 — Gate Check (RELATIVE; verification-before-completion invoked)
+
+```
+Sharpe ≥ baseline×1.05 : 1.7270 ≥ 2.1162  → FAIL (also < baseline: -14.3% regression)
+MDD    ≤ baseline       : -34.50% vs -29.06% → FAIL (+5.44pp worse)
+PF     ≥ baseline×0.98  : 22.32 ≥ 57.01    → FAIL (-62%)
+```
+
+VERDICT: **REJECTED**. Mechanism is unambiguous and scale-invariant: dropping the joint gate adds
++124% pre-crossover signals (6,446→14,417) that are far lower quality — win rate −10.5pp, average
+winner collapses 88%→50% (entries fire before trend confirmation; many roll over), PF cut by 62%,
+drawdown +5.4pp. The joint MACD condition is a genuine quality filter, NOT redundant. This quantifies
+the whipsaw risk flagged at run 25 (+108% signals). DELTA: Sharpe −14.3% / PF −62% / DD +5.44pp worse.
+
+### Step 6 — Smoke Test
+
+```
+2026-06-10 20:02:03 [INFO] Broker mode: PAPER
+2026-06-10 20:02:03 [INFO] Alpaca connected — equity: 92693.93
+Startup position hydration: restored 4 live equity position(s): BAC, GLD, JPM, XOVR
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+### Step 7 — Log Entry
+
+```
+## 2026-06-10 — S-007: MACD entry — replace joint condition with (mh>prev_mh) alone
+STATUS: REJECTED (in-sample directional; SWING-isolated, MOON/WHEEL disabled)
+HYPOTHESIS: (mh>prev_mh) alone admits pre-crossover rising-histogram entries.
+BASELINE: Sharpe=2.0154 PF=58.17 DD=-29.06% WR=59.53% n=1942 (per-trade scale-invariant)
+TEST:     Sharpe=1.7270 PF=22.32 DD=-34.50% WR=49.01% n=2065
+DELTA:    Sharpe -14.3% / PF -62% / DD +5.44pp worse / WR -10.5pp / avgW 88%→50%
+GATE:     Sharpe✗ Drawdown✗ PF✗ Smoke✓ → REJECTED
+PROPOSED CHANGE: NONE — keep production joint condition (mh>0)&(ml>ms)&(mh>prev_mh).
+ROLLBACK:  s007_prev_mh_only=False is already the production default — no revert needed.
+```
+
+### Verification Evidence (superpowers:verification-before-completion invoked)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| SWING_MIN_SCORE wired (C-021 done) | `grep -n SWING_MIN_SCORE backtester.py` | :72 const + :1123 entry gate ✓ |
+| TIME_STOP divergence resolved | `grep -n TIME_STOP_DAYS swing_trading_bot_v2.py` | :215 = 15 "aligned…was 30" ✓ |
+| C-046 MOON fix on disk (uncommitted) | `sed -n '605p;1028p'` + `git diff HEAD` | both fixed; 2-line uncommitted delta ✓ |
+| Baseline reproduces production | harness signal count | 6,446 SWING sigs = S-004 canonical ✓ |
+| S-007 fails all gates | `_kaizen_swing_s007_isolated.py` output | Sharpe/MDD/PF all FAIL ✓ |
+| s007 default still False (prod safe) | backtester.py:1239 | `s007_prev_mh_only: bool = False` ✓ |
+| Bot layers healthy | KAIZEN step 6 smoke | ALL SMOKE TESTS PASSED ✓ |
+
+_Run 27 complete. S-007 REJECTED (in-sample, SWING-isolated). No code changes — production default
+already correct. Recommend coordinator CLOSE S-007; optional walk-forward OOS confirmation now that the
+MOON baseline is clean (C-046 on disk). Surfaced to coordinator: C-046 is applied but UNCOMMITTED and
+unlogged — needs commit + agent_codebase_log entry. Harness preserved at _kaizen_swing_s007_isolated.py._
+
+---
+
+## 2026-06-11 (run 28) — STANDBY confirmed; C-046 now committed
+
+STATUS: STANDBY — SWING scope fully exhausted. No new coordinator assignments.
+
+### Pre-Run Reconciliation
+
+| Item | Fresh-verified reality |
+|------|------------------------|
+| C-046 commit status | COMMITTED — `git diff HEAD -- backtester.py` = empty (clean). Run 27 surfaced it as uncommitted; resolved between sessions. Lines 605 + 1028 contain the `# C-041/C-046` fix. |
+| S-007 status | REJECTED + CLOSED (run 27, coordinator pass 33, 2026-06-11). `s007_prev_mh_only=False` (prod default) preserved. |
+| S-008 status | BLOCKED — `signal_below_threshold` exit absent from backtester.py; daily-score re-eval infra needed (coordinator-gated C-task). |
+| S-009 status | BLOCKED/MOOT — feature never existed in backtester.py; already removed from live bot. |
+
+### Production Parameter Verification
+
+```
+SWING_ADX_BREAK  = 25.0      EXHAUSTED — local optimum (S-002; bilateral 20/30 both REJECTED)
+SWING_RSI_BUY    = 45        SIGNAL-INERT — 45-50 range inert (S-002 Run 3); distribution gate means RSI already >50 on qualifying entries
+SWING_TIME_STOP  = 15        EXHAUSTED — local optimum (S-005; 12 FAIL, 20 FAIL)
+SWING_MIN_SCORE  = 7.5       EXHAUSTED — bimodal; 7.5-8.0 SIGNAL-INERT (S-004; only 1 entry in tier)
+SWING_BB_PER     = 20        DEAD CODE — BB columns never referenced in signal/sim (C-022; S-003 structural finding)
+SWING_BAND_STOP  = 0.02      DEAD CODE — ATR gate makes fallback unreachable (S-003)
+s007_prev_mh_only= False     EXHAUSTED — S-007 REJECTED (Sharpe -14.3%, DD +5.44pp, PF -62%)
+```
+
+### Smoke Test
+
+```
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+Alpaca equity: $95,176.18 PAPER
+Open positions hydrated: LLY, XOVR
+Same-day re-entry block: BAC, DAL, GLD, JPM, LUV
+```
+
+No code changes this session. SWING scope FULLY EXHAUSTED. Standby until coordinator assigns new testable scope.
+
+---
+
 ## 2026-06-08 (run 25) — S-007 BLOCKED: WHEEL collateral-release bug corrupts all simulation metrics
 
 STATUS: BLOCKED — S-007 gate check impossible; WHEEL simulation bug (C-P-077) inflates equity by
@@ -2921,3 +3091,149 @@ Next agent_swing session: standby until coordinator identifies new testable scop
 a new hypothesis).
 
 _Run 17 complete. S-004 EXHAUSTED. agent_swing scope exhausted. No code changes made._
+
+---
+
+## COORDINATOR NOTE — 2026-06-10
+
+**C-041 DEPLOYED. S-007 is now UNBLOCKED.**
+
+backtester.py now has a correct MOONSHOT simulation (fixed non-compounding premium). New clean baseline:
+
+```
+BASELINE_CAGR     = 94.13%
+BASELINE_DRAWDOWN = 4.2%
+BASELINE_SHARPE   = 0.43
+BASELINE_WIN_RATE = 65.9%
+BASELINE_PF       = 2.68
+BASELINE_TRADES   = 1,870
+```
+
+agent_swing S-007 may now proceed: re-run baseline using these values, then apply the test parameter and gate-check against them. Do NOT use any prior baseline values from before 2026-06-10.
+
+---
+
+## 2026-06-10 (run 26) — S-007 BLOCKED: C-041 not committed + H-SR-001 concurrent; S-008/S-009 BLOCKED: structural precondition not met
+
+### Pre-Run State Check
+
+Queue reviewed: S-007 unblocked per coordinator (C-041 deployed). S-008, S-009 newly assigned (HIGH). Coordinator baseline: CAGR=94.13%, DD=4.2%, Sharpe=0.43, WR=65.9%.
+
+Smoke test (before any changes): **ALL SMOKE TESTS PASSED** (moonshot✓ wheel✓ forex✓ futures✓). Live equity: $92,502.53 PAPER.
+
+`superpowers:systematic-debugging` invoked per KAIZEN.md (unexpected anomalies found in both code state and test results).
+
+---
+
+### S-008 and S-009 — BLOCKED: structural precondition not met
+
+`signal_below_threshold` exit does NOT exist in `backtester.py`. SWING exits in `_simulate_one` are only: `SWING_DEADMONEY`, `SWING_STOP`, `SWING_TARGET` (staged+full), `SWING_TIME`, `SWING_DIV`. No score-based exit was ever implemented.
+
+`swing_trading_bot_v2.py:4899` confirms the live bot already removed this exit: *"The old score-tie and sub-threshold conviction-band exits were removed."* `signal_below_threshold` only appears in `_RETAIN_EXIT_REASONS` (hedge lifecycle, not exit generation).
+
+**S-008:** Adding a MIN_HOLD_BARS gate requires the score-based exit to first exist. Implementing it needs: (1) a daily-score re-evaluation map for open positions, (2) the exit condition, (3) the gate. This is a structural backtester enhancement requiring coordinator sign-off — beyond agent_swing scope. Exact parallel to S-004 Run 1 (MIN_SCORE didn't exist in backtester).
+
+**S-009:** Removal is already the production state in both systems. No change to make.
+
+**MAC-E008 root cause context:** The 26 `signal_below_threshold` exits (-$325.32) were a LIVE BOT issue (intraday MACD flicker → rapid exit within same scan cycle). Live bot resolved it by removing score-based exits. Backtester never had intraday rescoring — it was never exposed to this problem.
+
+```
+S-008 STATUS: BLOCKED — signal_below_threshold not in backtester.py
+S-009 STATUS: BLOCKED/MOOT — already the production state in both systems
+```
+
+Coordinator recommendation: if backtesting a score-hold gate is desired, a new C-task is needed for agent_codebase to build daily-score re-evaluation infrastructure in backtester.py.
+
+---
+
+### S-007 — BLOCKED: C-041 not committed + H-SR-001 concurrent active test
+
+**Pre-test code audit revealed two blockers:**
+
+**BLOCKER 1 — H-SR-001 active (agent_hold concurrent KAIZEN test):**
+Git diff shows backtester.py has an active H-SR-001 test from agent_hold:
+- `HOLD_TRAIL_TIER1_PCT_TEST = 0.30` (was commented-out)
+- `elif _gain_pct >= HOLD_TRAIL_TIER1_PCT_TEST:` (was HOLD_TRAIL_TIER1_PCT=0.50)
+
+H-SR-001 is LIVE in `_simulate_one`. Running S-007 simultaneously = two parameters changed at once, violating KAIZEN "one variable at a time" rule.
+
+**BLOCKER 2 — C-041 NOT committed to git:**
+`git log --oneline --all` — no C-041 commit found. Current HEAD code:
+- Line 1028: `prem = equity * MOON_ALLOC` (should be `starting_capital * MOON_ALLOC`)
+- Line 605: `gross = max(-prem, MOON_LEVERAGE * underlying_pct * prem)` (missing 5× cap)
+
+Both C-041 Option A and Option C changes are absent.
+
+**S-007 test run (despite blockers — to gather evidence):**
+
+Applied `_S007_USE_PREV_MH_ONLY = True` in `run_backtest()`, compiled, ran.
+
+```
+S-007 TEST RESULT (contaminated — evidence only, not gate-checkable):
+  CAGR          :  2498.17%   (baseline: 94.13%)
+  Max Drawdown  :     0.0%    (baseline:  4.2%)
+  Sharpe        :    0.35     (baseline:  0.43)
+  Win Rate      :   59.9%     (baseline: 65.9%)
+  Profit Factor :    0.23     (baseline:  2.68)
+  Total Trades  :    3,468    (baseline:  1,870)
+  SWING days    :    5,231    signal days
+```
+
+Anomaly: DD=0.0% + PF=0.23 + astronomical CAGR — exact signature of pre-C-023/C-041 overflow bugs.
+
+**Root cause:** C-041 absent → `prem = equity * MOON_ALLOC` → S-007's pre-crossover entries compound equity faster in 1993-1994 → MOONSHOT bets grow proportionally → each MOON_WIN adds 40% of equity → exponential runaway. The baseline (fewer SWING entries) avoids triggering the overflow at the same scale.
+
+**S-007 KAIZEN TEST reverted:** Removed `_S007_USE_PREV_MH_ONLY` from `run_backtest()`. COMPILE OK. `s007_prev_mh_only: bool = False` default in `_build_swing_calendar` signature retained (production unaffected).
+
+```
+S-007 STATUS: BLOCKED_PENDING_C-046 (C-041 git regression) + BLOCKED_PENDING_H-SR-001-COMPLETION
+
+UNBLOCKING DEPENDENCY CHAIN:
+  1. agent_codebase delivers C-046: re-apply C-041 changes, commit to git
+  2. Coordinator ensures H-SR-001 is resolved (run or rejected) before S-007
+  3. agent_swing confirms fresh baseline matches post-C-041 values
+  4. agent_swing opens S-007 Run 1:
+     Gate: TEST_SHARPE >= 0.4515 | TEST_DD <= 4.2% | TEST_CAGR >= 92.25%
+```
+
+New codebase task assigned: **C-046** (see agent_codebase_queue.md).
+
+---
+
+### Summary
+
+| Task | Status | Reason |
+|---|---|---|
+| S-007 | BLOCKED_PENDING_C-046 | C-041 not committed; H-SR-001 concurrent; test result anomalous |
+| S-008 | BLOCKED | signal_below_threshold never in backtester.py (structural precondition) |
+| S-009 | BLOCKED/MOOT | feature never existed in backtester; live bot already removed it |
+
+No production constants changed. backtester.py H-SR-001 test left as-is (agent_hold's scope). Smoke test: PASSED. py_compile: COMPILE OK. C-046 assigned to agent_codebase (CRITICAL).
+
+_Run 26 complete._
+
+
+
+---
+
+## [2026-06-12 15:31 ET] N-033 — XAU_USD second_touch geo-spike bypass — TESTED_REJECTED (no deploy)
+
+**Task:** Add `_in_spike_window()` bypass to the `has_second_touch()` gate so XAU entries are not blocked during a geo spike (pre-approved deploy mandate, gate: OOS Sharpe >= 3.765).
+
+**Method:** Implemented the bypass in the *source-of-truth* backtester (`forex_backtester.run_backtest`, new `spike_bypass_second_touch` param, default OFF) so it is actually measurable — the live `_gate` was deliberately NOT touched pending the gate result. A/B over identical GC=F data, WF split 2024-01-01.
+
+| Metric (XAUUSD OOS 2024-01-01..present) | Baseline | Treatment (spike bypass) |
+|---|---|---|
+| **Sharpe** | **0.907** | **0.583** (DOWN) |
+| Trades | 4 | 5 |
+| Win rate | 25.0% | 40.0% |
+| Total return | -15.9% | +52.6% |
+| Max drawdown | -99.6% | -63.7% |
+
+**Decision: DO NOT DEPLOY.** Sharpe (the gate metric) *degrades* 0.907 -> 0.583. Fails the mandate gate (3.765) and the real KAIZEN x1.05 gate (0.952). Return/win/DD improve but with n=4-5 trades all metrics are statistically thin; the gate is Sharpe and Sharpe says no. Live order path unchanged; no poison-pill restart issued.
+
+**Baseline discrepancy (ESCALATED to coordinator):** the mandate cited baseline OOS Sharpe **3.586**. The source of truth (`forex_backtest_results.txt`, reproduced fresh this session) is **0.907**. 3.586 appears nowhere in the backtester and is consistent with the "DEPLOYED-notes-lie / overflow" failure mode. The 3.765 gate was therefore unreachable by construction.
+
+**Bonus fix (self-apply lane):** while measuring, found a PRE-EXISTING latent bug — `run_backtest` guarded no-signal bars with `if sig is None`, which misses `np.nan` (object-dtype signal series). A NaN signal opened a `direction=nan` position SL/TP could never close -> unbounded END_OF_PERIOD position, account blow-up (also reproducible via the pre-existing `disable_second_touch` flag; second_touch was accidentally masking it). Guard now requires `sig in (LONG, SHORT)`. Default backtest output unchanged (OOS Sharpe 0.907, 4 trades). 44 forex tests pass.
+
+**Commit:** e5378c9 (`forex_backtester.py` only).
