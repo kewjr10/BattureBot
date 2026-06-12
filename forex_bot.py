@@ -127,6 +127,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from forex_broker import OANDABroker, OANDAError
 from poison_pill import check_restart_trigger
 from batture_time import now_et
+try:
+    from tools.batture_data_writer import write_batture_data_inc as _write_dashboard
+except ImportError:  # graceful fallback if tools/ not on path
+    def _write_dashboard(positions=None, equity=None, bot_name="FOREX"):  # type: ignore[misc]
+        pass
 
 # Strategy logic — reuse the backtester so live == source of truth.
 import forex_backtester as fbt
@@ -830,6 +835,21 @@ class ForexBot:
                 logger.error("EOD close failed for %s: %s", oanda, exc)
         _save_state(self.state)
 
+    # -- Dashboard heartbeat --------------------------------------------------
+    def _update_dashboard(self) -> None:
+        """Write a fresh LastUpdate + current OANDA positions to BattureData.inc.
+
+        Called after every scan cycle and after EOD flatten so the Rainmeter
+        widget never goes stale when this bot is the active layer.  Always
+        silent — any failure is caught inside write_batture_data_inc.
+        """
+        try:
+            open_pos = self._open_positions()
+            equity   = self.broker.equity or None
+            _write_dashboard(positions=open_pos, equity=equity, bot_name="FOREX")
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("_update_dashboard: %s", exc)
+
     # -- Main loop ------------------------------------------------------------
     def run(self) -> None:
         logger.info("ForexBot run loop starting (scan every %ds)", SCAN_INTERVAL_S)
@@ -850,6 +870,7 @@ class ForexBot:
                 if et.weekday() == 4 and minutes >= EOD_CLOSE_MIN:
                     if eod_done_date != et.date():
                         self.eod_close()
+                        self._update_dashboard()
                         eod_done_date = et.date()
                 else:
                     # Scan on cadence.
@@ -860,6 +881,7 @@ class ForexBot:
                             self.scan()
                         except Exception as exc:
                             logger.exception("scan error: %s", exc)
+                        self._update_dashboard()
             else:
                 if not self._closed_logged:
                     nxt = next_market_open(et)
@@ -943,40 +965,4 @@ def _acquire_single_instance_lock() -> bool:
     try:
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
     except OSError as exc:
-        logger.error("could not write lockfile %s: %s", PID_FILE, exc)
-    return True
-
-
-def _release_single_instance_lock() -> None:
-    """Remove the PID lockfile on clean exit — only if we still own it."""
-    try:
-        if not PID_FILE.exists():
-            return
-        try:
-            owner = int(PID_FILE.read_text(encoding="utf-8").strip())
-        except (ValueError, OSError):
-            owner = None
-        if owner is None or owner == os.getpid():
-            PID_FILE.unlink()
-    except OSError as exc:
-        logger.warning("could not remove lockfile %s: %s", PID_FILE, exc)
-
-
-def main() -> int:
-    # Broker connects in ForexBot.__init__; acquire the single-instance lock
-    # only after a successful init so a failed start never leaves a blocking lock.
-    bot = ForexBot()
-    if not _acquire_single_instance_lock():
-        return 0
-    try:
-        bot.run()
-    except KeyboardInterrupt:
-        logger.info("KeyboardInterrupt — clean exit.")
-        return 0
-    finally:
-        _release_single_instance_lock()
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+        logger.

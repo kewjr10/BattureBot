@@ -50,6 +50,13 @@ logging.basicConfig(
 )
 logger = logging.getLogger("overnight_agent")
 
+# ── dashboard heartbeat ──────────────────────────────────────────────────────
+try:
+    from tools.batture_data_writer import write_batture_data_inc as _write_dashboard
+except ImportError:
+    def _write_dashboard(positions=None, equity=None, bot_name="OVERNIGHT"):  # type: ignore[misc]
+        pass
+
 # ── path constants ────────────────────────────────────────────────────────────
 _WATCHLIST_PATH      = os.path.join(_REPO_ROOT, "watchlist.json")
 _NIGHT_QUEUE_PATH    = os.path.join(_REPO_ROOT, "agents", "agent_night_queue.md")
@@ -864,6 +871,11 @@ def run_overnight_loop(run_once: bool = False) -> None:
             _refresh_macro_signals()
             _last_refresh_ts = _mono
 
+        # Dashboard heartbeat — update LastUpdate / BotStatus in BattureData.inc
+        # so the Rainmeter widget stays current while overnight_agent is the
+        # active layer.  No positions (research-only daemon).
+        _write_dashboard(positions=None, equity=None, bot_name="OVERNIGHT")
+
         if mode == "pre_market_prep":
             if _prep_done_date != today_str:
                 _pre_market_prep()
@@ -963,27 +975,4 @@ def run_overnight_loop(run_once: bool = False) -> None:
                 f"reddit_spikes={len(reddit_spikes)} bluesky_hits={len(bluesky_hits)} "
                 f"pre_earnings_flagged={len(pre_earnings_flagged)} "
                 f"credibility_new={len(credibility_discoveries)}"
-            )
-            logger.info(f"=== OVERNIGHT CYCLE DONE | {summary} ===")
-            _append_cowork_log(summary)
-
-            if run_once:
-                break
-            time.sleep(_SLEEP_OFF_PEAK)
-
-        else:
-            logger.warning(f"unknown mode: {mode!r}; sleeping 60s")
-            if run_once:
-                break
-            time.sleep(60)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="BattureBot overnight research agent")
-    parser.add_argument(
-        "--run-once",
-        action="store_true",
-        help="Run one research cycle then exit (useful for testing).",
-    )
-    args = parser.parse_args()
-    run_overnight_loop(run_once=args.run_once)
+            )
