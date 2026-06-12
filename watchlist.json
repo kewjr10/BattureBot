@@ -627,6 +627,11 @@
       "reason": "coordinator directive"
     }
   ],
+  "_additions_2026_06_12_gold": [
+    "GLD",
+    "GDX",
+    "GDXJ"
+  ],
   "_additions_2026_06_10_solar_regime": {
     "_theme": "Solar regime shift — US solar overtook coal in electricity generation (May 2026, Ember report), 4+ years ahead of EIA AEO2021 projections. Consensus models underestimate pace; forward estimates for sector likely still too conservative. Structural re-rating catalyst.",
     "FSLR": {
@@ -651,7 +656,4 @@
       "exchange": "NYSE",
       "asset_class": "us_equity",
       "thesis": "Quanta Services — largest US specialty contractor for electric power, renewable energy, and communications infrastructure. Grid enabler: transmission lines, substations, and solar/wind interconnection work required for every GW of new renewable capacity. Less policy-sensitive than panel manufacturers (picks-and-shovels play). Benefits from the same solar buildout secular tailwind without direct IRA/tariff exposure. Backlog visibility typically 12-18 months.",
-      "reason": "Coordinator-added 2026-06-10 per solar regime thesis. Grid infrastructure enabler — required for every incremental GW of solar deployment."
-    }
-  }
-}
+      "reason": "Coordinator-added 2026-06-10 per solar regime thesis. Grid infrastructure enabler
