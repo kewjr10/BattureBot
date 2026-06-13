@@ -1,5 +1,80 @@
 # Work Queue Log
 
+## 2026-06-13 — COORDINATOR PASS 35
+
+### Inputs reviewed
+- CLAUDE_QUEUE.md: 0 pending tasks
+- work_queue.md: 0 pending tasks (cleared 2026-05-25)
+- All agent log files read (see details below)
+
+### Agent status summary
+
+| Agent | Status | Last entry | Notes |
+|---|---|---|---|
+| agent_swing | CLOSED | 2026-06-10 run 27 | S-007 REJECTED; all SWING params exhausted |
+| agent_hold | CLOSED | 2026-06-12 | H-011 REJECTED; all HOLD params + graduated-trail thresholds exhausted |
+| agent_macro | GREEN | 2026-06-12 night | MAC-E012 DEPLOYED (93cbb9f); C-051/C-052 assigned; next proposals queued |
+| agent_edgar | STANDBY | 2026-05-28 | C-052 (date-range filter) will repair queue flooding |
+| agent_codebase | ACTIVE | 2026-06-10 | C-051 kpler_blog + C-052 edgar_sentinel assigned (93cbb9f) |
+| agent_moonshot | BLOCKED | 2026-06-12 | M-003 re-verified blocked; backtester fixes still needed |
+| agent_wheel | CLOSED | 2026-06-12 | W-001 REJECTED (a8422c7); C-050 assigned + sign-off granted |
+| agent_night | COMPLETE | 2026-06-10 | N-026 H1 pipeline built; coord: no lookback change |
+| agent_quant | STANDBY | 2026-05-29 | Walk-forward complete; no new proposals |
+
+### Smoke test
+
+```
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+Bot state: restored 5 live equity position(s): BAC, JPM, LLY, SBUX, SPXS
+```
+
+### Decisions
+
+**No deployments this session.** No READY_FOR_REVIEW entries from any agent.
+
+**One-change-per-session rule maintained.** Pass 34 (overnight) deployed MAC-E012 — no second change permitted this pass.
+
+### Open issues update
+
+| Issue | Prior status | 2026-06-13 status |
+|---|---|---|
+| #1 P&L logging gap | Self-apply pending | Unchanged — queued for off-peak codebase |
+| #2 equity_log.csv | Self-apply pending | Unchanged |
+| #3 open_positions score restore | Partially resolved | Unchanged |
+| #4 XOVR IPO catalyst | Monitor 06-13 | **RESOLVED** — XOVR not in live positions; exited before/during SpaceX IPO. Issue closed. |
+| #5 Macro veto coverage | Macro-agent queue | Unchanged |
+
+### Context: macro halt active
+
+`macro_sentinel.run_scan()` returned **risk_score=100 / halt_trading=True / close_all=True** overnight (Israeli overnight strike on Iran, June 12-13). This is correct behavior.
+
+Live positions at smoke-test time: **BAC, JPM, LLY, SBUX, SPXS**. SPXS is the macro hedge — it BENEFITS from the risk-off environment created by the Israeli strike. The bot's `close_all=True` logic should NOT aggressively exit SPXS. Flag for manual review at market open:
+
+> **Coordinator note (June 13):** If the running bot attempts to close SPXS under close_all, override. SPXS is the correct position in this regime (inverse ETF, long risk-off). Hold SPXS until risk_score drops below 65 or a ceasefire is confirmed. All other longs (BAC, JPM, LLY, SBUX) may be reduced if close_all logic fires — confirm these exits are real signals, not just macro-halt mechanical sweeps.
+
+### FOMC week protocol
+
+MAC-E011 is deployed and active. Sizing protocol:
+- **June 15 (Sunday/Monday):** 75% sizing on new entries
+- **June 16 (Tuesday, day before):** 50% sizing
+- **June 17 (Wednesday, FOMC decision):** No new positions before 2:30 PM ET; 50% after 2:30 PM
+
+Gold/GLD, WMT, COST, USD-denominated assets: 100% sizing carve-out.
+
+### Next priority items
+
+1. **C-049** (forex auto-reconnect) — coordinator sign-off granted in 93cbb9f. Agent_codebase may self-apply.
+2. **C-050** (WHEEL notional cap) — coordinator sign-off granted in 93cbb9f. Agent_codebase may self-apply.
+3. **C-051** (kpler_blog dark) — assigned to agent_codebase.
+4. **C-052** (edgar_sentinel date-range filter) — assigned to agent_codebase (Self-Apply Lane).
+5. **FOMC week** — MAC-E011 active; monitor June 16-17 sizing compliance in logs.
+6. **Macro de-escalation** — when risk_score drops below 65, bot resumes normal operation; review energy/oil positions for post-conflict re-entry.
+
+_Coordinator Pass 35 complete — 2026-06-13_
+
+---
+
 ## 2026-06-12 — COORDINATOR PASS 34
 
 ### Inputs reviewed

@@ -86,7 +86,7 @@ HOLD_TRAIL_PCT       = 0.20
 HOLD_TRAIL_PCT_MID   = 0.15    # graduated trail: Tier1–100% gain  (C-P-033)
 HOLD_TRAIL_PCT_HIGH  = 0.10    # graduated trail: >100% gain       (C-P-033)
 HOLD_TRAIL_TIER1_PCT = 0.50    # graduated trail Tier 1 threshold (gain% to enter mid-tier)
-HOLD_TRAIL_TIER2_PCT = 1.00    # graduated trail Tier 2 threshold (gain% to enter high-tier, C-P-???)
+HOLD_TRAIL_TIER2_PCT = 1.00    # graduated trail Tier 2 threshold (gain% to enter high-tier, SELF_APPLIED 2600506)
 # KAIZEN TEST — agent_hold H-SR-001 2026-06-08
 # HOLD_TRAIL_TIER1_PCT_TEST = 0.30  # was 0.50 — BLOCKED pending C-023 (WHEEL collateral bug)
 HOLD_ADX_MAX         = 50      # max ADX for HOLD entry (above this = trend may be exhausted)
