@@ -35,8 +35,13 @@ warnings.filterwarnings("ignore")
 try:
     import requests
     import yfinance as yf
-    _YF_SESSION = requests.Session()
-    _YF_SESSION.trust_env = False          # bypass system proxy (mirrors backtester.py)
+    # NOTE: current yfinance requires its OWN curl_cffi session and rejects a
+    # plain requests.Session ("Yahoo API requires curl_cffi session not
+    # requests.sessions.Session"), which silently broke every download. We no
+    # longer inject a session — yfinance manages curl_cffi internally. To bypass
+    # a system proxy, unset the proxy env vars instead (NO_PROXY) rather than
+    # passing trust_env=False on a now-incompatible session object.
+    _YF_SESSION = None
     _YF_AVAILABLE = True
 except ImportError:
     _YF_AVAILABLE = False
@@ -234,10 +239,13 @@ def _download_one(
 
         try:
             log.info(f"{label}: downloading {sym} from {start}…")
-            df = yf.download(
-                sym, start=start, end=end, interval="1d",
-                progress=False, auto_adjust=True, session=_YF_SESSION,
+            _dl_kwargs = dict(
+                start=start, end=end, interval="1d",
+                progress=False, auto_adjust=True,
             )
+            if _YF_SESSION is not None:        # legacy path; normally None now
+                _dl_kwargs["session"] = _YF_SESSION
+            df = yf.download(sym, **_dl_kwargs)
             # Flatten multi-level columns (yfinance sometimes returns them)
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = [c[0] for c in df.columns]

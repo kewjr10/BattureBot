@@ -3,6 +3,71 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-13 — N-035: Add WTICO_USD (WTI crude) to forex bot — **NOT DEPLOYED** (2 independent blockers)
+
+STATUS: DONE, **NOT DEPLOYED**. Verified-before-editing, so nothing added to `forex_bot.py` → no revert
+needed. Two independent, decisive blockers; coordinator-approved thesis does not survive contact with the
+broker config or the backtest gate. Two real bugs found in passing (1 self-applied, 2 escalated).
+
+### Blocker 1 — WTICO_USD is NOT tradeable on the live OANDA account (Step 1 FAIL)
+`GET /v3/accounts/101-001-22818763-001/instruments?instruments=WTICO_USD` → **HTTP 404
+`INSTRUMENT_NOT_TRADEABLE`**. Enumerated the whole account: exactly **1 account on the token**, **68
+instruments, ALL type=CURRENCY** — no energy CFDs, no indices, **and no metals (XAU_USD/XAG_USD 404 too)**.
+Candle *data* is account-independent (WTICO_USD dailies available back to 2020-01-01, 1664 bars), but
+**orders are account-gated** — the live bot could fetch WTI candles yet every order would be rejected.
+Deploying WTICO_USD would only spam `INSTRUMENT_NOT_TRADEABLE` each scan.
+
+### Blocker 2 — Backtest gate FAIL (negative OOS edge, robust across 2 data sources)
+Ran WTI through the source-of-truth engine (`forex_backtester.run_backtest` / `prepare_gold` /
+`compute_metrics`), DXY filter off (mirrors live: DXY gate is `is_metal`-only, WTI is energy).
+IS 2020-01-01..2023-12-31, OOS 2024-01-01..2026-06-13. Gate = baseline 0.907 ×1.05 = **0.952**.
+
+| Source | OOS trades | **OOS Sharpe** | OOS win | OOS ret | Verdict |
+|---|---|---|---|---|---|
+| yfinance CL=F (matches gold-baseline method) | 4 | **−0.363** | 25.0% | −3.5% | FAIL |
+| OANDA WTICO_USD spot (the live instrument) | 6 | **−0.228** | 33.3% | −2.7% | FAIL |
+
+Both NEGATIVE, far below the 0.952 gate and the 0.907 baseline. IS was thinly positive (0.485 / 0.715,
+2–3 trades) but OOS confirms no edge. Trade counts are thin (statistically weak) but the sign is
+unambiguous. The deployed gold strategy (strict daily+weekly trend alignment + EMA200 anchor +
+second-touch, tuned for gold's trending profile) simply does not carry to WTI's choppier tape.
+
+**Decision: DO NOT DEPLOY.** Recommend coordinator NOT pursue OANDA CFD enablement for WTI on edge
+grounds alone — even if the account were upgraded to trade CFDs, the strategy has no WTI edge.
+
+### Bug A (SELF-APPLIED, self-apply lane) — yfinance download broken in forex_backtester
+`_download_one` injected a `requests.Session` (`_YF_SESSION`, trust_env=False). Current yfinance rejects
+it: *"Yahoo API requires curl_cffi session not requests.sessions.Session"* → **every** download silently
+failed; the gold baseline was only reproducible from stale cache. Fixed: stop injecting the session (let
+yfinance manage curl_cffi); `session=` only passed if non-None. Verified: gold re-downloads fresh (1622
+bars, Mon–Fri). No config / order-path / strategy-param impact.
+
+### Bug B (ESCALATED — coordinator-gated, see coordinator log) — live `weekly_trend` collapses to NEUTRAL on OANDA candles ⚠️ blocks ALL live trend entries
+While building the WTI backtest I found `weekly_trend` was NEUTRAL for **all** bars. Root cause: OANDA
+daily candles close on the **21:00–22:00 UTC** boundary, so the normalized index is **Sun–Thu with no
+Friday**. `prepare_gold` builds weekly trend via `resample("W-FRI")` (Friday-labeled bins) and an
+**exact-date `join`** onto the daily index — zero Fridays match → all-NaN → ffill never seeds → **all
+NEUTRAL**. **Reproduced on the LIVE path** (`OANDABroker.get_candles` → `_fetch_prepared` transform) for
+real XAU_USD AND EUR_USD: `weekly_trend` = NEUTRAL ×259 for both. Live entry gate
+(`forex_bot.py:705-710`) requires `w_trend=="UP"/"DOWN"` → **every trend-aligned signal is rejected
+("trend not aligned")**; only the geo-spike bypass can ever enter. This matches the account's
+`lastTransactionID=18` (≈never traded). Affects ALL tradeable FX pairs, not just metals. NOT self-applied:
+`prepare_gold` is imported by the live bot, so the fix flips live behavior (none→trades) → coordinator
+sign-off required. Suggested fix: make the weekly→daily merge alignment-agnostic (`merge_asof` backward,
+or normalize the OANDA index to the trading-calendar date so Fridays exist).
+
+### Bug C (ESCALATED) — live account cannot trade the bot's primary instruments
+The configured practice account (`101-001-22818763-001`) trades **FX majors only** — XAU_USD/XAG_USD (the
+forex bot's headline instruments) return 404 INSTRUMENT_NOT_TRADEABLE, and there are no sibling accounts
+on the token. Combined with Bug B, the forex layer is effectively non-trading. Needs human/coordinator:
+either re-enable metals/CFDs on the account or repoint config to a metals-capable practice account.
+
+### Artifacts / cleanup
+Throwaway probe scripts (`_verify_wtico*.py`, `_wti_backtest*.py`, `_wti_diag*.py`,
+`_live_weeklytrend_repro.py`) removed after use — not committed.
+
+---
+
 ## 2026-06-13 — HOTFIX: daily-suite green (3 test-fixture failures fixed) + 92 pre-existing failures unmasked
 
 STATUS: DONE + committed `a249cb8` (3 files). Both "critical live bot bugs" from the dispatch turned
