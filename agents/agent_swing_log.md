@@ -3,6 +3,41 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-13 — HOTFIX: daily-suite green (3 test-fixture failures fixed) + 92 pre-existing failures unmasked
+
+STATUS: DONE + committed `a249cb8` (3 files). Both "critical live bot bugs" from the dispatch turned
+out to be **test-fixture** bugs, not source/live-bot bugs — the source was already correct. Validated
+fresh per CLAUDE.md before reporting.
+
+### What was actually wrong (vs. the dispatch framing)
+
+| Dispatch claim | Fresh-verified reality | Fix |
+|---|---|---|
+| `_same_day_exits` not init in `__init__` → AttributeError on every exit | FALSE for prod. `__init__` seeds it at `swing_trading_bot_v2.py:2445` (+ `_same_day_exits_date`). The 3 failing `test_hedge_lifecycle::TestClosePositionBranches` tests build the bot via `__new__` (`_bare_bot()`), bypassing `__init__`, so `_close_position`'s `self._same_day_exits.add()` (line 5712) raised. | `_bare_bot()` now seeds `_same_day_exits=set()` + `_same_day_exits_date=date.today()` (+`from datetime import date`). No source change. |
+| `_HALT_FILE` removed → halt mechanism broken | Mechanism INTACT under current name `_ORDER_HALT_PATH` (= `logs/halt_orders.txt`) via `orders_halted()`/`_is_order_halted()`/`clear_order_halt()`/`_HaltGuardedBroker`. `test_halt_orders.py` imported + monkeypatched the long-removed `_HALT_FILE`, so the whole module failed to collect (ImportError). | Updated test to import/monkeypatch `_ORDER_HALT_PATH`. Monkeypatch works because `orders_halted()` reads the module global at call time. No source change. |
+| `config.ALPACA_API_KEY` not exported → `test_kaizen_fixes_20260608` fails | config.py DOES export it (`config.py:85`). Real bug is test-isolation: in a full-suite run an earlier test module installs a `config` **stub** in `sys.modules` lacking the ALPACA_* attrs (first-importer-wins guard); kaizen's fresh-load of real `options_broker` (`from config import ALPACA_API_KEY,...`) then resolves to that stub → ImportError → collection interrupted (and previously masked the WHOLE suite). | kaizen now backfills `ALPACA_API_KEY/ALPACA_SECRET_KEY/BROKER_MODE` onto an incomplete stub before the fresh-load (guarded by `not hasattr(cfg,'__file__')` so the real module is never mutated). No source/config change. |
+
+### Verification (fresh)
+
+- Task command `pytest tests/test_hedge_lifecycle.py tests/test_halt_orders.py -x -q` → **54 passed**.
+- `pytest tests/test_hedge_lifecycle.py tests/test_halt_orders.py tests/test_kaizen_fixes_20260608.py -q` → **59 passed**.
+- Full `pytest tests/` → **886 passed, 92 failed, 2 skipped** (was: total collection interruption → 0 tests run).
+
+### ⚠️ Unmasked pre-existing failures (NOT caused by this change — proven)
+
+Before this fix, the kaizen ImportError interrupted collection so `pytest tests/` ran **zero** tests; the
+92 failures were always latent. Proven independent: running the full suite with the kaizen file ignored
+(my backfill never executes) still yields the same ~90 `test_reddit_directional_sentiment` failures.
+
+- ~90 `test_reddit_directional_sentiment` AttributeErrors = full-suite stub pollution (the test does a
+  plain `import` of `reddit_signal`'s module and picks up an earlier test's `sys.modules` stub instead of
+  the real module). Fix = fresh-load-from-disk like `test_kaizen._load_real` / `test_batturebot` pattern.
+- 2 `test_sentinel_sar` (`_SAR_RESULTS_CACHE` missing) = known coordinator-gated regression
+  (`maybe_run_sar_verification`/SAR cache orchestration missing from `macro_sentinel.py`).
+
+Both surfaced for a dedicated test-isolation task — out of scope for this hotfix (no live-bot impact;
+production code paths are correct).
+
 ## 2026-06-10 (run 27) — S-007 RESOLVED: REJECTED on SWING-isolated in-sample test; C-046 now on disk (uncommitted)
 
 STATUS: REJECTED (in-sample directional) — S-007 fails all three gates by a wide margin in clean
@@ -168,6 +203,59 @@ Alpaca equity: $95,176.18 PAPER
 Open positions hydrated: LLY, XOVR
 Same-day re-entry block: BAC, DAL, GLD, JPM, LUV
 ```
+
+No code changes this session. SWING scope FULLY EXHAUSTED. Standby until coordinator assigns new testable scope.
+
+---
+
+## 2026-06-12 (run 29) — STANDBY confirmed
+
+STATUS: STANDBY — SWING scope fully exhausted. No new coordinator assignments.
+
+### Production Parameter Verification (fresh grep this session)
+
+```
+SWING_ADX_BREAK  = 25.0      EXHAUSTED — local optimum (S-002)
+SWING_RSI_BUY    = 45        SIGNAL-INERT — 45-50 range inert (S-002 Run 3)
+SWING_TIME_STOP  = 15        EXHAUSTED — local optimum (S-005)
+SWING_MIN_SCORE  = 7.5       EXHAUSTED — bimodal; 7.5-8.0 SIGNAL-INERT (S-004)
+SWING_BB_PER     = 20        DEAD CODE — BB never referenced in signal/sim (C-022)
+SWING_BAND_STOP  = 0.02      DEAD CODE — ATR gate makes fallback unreachable (S-003)
+s007_prev_mh_only= False     EXHAUSTED — S-007 REJECTED (Sharpe -14.3%, DD +5.44pp, PF -62%)
+```
+
+All confirmed at production values. `s007_prev_mh_only=False` (safe default preserved).
+
+### Queue Status
+
+| Task | Status |
+|------|--------|
+| S-007 | REJECTED + CLOSED (run 27/28, coordinator pass 33) |
+| S-008 | BLOCKED — `signal_below_threshold` exit absent from backtester.py; C-task infra needed |
+| S-009 | BLOCKED/MOOT — feature never in backtester.py; already absent from live bot |
+
+No new scope assigned by coordinator. Standby until coordinator opens new testable scope
+(e.g., wires daily-score re-eval infra for S-008, or assigns a new SWING hypothesis).
+
+### Smoke Test (fresh this session)
+
+```
+2026-06-12 18:30:54 [INFO] Broker mode: PAPER
+2026-06-12 18:30:54 [INFO] Alpaca connected — equity: $92,431.42 PAPER
+Startup position hydration: restored 5 live equity position(s): BAC, JPM, LLY, SBUX, SPXS
+Same-day re-entry block: XOVR
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+### Verification Evidence (superpowers:verification-before-completion invoked)
+
+| Claim | Command | Result |
+|-------|---------|--------|
+| All SWING params at production values | `grep -n "SWING_ADX\|SWING_RSI\|SWING_BB_PER\|SWING_BAND_STOP\|SWING_TIME_STOP\|SWING_MIN_SCORE\|s007_prev_mh_only" backtester.py` | All confirmed ✓ |
+| s007_prev_mh_only=False (prod safe) | same grep | `bool = False` default ✓ |
+| Smoke test passes | KAIZEN Step 6 command | ALL SMOKE TESTS PASSED ✓ |
+| No new scope assigned | queue read | S-008/S-009 BLOCKED; no new tasks ✓ |
 
 No code changes this session. SWING scope FULLY EXHAUSTED. Standby until coordinator assigns new testable scope.
 
@@ -3269,3 +3357,19 @@ _Run 26 complete._
 - `futures_layer` reads `macro_data.get("vix", 20.0)` but the signal block has no top-level `vix` key (nested under credit_regime) — VIX bond/oil signals always use the 20.0 default. Latent, out of N-034 scope.
 
 **Commit:** `[N-034] macro_risk calibration — block leveraged longs when macro_risk > 40` (see git log).
+
+---
+
+## 2026-06-12 — [hotfix] forex_bot entry-gate sig guard (NaN blow-up) — coordinator-approved live order-path fix
+
+**Commit:** `f880e25` `[hotfix] forex_bot gate: guard sig not in (LONG,SHORT) — covers NaN blow-up`
+
+**Bug (live order path):** `ForexBot.scan` Pass-1 guarded the per-bar signal direction with `if sig is None: continue` (`forex_bot.py`, scan loop). `generate_signals` (forex_backtester.py:383) returns an **object** Series seeded with `None`, but on reindex/join of prepared data a non-signal cell can coerce to `np.nan`. `np.nan is None` is **False**, so a `nan` direction passes the guard. `_gate` then uses only **positive** `sig == "LONG"` / `sig == "SHORT"` tests — a `nan` matches neither, so it clears every gate (trend, EMA200, DXY, second-touch) and reaches `_enter` with `direction=nan`. SL/TP are computed from the direction sign → never trigger → position stuck open indefinitely. Identified during N-033 backtester work (the run_backtest sibling of this bug was fixed in e5378c9).
+
+**Fix:** allowlist guard — `if sig not in ("LONG", "SHORT"): continue`. Covers `None`, `np.nan`, `""`, and any non-direction in one positive assertion. Single site; `_gate`'s positive checks are already nan-safe downstream of this guard, so no other edit needed.
+
+**Tests:** `tests/test_forex_futures_bots.py` **44/44 PASS** against the committed worktree (re-run immediately pre-commit to catch fleet races). The broader full-suite run showed ~95 failures + 2 collection errors — all **PRE-EXISTING fleet desync**, none touching forex: collection errors are uncommitted working-tree edits elsewhere (`swing_trading_bot_v2.py` dropped `_HALT_FILE` that `test_halt_orders.py` imports; `config.ALPACA_API_KEY` unimportable for `test_kaizen_fixes_20260608.py`); the 95 failures are macro_sentinel/reddit/bluesky/sar tests that **pass in isolation** (`test_reddit_directional_sentiment::test_ticker_extraction` → 1 passed alone) — the known global `sys.modules`-stub cross-module pollution. Independent of this one-line forex change.
+
+**Commit hygiene:** `forex_bot.py` was already `MM` (dirty) at session start — a concurrent fleet session had an in-flight **dashboard-heartbeat** feature (`_update_dashboard`, `tools.batture_data_writer` import with graceful fallback) partly staged + partly unstaged in the SAME file. Used `git commit --only -- forex_bot.py` (per the hard rule — a bare commit sweeps the fleet's dirty index of kpler/reddit/agent-queue files). `--only` necessarily carried the coherent, test-passing dashboard changes along (single shared worktree; surgical single-hunk isolation not possible without reverting the other session's work); noted in the commit body. No other file entered the commit (verified `git show --stat`).
+
+**Restart:** poison-pill `request_restart()` fired post-commit (`.restart_requested` written; running bot reloads within 30 s for NSSM). Caveat: `.restart_requested` is shared across the 3 NSSM services — first to poll consumes it (documented shared race). Fix is also self-activating on the bot's next cold start regardless.
