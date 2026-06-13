@@ -278,6 +278,19 @@ Lowering Tier 1 50%→30% sacrifices CAGR beyond the 2% gate; full-system cross-
 extends the H-001…H-009 local-optimum finding to the graduated-trail tier parameters. No change
 shipped. See agent_hold_log.md 2026-06-10. Owner: agent_hold | Date added: 2026-06-07 | Closed: 2026-06-10
 
+### [agent_hold 2026-06-12] H-011: Graduated trail Tier 2 threshold 100% → 150% — CLOSED
+
+Tier 2 HIGH trail threshold (currently 100% gain → 10% trail) tested at 150%.
+Hypothesis: 10% trail too tight at 100% gain; compounders correct 10-12% mid-run.
+
+**Status:** EXECUTED → **REJECTED** 2026-06-12. Isolated gate: Sharpe −2.4% (FAIL),
+CAGR −3.8% (FAIL), DD flat (PASS). HOLD_TRAIL exits −11 with TRAIL WR −2.7pp —
+positions at 100-150% that survive a 10% pullback via the wider trail do NOT recover;
+the 10% trail was correctly catching rollovers. Full parameter space for graduated
+trail tier thresholds (50%/100%) now doubly confirmed optimal (H-SR-001 + H-011).
+HOLD layer KAIZEN complete — all 12 experiments rejected across all parameter
+dimensions. Owner: agent_hold | Date added: 2026-06-12 | Closed: 2026-06-12
+
 ### [agent_macro 2026-06-06] CPI-day regime gate for trade_decider
 
 May CPI releases June 10. The bot has an NFP-day sizing protocol but no equivalent CPI-day gate. In the current rate-hike-fear environment, CPI is equally or more market-moving than NFP (confirmed by June 5 NFP event: S&P -2.64%, VIX +34%). A similarly hot CPI print on June 10 would trigger the same reaction without any pre-trade gate applied.

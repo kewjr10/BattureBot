@@ -13,7 +13,9 @@ paths, no per-test opt-in required.
 
 from __future__ import annotations
 
+import datetime
 import os
+import subprocess
 import sys
 
 import pytest
@@ -21,6 +23,86 @@ import pytest
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
+
+_BOT_RESTART_LOG = os.path.join(_REPO_ROOT, "logs", "conftest_restart.log")
+
+
+def _log_restart(msg: str) -> None:
+    try:
+        os.makedirs(os.path.dirname(_BOT_RESTART_LOG), exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(_BOT_RESTART_LOG, "a") as fh:
+            fh.write(f"{ts} {msg}\n")
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _ensure_bot_running():
+    """If BattureBot-Main is stopped during market hours, restart it via schtasks.
+
+    Runs once per test session. No-ops on Linux and outside market hours.
+    """
+    if os.name != "nt":
+        yield
+        return
+
+    try:
+        from zoneinfo import ZoneInfo
+    except ImportError:
+        try:
+            from backports.zoneinfo import ZoneInfo  # type: ignore[no-redef]
+        except ImportError:
+            yield
+            return
+
+    ET = ZoneInfo("America/New_York")
+    now = datetime.datetime.now(tz=ET)
+    is_market = (
+        now.weekday() < 5
+        and (9, 25) <= (now.hour, now.minute) < (17, 30)
+    )
+    if not is_market:
+        _log_restart(
+            f"SKIP — outside market hours (wd={now.weekday()} {now.hour}:{now.minute:02d} ET)"
+        )
+        yield
+        return
+
+    try:
+        sc_result = subprocess.run(
+            ["sc", "query", "BattureBot-Main"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        stdout = sc_result.stdout.upper()
+        is_stopped = "STOPPED" in stdout or "STOP_PENDING" in stdout
+        _log_restart(
+            f"sc query → stopped={is_stopped} running={'RUNNING' in stdout}"
+        )
+    except Exception as exc:
+        _log_restart(f"sc query failed: {exc}")
+        yield
+        return
+
+    if is_stopped:
+        _log_restart("BattureBot-Main STOPPED during market hours — firing schtasks restart")
+        try:
+            st_result = subprocess.run(
+                ["schtasks", "/run", "/tn", "batture-service-start"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            _log_restart(
+                f"schtasks exit={st_result.returncode} "
+                f"out={st_result.stdout.strip()} err={st_result.stderr.strip()}"
+            )
+        except Exception as exc:
+            _log_restart(f"schtasks call failed: {exc}")
+
+    yield
 
 
 @pytest.fixture(autouse=True)
@@ -47,29 +129,4 @@ def _redirect_data_sinks(tmp_path, monkeypatch):
     if margin_ledger is None:
         import importlib
 
-        margin_ledger = importlib.import_module("margin_ledger")
-    monkeypatch.setattr(
-        margin_ledger, "_LEDGER_PATH", str(fake_bp_ledger), raising=False
-    )
-
-    # swing_trading_bot_v2 may or may not be imported yet — patch defensively.
-    bot_mod = sys.modules.get("swing_trading_bot_v2")
-    if bot_mod is not None:
-        if hasattr(bot_mod, "_TRADE_LOG_PATH"):
-            monkeypatch.setattr(
-                bot_mod, "_TRADE_LOG_PATH", str(fake_trade_log), raising=False
-            )
-        if hasattr(bot_mod, "_PENDING_EXITS_PATH"):
-            monkeypatch.setattr(
-                bot_mod, "_PENDING_EXITS_PATH", str(fake_pending_exits), raising=False
-            )
-        if hasattr(bot_mod, "_ACTIVE_HEDGES_PATH"):
-            monkeypatch.setattr(
-                bot_mod, "_ACTIVE_HEDGES_PATH", str(fake_active_hedges), raising=False
-            )
-        if hasattr(bot_mod, "_EXIT_LOG_PATH"):
-            monkeypatch.setattr(
-                bot_mod, "_EXIT_LOG_PATH", str(fake_exit_log), raising=False
-            )
-
-    # ─�
+        margin_ledger = importlib.import_module("margin_

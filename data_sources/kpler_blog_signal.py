@@ -66,19 +66,7 @@ _CACHE_PATH = os.path.join(_REPO_ROOT, "data", "kpler_blog_cache.json")
 _SIGNALS_LOG_PATH = os.path.join(_REPO_ROOT, "data", "macro_signals.jsonl")
 
 BLOG_LISTING_URL = "https://www.kpler.com/resources/blog"
-_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/125.0.0.0 Safari/537.36"
-)
-_HTTP_HEADERS = {
-    "User-Agent": _USER_AGENT,
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.5",
-    "Accept-Encoding": "gzip, deflate, br",
-    "Connection": "keep-alive",
-    "Upgrade-Insecure-Requests": "1",
-}
+_USER_AGENT = "BattureBot/1.0 (+research)"
 _HTTP_TIMEOUT = 20
 
 # 6 hours — blog updates ~daily; matches AIS_TTL_SECONDS in macro_scorer.py
@@ -145,21 +133,17 @@ _DATE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Matches /blog/{slug} or /resources/blog/{slug} — handles both single and
-# double-quoted href attributes. kpler.com migrated blog URLs to /resources/blog/
-# in 2026; keep both patterns for backward compatibility.
+# Matches /blog/{slug} (relative) or full kpler.com/blog/{slug} (absolute)
 _HREF_RE = re.compile(
-    r'''href=["']((?:https?://(?:www\.)?kpler\.com)?(/(?:resources/)?blog/([a-z0-9][a-z0-9_-]{3,})))["']''',
+    r'href="((?:https?://(?:www\.)?kpler\.com)?(/blog/([a-z0-9][a-z0-9_-]{3,})))"',
     re.IGNORECASE,
 )
 
 # Match an anchor block: <a ...href="...blog/slug"...>...</a>
 # Non-greedy, limited to avoid catastrophic backtracking on large HTML
-# Handles both /blog/{slug} and /resources/blog/{slug} URL structures,
-# and both single- and double-quoted href values.
 _ANCHOR_RE = re.compile(
-    r'''<a\s[^>]{0,800}href=["']((?:https?://(?:www\.)?kpler\.com)?/(?:resources/)?blog/([a-z0-9][a-z0-9_-]{3,}))["']'''
-    r'[^>]{0,400}>((?:(?!</a>).){0,4000})</a>',
+    r'<a\s[^>]{0,500}href="((?:https?://(?:www\.)?kpler\.com)?/blog/([a-z0-9][a-z0-9_-]{3,}))"'
+    r'[^>]{0,200}>((?:(?!</a>).){0,3000})</a>',
     re.DOTALL | re.IGNORECASE,
 )
 
@@ -365,22 +349,13 @@ def _http_get(url: str) -> Optional[str]:
         resp = requests.get(
             url,
             timeout=_HTTP_TIMEOUT,
-            headers=_HTTP_HEADERS,
+            headers={"User-Agent": _USER_AGENT},
             allow_redirects=True,
         )
         if resp.status_code != 200:
             logger.warning(f"kpler_blog: HTTP {resp.status_code} fetching {url}")
             return None
-        html = resp.text
-        # Debug guard: if the page is suspiciously small (bot detection /
-        # Cloudflare challenge page) log a warning and treat as failure.
-        if len(html) < 2000:
-            logger.warning(
-                f"kpler_blog: response too small ({len(html)} chars) -- "
-                "possible bot-detection page at %s", url
-            )
-            return None
-        return html
+        return resp.text
     except Exception as e:
         logger.warning(f"kpler_blog: HTTP fetch failed for {url}: {e}")
         return None
@@ -538,4 +513,33 @@ def fetch_kpler_blog_signals(force_refresh: bool = False) -> List[Dict[str, Any]
         confidence = _confidence_for(combined)
 
         signals.append({
-            
+            "source":     "kpler_blog",
+            "signal":     signal_type,
+            "confidence": confidence,
+            "headline":   post.get("title", slug_to_title(post.get("slug", ""))),
+            "date":       date_str,
+            "url":        post.get("url", ""),
+            "fetched_at": fetched_at,
+        })
+
+    _save_cache({"signals": signals, "fetched_at": fetched_at})
+    _append_signals_log(signals)
+    logger.info(
+        f"kpler_blog: {len(signals)} signals from {len(posts)} scraped posts "
+        f"(filter: {LOOKBACK_DAYS}d lookback, keywords: {len(FILTER_KEYWORDS)})"
+    )
+    return signals
+
+
+def slug_to_title(slug: str) -> str:
+    """Convert a URL slug to a human-readable title (fallback)."""
+    return slug.replace("-", " ").title()
+
+
+__all__ = [
+    "fetch_kpler_blog_signals",
+    "BLOG_LISTING_URL",
+    "FILTER_KEYWORDS",
+    "CACHE_TTL",
+    "LOOKBACK_DAYS",
+]

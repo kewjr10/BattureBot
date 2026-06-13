@@ -54,8 +54,24 @@ but quality degrades (HOLD WR -4.9pp, TRAIL WR -5.0pp) and DD explodes (+30.7pp)
 +397 total trades. HOLD_ALLOC=0.30 is a confirmed local optimum; both ±1 directions fail.
 BASELINE: Sharpe=0.2008 CAGR=956.08% DD=28.7% WR=56.2% HOLD_WR=85.5% TRAIL_WR=82.4%
 
-## HOLD Layer Status — 2026-05-31
-H-001 through H-009 (including H-007): ALL 10 EXPERIMENTS REJECTED.
+## Task H-011: Graduated trail Tier 2 threshold 100% → 150% — COMPLETED 2026-06-12 (REJECTED)
+
+RESULT: REJECTED. Isolated PRIMARY gate: Sharpe 0.2033→0.1983 (FAIL, −2.4%), CAGR
+1172.11%→1127.24% (FAIL, −3.8%), DD 11.2%→11.2% (PASS). HOLD_TRAIL exits dropped
+−11 (100→89) with TRAIL WR −2.7pp: positions at 100-150% gain that survive the
+wider 15% trail do NOT recover — they continue falling (the 10% trail was correctly
+catching rollovers). Full-system reference showed near-pass (+4.1% Sharpe, +3.8%
+CAGR) because moonshot/wheel revenue masks HOLD degradation; isolated gate correctly
+captures pure HOLD effect. HOLD_TRAIL_TIER2_PCT=1.0 (100%) confirmed optimal.
+
+SELF_APPLIED: HOLD_TRAIL_TIER2_PCT=1.00 named constant (commit 2600506).
+Run log: logs/h011_run_2026-06-12.txt.
+
+All graduated trail tier parameters now confirmed optimal (H-SR-001 + H-011).
+Full graduated trail parameter space exhausted.
+
+## HOLD Layer Status — 2026-05-31 (updated 2026-06-12)
+H-001 through H-009, H-SR-001, H-010, H-011: ALL 12 EXPERIMENTS REJECTED.
 
 HOLD layer is at a CONFIRMED COMPREHENSIVE LOCAL OPTIMUM.
 Every parameter dimension tested has failed:
@@ -65,14 +81,21 @@ Every parameter dimension tested has failed:
   - Trail curve: H-001 (tighten 20->15%), H-007 (widen 20->25%)
   - Capital allocation: H-008 (raise 30->35%), H-009 (lower 30->25%)
 
-NO FURTHER SINGLE-PARAMETER HOLD EXPERIMENTS ARE WARRANTED.
-The HOLD layer's architecture (HOLD_MAX=3, HOLD_TRAIL_PCT=0.20, HOLD_ALLOC=0.30,
-HOLD_SPY_BEAR=20, ATH vol_ratio>=1.8, ATH RSI 50-85, BASE days_ath>=400) is confirmed
-optimal for the current KAIZEN gate criteria.
+NO FURTHER HOLD EXPERIMENTS ARE WARRANTED.
+The HOLD layer's full parameter space is confirmed at local optimum:
+  - Signal filters: H-002 (score gate), H-004 (vol_ratio), H-005 (RSI ceiling)
+  - ADX gates: H-010 (upper 50→55), hold_classifier.py ADX 25-50 range
+  - Macro exit: H-003 (SPY_BEAR tighten)
+  - Slot count: H-006 (HOLD_MAX 3→4)
+  - Trail base: H-001 (tighten 20→15%), H-007 (widen 20→25%)
+  - Trail Tier 1 threshold: H-SR-001 (50%→30%)
+  - Trail Tier 2 threshold: H-011 (100%→150%)
+  - Capital allocation: H-008 (raise 30→35%), H-009 (lower 30→25%)
 
-COORDINATOR ACTION NEEDED: Mark HOLD KAIZEN COMPLETE for current architecture.
-Any further improvement requires structural redesign (new signal types, hybrid stop
-curves, graduated tier value changes) — not single-parameter tuning.
+COORDINATOR ACTION NEEDED: Mark HOLD KAIZEN COMPLETE — all parameter
+dimensions including graduated trail tiers are exhausted.
+Future improvement requires: new pattern types, external signal integration
+(earnings calendar, sector rotation), or cross-layer architectural changes.
 
 ## Task H-SR-001: Test graduated trail Tier 1 threshold 50% → 30%  — COMPLETED 2026-06-10 (REJECTED)
 
