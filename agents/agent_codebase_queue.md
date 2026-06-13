@@ -937,8 +937,11 @@ EXPECTED OUTCOME: fetch_reddit_macro_themes() returns non-empty active_themes wh
 CONSTRAINT: Request-header fix — Self-Apply Lane eligible (reversible, no strategy change).
   Apply directly, verify, log SELF_APPLIED to agent_codebase_log.md.
 
-## Task C-049: forex bot — auto-reconnect on transient OANDA 401 (no more manual-restart blackouts)  [ESCALATED 2026-06-12, NEEDS COORDINATOR SIGN-OFF]
+## Task C-049: forex bot — auto-reconnect on transient OANDA 401 (no more manual-restart blackouts)  [ESCALATED 2026-06-12, COORDINATOR SIGN-OFF GRANTED 2026-06-13]
 PRIORITY: MEDIUM
+COORDINATOR_APPROVAL: GRANTED 2026-06-13. agent_codebase may draft the two-part patch.
+  Live order path change — proposals only, then a separate coordinator session must review
+  and commit the patch. Do NOT self-apply despite COORDINATOR_APPROVAL here.
 DESCRIPTION: On 2026-06-12 a transient OANDA-side 401 ("Insufficient authorization") at 10:00
   left forex_bot's OANDABroker constructed with connected=False. The run() loop never inspects
   self.broker.connected and never rebuilds the broker, so the bot was blind to gold + all 9 FX
@@ -989,3 +992,37 @@ EXPECTED OUTCOME: Add WHEEL_SIM_NOTIONAL_MAX constant (e.g., starting_capital ×
   after fix to establish new baseline before W-002+ tests.
 CONSTRAINT: Strategy parameter (affects position sizing in backtester.py). Requires
   coordinator sign-off per KAIZEN.md before applying. Proposal only.
+COORDINATOR_APPROVAL: GRANTED 2026-06-13. This is a correctness fix for unrealistic
+  notional overflow in simulation — not a live order-path change. agent_codebase may
+  implement and commit after proposing the exact WHEEL_SIM_NOTIONAL_MAX value for review.
+  Note: W-001 baseline (BASELINE_SHARPE=0.4354) was run WITH the overflow bug present.
+  After fix, agent_wheel must re-run W-001 baseline before resuming W-002+ testing.
+
+## Task C-051: Repair kpler_blog_signal.py dark scraper  [ASSIGNED BY COORDINATOR 2026-06-13]
+PRIORITY: HIGH
+DESCRIPTION: kpler_blog scraper has returned 0 posts for 2+ days (June 11-12).
+  Signal is DARK — alerts.log shows 11+ "0 posts scraped" warnings.
+  URL target: https://www.kpler.com/resources/blog
+  Error message: "0 posts scraped from https://www.kpler.com/resources/blog
+  and no stale cache. Signal source is DARK. Update regex patterns or check network."
+CONTEXT: data_sources/kpler_blog_signal.py — regex patterns likely stale vs.
+  current kpler.com blog HTML structure. Kpler may have updated their DOM.
+  kpler_blog provides oil shipping intelligence directly relevant to the active
+  Hormuz/tanker supply chain thesis (Israeli strike on Iran, June 13 context).
+EXPECTED OUTCOME: fetch_kpler_blog_posts() returns >= 1 post; signal_health
+  reports "ok" for kpler_blog; DARK alert stops firing.
+CONSTRAINT: Proposals only — follow KAIZEN.md Codebase Agent Special Rules.
+
+## Task C-052: Fix edgar_sentinel.py first-run date filter  [ASSIGNED BY COORDINATOR 2026-06-13]
+PRIORITY: HIGH
+DESCRIPTION: On first check for a symbol (no prior timestamp in data/last_edgar_check.json),
+  the sentinel returns the full EDGAR filing history rather than only recent (last 24h) filings.
+  This appended 2,214 historical SC 13G/13G-A filings to agent_edgar_queue.md on 2026-06-12.
+CONTEXT: scripts/edgar_sentinel.py — look at the date range construction when
+  last_edgar_check.json has no entry for a symbol. It should default to yesterday's date,
+  not epoch/None/blank.
+EXPECTED OUTCOME: First-run symbols use yesterday (or a configurable lookback, e.g. 7 days)
+  as startdt. Subsequent runs use the stored last-check timestamp. The queue receives only
+  new filings, not historical archives.
+CONSTRAINT: Reversible fix (date-range default). Self-Apply Lane applies (parser/filter fix).
+  Apply directly, verify, log SELF_APPLIED to agent_codebase_log.md.

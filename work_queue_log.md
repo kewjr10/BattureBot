@@ -1,5 +1,39 @@
 # Work Queue Log
 
+## 2026-06-12 — COORDINATOR PASS 34
+
+### Inputs reviewed
+- CLAUDE_QUEUE.md: 0 pending tasks
+- work_queue.md: 0 pending tasks (cleared 2026-05-25)
+- All agent log files read
+
+### Agent status summary
+
+| Agent | Status | Last entry | Notes |
+|---|---|---|---|
+| agent_swing | CLOSED | 2026-06-10 run 27 | S-007 REJECTED; all SWING params exhausted |
+| agent_hold | CLOSED | 2026-06-11 | H-010 REJECTED; HOLD params exhausted |
+| agent_macro | GREEN | 2026-06-10/11 | MAC-E011 DEPLOYED; no new proposals |
+| agent_edgar | STANDBY | 2026-05-28 | SNOW/NTNX signals; NTNX MEDIUM confidence, not added |
+| agent_codebase | ACTIVE | 2026-06-10 | C-048 queued (reddit UA fix, self-apply); C-046/C-047 pending |
+| agent_moonshot | BLOCKED | 2026-05-28 | Backtester fixes needed; no new proposals |
+| agent_night | COMPLETE | 2026-06-10 | N-026 H1 pipeline built; coord: no lookback change |
+| agent_quant | STANDBY | 2026-05-29 | Walk-forward complete; no new proposals |
+
+### Smoke test
+```
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+
+### Decisions
+- **No deployments this session.** No READY_FOR_REVIEW entries from any agent.
+- **XOVR confirmed deliberate** — IPO catalyst 2026-06-13 (tomorrow). Monitor and decide disposition.
+- **FOMC week 2026-06-16** — MAC-E011 carve-out is live and ready.
+- **N-026 SECOND_TOUCH_LOOKBACK** — confirmed NO CHANGE per prior coord recommendation.
+
+---
+
 ## 2026-05-31 — COORDINATOR PASS 9
 
 ### Inputs reviewed
@@ -5382,3 +5416,108 @@ All 4 layers present: moonshot ✓ wheel ✓ forex ✓ futures ✓
 | GLD direction reconcile | CRITICAL | live SHORT vs gold_bull signal — still unresolved |
 
 _Coordinator Pass 33 complete — 2026-06-12_
+
+---
+
+## Coordinator Pass 34 — 2026-06-13
+
+### Step 1 — Queue Status
+
+| Queue | Status |
+|-------|--------|
+| CLAUDE_QUEUE.md | Empty — no pending tasks |
+| work_queue.md | Empty — cleared 2026-05-25 |
+
+### Step 2 — Agent Log Review
+
+Scanned all _log.md files in agents/. Key findings:
+
+| Item | Agent | Status | Action |
+|------|-------|--------|--------|
+| MAC-E011 (FOMC week sizing) | agent_macro | DEPLOYED (trade_decider.py:352-364 confirmed) | No action — already deployed |
+| N-027 (DXY geo-spike override) | agent_macro | DEPLOYED (forex_bot.py:315-735 confirmed) | No action — already deployed |
+| W-001 (CSP delta KAIZEN) | agent_wheel | COMPLETE — REJECTED 2026-06-12 | Both delta=0.20 (DD FAIL) and delta=0.30 (Sharpe+DD FAIL) rejected. WHEEL_SIM_DELTA=0.25 confirmed optimal. No deploy. |
+| MAC-E012 (SPR+conflict energy boost) | agent_macro | NEW PENDING_REVIEW | **DEPLOYED this session** (see Step 3) |
+| C-051 (kpler_blog dark) | agent_macro (escalation) | NEW ESCALATION | Assigned to agent_codebase (see Step 4) |
+| C-052 (edgar_sentinel date filter) | agent_macro (escalation) | NEW ESCALATION | Assigned to agent_codebase (see Step 4) |
+| C-049 (forex auto-reconnect) | agent_codebase | NEEDS SIGN-OFF | **COORDINATOR SIGN-OFF GRANTED** (see Step 4) |
+| C-050 (WHEEL notional cap) | agent_wheel | NEEDS SIGN-OFF | **COORDINATOR SIGN-OFF GRANTED** (see Step 4) |
+| agent_edgar READY_FOR_REVIEW entries | agent_edgar | Intelligence/filing reports (not param changes) | Informational — no coordinator action required |
+| agent_swing, agent_hold, agent_moonshot | — | No READY_FOR_REVIEW or new PENDING_REVIEW | No action |
+
+### Step 3 — Deploy: MAC-E012 (ONE CHANGE THIS SESSION)
+
+**Decision:** DEPLOYED
+**Change:** Added SPR CRITICAL + PHYSICAL DISRUPTION conviction boost block to trade_decider.py SYSTEM_PROMPT
+
+**Rationale:**
+- Israeli overnight strike on Iran nuclear/military sites (June 12-13) collapses ceasefire narrative
+- SPR SOUR CRITICAL at 51 days runway (score 8.0 in live macro_sentinel)
+- risk_score=100/halt_trading=True currently active — MAC-E012 activates once halt lifts
+- Same class as MAC-E006/MAC-E011 (SYSTEM_PROMPT qualitative guidance — no Sharpe gate required)
+- Conservative: modifier only fires when BOTH SPR_SOUR_CRITICAL AND FIRMS_THERMAL/GEO_TANKER_DIVERSION co-occur; MACRO_RISK_HALT gate unchanged
+
+**Block added:** trade_decider.py — after IRAN HORMUZ THESIS INVALIDATION, before STEP 4
+```
+OIL CONVICTION BOOST — SPR CRITICAL + PHYSICAL DISRUPTION (MAC-E012, deployed 2026-06-13):
+When BOTH signals co-occur:
+  (a) SPR_SOUR_CRITICAL (runway_days < 90)
+  (b) FIRMS_THERMAL or GEO_TANKER_DIVERSION at Gulf/Persian Gulf/Hormuz
+Apply +1 conviction to XLE/XOM/CVX/OXY/CL futures. State "SPR_PHYSICAL_COMPOUND".
+MACRO_RISK_HALT gate (risk_score >= 65) still blocks entry.
+```
+
+**ROLLBACK:** `git revert <commit>` removes MAC-E012 block from SYSTEM_PROMPT.
+
+STATUS: **DEPLOYED** — MAC-E012
+
+### Step 4 — Codebase Task Assignments / Sign-offs
+
+**C-051 assigned:** kpler_blog dark scraper repair
+- File: data_sources/kpler_blog_signal.py — stale DOM regex for kpler.com/resources/blog
+- Priority: HIGH (oil shipping intel dark during active Israel-Iran conflict)
+- Proposals only per KAIZEN.md
+
+**C-052 assigned:** edgar_sentinel first-run date filter bug
+- File: scripts/edgar_sentinel.py — defaults to epoch instead of yesterday on first symbol check
+- Self-Apply Lane eligible (parser/filter fix, reversible)
+- Priority: HIGH
+
+**C-049 sign-off granted:** forex auto-reconnect on OANDA 401
+- agent_codebase may draft the two-part patch (run() reconnect + get_candles retry)
+- Live order path — proposals only, NOT self-apply; coordinator must review patch in separate session
+
+**C-050 sign-off granted:** WHEEL simulation notional cap
+- WHEEL_SIM_NOTIONAL_MAX constant; applies min() cap on alloc_usd
+- Note: W-001 baseline (Sharpe=0.4354) was run with overflow bug; agent_wheel must re-establish baseline after fix before W-002+
+
+### Step 5 — Smoke Tests
+
+```
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+Equity: $92,416.75 (PAPER mode, Alpaca)
+Open positions: BAC, JPM, LLY, SBUX, SPXS (swing book); SSO, TQQQ (futures layer)
+```
+
+All 4 layers present: moonshot ✓ wheel ✓ forex ✓ futures ✓
+MAC-E011 (FOMC sizing) confirmed in trade_decider.py:352-364 ✓
+N-027 (DXY geo-spike override) confirmed in forex_bot.py:315-735 ✓
+MAC-E012 deployed in trade_decider.py (new SPR+conflict block) ✓
+risk_score=100 / halt_trading=True active (Israeli strike on Iran, June 12-13 overnight)
+
+### Step 6 — Pending for Next Session
+
+| Item | Priority | Notes |
+|------|----------|-------|
+| C-049 patch review | HIGH | agent_codebase to propose; coordinator deploys in next session |
+| C-050 patch review | HIGH | agent_codebase to propose WHEEL_SIM_NOTIONAL_MAX value; agent_wheel re-runs W-001 baseline after fix |
+| C-051 kpler_blog repair | HIGH | agent_codebase — proposals only |
+| C-052 edgar_sentinel date filter | HIGH | agent_codebase — Self-Apply Lane eligible |
+| MAC-E011 verify in live bot | MEDIUM | Confirm trade_decider picks up FOMC protocol before June 15 entry window |
+| FOMC June 16-17 | CRITICAL | MAC-E011 active — sizing carve-out deployed. Monitor Jun 15 (75%), Jun 16 (50%), Jun 17 (no pre-2:30 PM new positions) |
+| risk_score=100 halt | CRITICAL | Bot halted (halt_trading=True). Monitor macro_sentinel for halt lift before resuming entries |
+| GLD direction reconcile | CRITICAL | live SHORT vs gold_bull signal — carry-forward unresolved |
+| Schwab re-auth | CRITICAL | User must action — token expired June 12 |
+
+_Coordinator Pass 34 complete — 2026-06-13_

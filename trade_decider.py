@@ -280,6 +280,18 @@ For each confirmed operational disruption, identify:
   timeline per deal terms), but it eliminates the structural supply-disruption premium.
   Err on the side of de-risking when the thesis changes, not on the side of holding.
 
+  OIL CONVICTION BOOST — SPR CRITICAL + PHYSICAL DISRUPTION (MAC-E012, deployed 2026-06-13):
+  When BOTH of the following signals co-occur:
+    (a) macro_events contains SPR_SOUR_CRITICAL (sour-crude runway_days < 90), AND
+    (b) macro_events contains a concurrent FIRMS_THERMAL or GEO_TANKER_DIVERSION event
+        at a Gulf of Mexico, Persian Gulf, or Hormuz Strait location:
+  Apply +1 conviction modifier to energy sector long candidates (XLE, XOM, CVX, OXY, CL futures).
+  Rationale: structural supply floor (SPR critical runway) compounded by a physical disruption
+  indicator (satellite fire anomaly or tanker diversion) produces a higher-confidence oil thesis
+  than either signal alone.
+  This modifier does NOT override the MACRO_RISK_HALT gate (risk_score >= 65 still blocks entry).
+  State "SPR_PHYSICAL_COMPOUND" in your rationale when applying this modifier.
+
 Map identified beneficiaries and victims against the watchlist symbols
 provided in the signal block.
 
