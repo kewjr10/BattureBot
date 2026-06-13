@@ -28,4 +28,7 @@ VERIFIED BLOCKED: 2026-05-29 (session 9, after-hours) — moonshot_positions.jso
 RE-VERIFIED BLOCKED: 2026-06-12 (agent_hold cross-check per coordinator direction) —
   moonshot_positions.json exists but is empty ([]). ANTHROPIC_API_KEY still not set.
   Bot remains in simulation mode; 0 live moonshot paper trades logged as of 2026-06-12.
+RE-VERIFIED BLOCKED: 2026-06-13 (session 29) — moonshot_positions.json still empty (0 entries);
+  trade_log.jsonl 168 entries / 0 MOONSHOT; ANTHROPIC_API_KEY still not set.
+  +7 new SWING/HOLD entries since 2026-06-11 confirm bot IS running — moonshot-only blocker is API key.
   Unblock requires: set ANTHROPIC_API_KEY in environment AND wait for ≥10 live fills.
