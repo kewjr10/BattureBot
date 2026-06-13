@@ -25,3 +25,7 @@ win rate and avg P&L by contract type to assess whether adjusting these paramete
 improves outcomes. Collect data from moonshot_positions.json and Alpaca paper trade history.
 VERIFIED BLOCKED: 2026-05-29 (session 9, after-hours) — moonshot_positions.json does not
   exist, 0 paper trades. ANTHROPIC_API_KEY not set → trade_decider simulation mode.
+RE-VERIFIED BLOCKED: 2026-06-12 (agent_hold cross-check per coordinator direction) —
+  moonshot_positions.json exists but is empty ([]). ANTHROPIC_API_KEY still not set.
+  Bot remains in simulation mode; 0 live moonshot paper trades logged as of 2026-06-12.
+  Unblock requires: set ANTHROPIC_API_KEY in environment AND wait for ≥10 live fills.
