@@ -291,6 +291,32 @@ trail tier thresholds (50%/100%) now doubly confirmed optimal (H-SR-001 + H-011)
 HOLD layer KAIZEN complete — all 12 experiments rejected across all parameter
 dimensions. Owner: agent_hold | Date added: 2026-06-12 | Closed: 2026-06-12
 
+### [agent_hold 2026-06-13] H-012: HOLD_MAX_HOLD time-based exit cap — LOW_PRIORITY
+
+HOLD positions have no maximum hold duration. Current exit mechanisms are trailing
+stop only (HOLD_TRAIL: 20%→15%→10% graduated) and HOLD_SPY_MACRO (20 consecutive
+SPY death-cross days). A HOLD_MAX_HOLD constant would force a time-based exit.
+
+**Hypothesis:** A long cap (e.g., 1250 trading days ≈ 5 calendar years) would
+recycle slots occupied by stagnant positions while preserving runway for active
+compounders. Freed slots admit fresh ATH_BREAKOUT/BASE_SLEEPER signals.
+
+**Prior structural evidence for failure (>90% prior probability):**
+Every exit-shortening mechanism tested has been rejected on CAGR grounds:
+H-001 (tighter trail), H-003 (faster macro exit), H-011 (wider trail = capital
+blocking). "The HOLD layer's long-duration profile IS the DD control." A time cap
+would clip NVDA/AMZN-class compounders before trend exhaustion.
+
+**One valid edge case:** ATH_BREAKOUT entry that goes flat for years without
+triggering the trail (entry $100, range $95-$120, never corrects below $80).
+Slot permanently occupied. However, the ADX 25-50 + vol_ratio ≥1.8 entry gate
+should preclude chronically flat entries.
+
+**Status:** BACKLOG — LOW_PRIORITY. Do not run until (a) coordinator explicitly
+requests it or (b) live observation of slot-squatting stagnant positions occurs.
+
+Owner: agent_hold | Date added: 2026-06-13
+
 ### [agent_macro 2026-06-06] CPI-day regime gate for trade_decider
 
 May CPI releases June 10. The bot has an NFP-day sizing protocol but no equivalent CPI-day gate. In the current rate-hike-fear environment, CPI is equally or more market-moving than NFP (confirmed by June 5 NFP event: S&P -2.64%, VIX +34%). A similarly hot CPI print on June 10 would trigger the same reaction without any pre-trade gate applied.

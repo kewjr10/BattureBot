@@ -3,6 +3,116 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-13 — POST-MARKET SESSION — agent_hold
+STATUS: REVIEW SESSION — no new experiment run. HOLD layer confirmed at comprehensive
+local optimum. One unexplored dimension identified (HOLD_MAX_HOLD, time-based exit cap)
+and assessed LOW_PRIORITY via structural prior analysis. One code-health doc fix
+SELF_APPLIED (commit 3334ad5).
+
+### Scope Review
+
+Read: KAIZEN.md, agent_hold_queue.md, agent_hold_log.md (all prior entries),
+hold_classifier.py, backtester.py HOLD section.
+
+**Prior experiment summary (12 total, all REJECTED):**
+
+| ID | Parameter | Direction | Gate result |
+|----|-----------|-----------|-------------|
+| H-001 | HOLD_TRAIL_PCT | 20%→15% (tighten) | CAGR FAIL -7% |
+| H-002 | HOLD_MIN_SCORE gate | add filter | Sharpe -13%, CAGR -21% |
+| H-003 | HOLD_SPY_BEAR | 20→15 (tighter) | Sharpe -13%, DD +18pp |
+| H-004 | vol_ratio gate | 1.8→2.0 | CAGR -5.2% |
+| H-005 | RSI ceiling | 85→78 | Sharpe -7%, CAGR -3.7% |
+| H-006 | HOLD_MAX | 3→4 | CAGR -14.7% |
+| H-007 | HOLD_TRAIL_PCT | 20%→25% (widen) | CAGR -15.4%, DD +34.6pp |
+| H-008 | HOLD_ALLOC | 0.30→0.35 | Sharpe -13.3%, CAGR -17.9% |
+| H-009 | HOLD_ALLOC | 0.30→0.25 | DD +30.7pp |
+| H-010 | HOLD_ADX_MAX | 50→55 | Sharpe +3.4% (< +5%), CAGR -3.3% |
+| H-SR-001 | HOLD_TRAIL_TIER1_PCT | 0.50→0.30 | CAGR -7.7% |
+| H-011 | HOLD_TRAIL_TIER2_PCT | 1.00→1.50 | Sharpe -2.4%, CAGR -3.8% |
+
+All prior experiments confirmed production values are at local optimum.
+
+### Code-health verification
+
+```
+py_compile hold_classifier.py : PASS
+py_compile backtester.py      : PASS
+git diff HEAD (HOLD scope)    : clean (no uncommitted changes)
+HOLD constants verified        :
+  HOLD_MAX             = 3
+  HOLD_TRAIL_PCT       = 0.20
+  HOLD_TRAIL_PCT_MID   = 0.15
+  HOLD_TRAIL_PCT_HIGH  = 0.10
+  HOLD_TRAIL_TIER1_PCT = 0.50
+  HOLD_TRAIL_TIER2_PCT = 1.00
+  HOLD_ADX_MAX         = 50
+  HOLD_SPY_BEAR        = 20
+  HOLD_ALLOC           = 0.30
+  PF_GRAD_TRAIL        = True
+  HOLD_MAX_HOLD        : does NOT exist (untested dimension)
+Smoke test : ALL SMOKE TESTS PASSED
+```
+
+### New dimension identified: H-012 — HOLD_MAX_HOLD (time-based exit cap)
+
+HOLD_MAX_HOLD is not a current parameter. HOLD positions have no maximum hold
+duration — they exit only via trailing stop or HOLD_SPY_MACRO. This is a
+dimension not covered by any prior H-series experiment.
+
+**Prior structural evidence for expected failure:**
+
+Every experiment that shortens hold duration has been rejected:
+- H-003 (SPY_BEAR faster = exits faster): Sharpe -13%, DD +18pp — ANY mechanism
+  that forces earlier exit degrades the layer.
+- H-001 (tighter trail = earlier trail exit): CAGR -7% — same structural failure.
+- Consistent structural finding: "the HOLD layer's long-duration profile IS the
+  DD control" (H-003 analysis). HOLD is designed to survive multi-year compounders.
+
+A HOLD_MAX_HOLD cap would clip generational winners (NVDA, AMZN, NFLX) at a
+fixed time ceiling regardless of whether the trend remains intact. The +5% Sharpe
+gate is achievable (capital recycled into fresh signals), but the CAGR gate
+(≥98% of baseline) would very likely fail — clipping winners always cuts CAGR more
+than it helps Sharpe in this layer.
+
+**One edge case where HOLD_MAX_HOLD might help:**
+A position that enters on a valid ATH_BREAKOUT/BASE_SLEEPER signal but then goes
+flat for 3+ years without triggering the 20% trail (e.g., entry at $100, never
+exceeds $120, never falls below $80). In this scenario, a slot is permanently
+occupied by a stagnant position. However, the entry criteria (ADX 25-50,
+vol_ratio 1.8+, +DI > -DI by 12) should gate out stagnant candidates at entry.
+
+**Recommendation:** File as H-012 in KAIZEN backlog — LOW_PRIORITY. Do not run
+until either (a) coordinator requests it, or (b) a live observation of
+long-stagnant HOLD positions materializes.
+
+### SELF_APPLIED: C-P-??? doc fix in backtester.py (commit 3334ad5)
+
+Line 89 of backtester.py had `# C-P-???` as a placeholder comment on the
+`HOLD_TRAIL_TIER2_PCT` constant. No C-P task was ever filed for this constant
+(it was added as a self-apply code-health item, commit 2600506). Updated the
+comment to reference `SELF_APPLIED 2600506` to be accurate and remove the
+misleading pending-task implication.
+
+Change: `# ...C-P-???` → `# ...SELF_APPLIED 2600506`
+Rollback: `git checkout HEAD~1 -- backtester.py`
+Commit: 3334ad5 (this session, Self-Apply Lane — documentation correction)
+
+### HOLD Layer Status after 2026-06-13 review
+
+COMPREHENSIVE LOCAL OPTIMUM CONFIRMED across all tested dimensions.
+
+One untested dimension remains: H-012 (HOLD_MAX_HOLD). Prior structural evidence
+gives >90% prior probability of CAGR gate failure. Filed as LOW_PRIORITY backlog
+item — no immediate testing warranted.
+
+**COORDINATOR ACTION NEEDED:**
+- Formally mark HOLD KAIZEN COMPLETE in work_queue_log.md.
+- Future improvement paths: new pattern types, earnings-calendar integration,
+  sector rotation weighting, or cross-layer architectural changes.
+
+---
+
 ## 2026-06-12 — POST-MARKET SESSION — agent_hold
 STATUS: H-011 COMPLETE — **REJECTED**. Graduated trail Tier 2 threshold 100%→150%
 fails Sharpe gate (−2.4%) and CAGR gate (−3.8%). HOLD_TRAIL_TIER2_PCT=1.0 (100%)
