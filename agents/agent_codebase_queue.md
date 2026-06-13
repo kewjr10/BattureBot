@@ -963,3 +963,29 @@ CONSTRAINT: NOT Self-Apply — self.broker is shared with the live order path (p
   close_position), so this is coordinator-gated per CLAUDE.md Hard rules. Do NOT apply until the
   coordinator signs off. No active outage (bot connected=True), so this is a hardening task, not
   an emergency. Propose the exact patch, await approval, then deploy + restart.
+
+## Task C-050: WHEEL simulation — cap per-trade notional to prevent intra-simulation overflow  [ASSIGNED BY AGENT_WHEEL 2026-06-12]
+PRIORITY: HIGH
+DESCRIPTION: WHEEL simulation in backtester.py deploys `equity × WHEEL_SIM_ALLOC` as
+  notional per CSP slot, where equity is the live simulation equity. HOLD layer compounds
+  equity to multi-trillion levels intra-year during multi-decade bull runs (NVDA/AMZN-type
+  generational compounders). When equity reaches $1T+ at the peak, WHEEL deploys $100B+
+  notional; subsequent WHEEL_ASSIGN exits generate trillion-dollar losses in the trade record.
+  Year-end equity_curve snapshots capture post-crash values so CAGR/Sharpe/DD appear normal,
+  but t.pnl sums across all WHEEL trades are meaningless (showed -$33T baseline in W-001).
+  This makes per-trade WHEEL P&L auditing impossible and inflates lot_size to unrealistic levels.
+CONTEXT: Identified during W-001 diagnostic run (kaizen_wheel_w001.py, 2026-06-12).
+  backtester.py lines 1083-1110 (WHEEL entry block). VST 2025-02-12 position_dollar=$1.03
+  quadrillion; PCG 2019 position_dollar=$681T. Root cause in systematic-debugging session.
+  Relevant lines:
+    1083: alloc_usd = equity * WHEEL_SIM_ALLOC
+    1092: lot_size = max(1, int(alloc_usd / entry))
+    1093: notional = entry * lot_size
+  No cap exists on notional at any point.
+EXPECTED OUTCOME: Add WHEEL_SIM_NOTIONAL_MAX constant (e.g., starting_capital × 50 = $1.25M
+  at $25K start). Apply as: alloc_usd = min(equity * WHEEL_SIM_ALLOC, WHEEL_SIM_NOTIONAL_MAX).
+  After fix: t.pnl sums for WHEEL trades should be realistic ($M range, not $T range).
+  Gate metrics (Sharpe/CAGR/DD from equity_curve) will change slightly. Re-run W-001 baseline
+  after fix to establish new baseline before W-002+ tests.
+CONSTRAINT: Strategy parameter (affects position sizing in backtester.py). Requires
+  coordinator sign-off per KAIZEN.md before applying. Proposal only.
