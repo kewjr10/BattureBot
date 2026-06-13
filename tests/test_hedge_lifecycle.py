@@ -31,7 +31,7 @@ from __future__ import annotations
 import os
 import sys
 import types
-from datetime import datetime
+from datetime import date, datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -140,6 +140,11 @@ def _bare_bot(positions=None, open_orders=None) -> SwingTradingBot:
     b.daily_start_equity = 0.0
     b.daily_halt = False
     b._cycle_macro_biases = {}
+    # _close_position records every exit in the same-day re-entry block; the
+    # real __init__ seeds this set (swing_trading_bot_v2.py:2445), so the bare
+    # __new__ fixture must too or _close_position raises AttributeError.
+    b._same_day_exits = set()
+    b._same_day_exits_date = date.today()
     return b
 
 

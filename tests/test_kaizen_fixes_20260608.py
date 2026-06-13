@@ -34,6 +34,23 @@ def _load_real(modname):
     return mod
 
 
+# A test module imported earlier in a full-suite run may have installed a
+# ``config`` stub in sys.modules that omits the ALPACA_* / BROKER_MODE attrs
+# (several sentinel/macro test stubs do). Fresh-loading the real options_broker
+# below executes ``from config import ALPACA_API_KEY, ALPACA_SECRET_KEY,
+# BROKER_MODE``, which resolves to that incomplete stub and raises ImportError.
+# Real config.py exports all three; backfill any missing attrs on the existing
+# stub so this test is order-independent. Standalone (no stub) is unaffected —
+# the import then resolves to the real config.py.
+import sys as _sys  # noqa: E402
+
+_cfg_stub = _sys.modules.get("config")
+if _cfg_stub is not None and not hasattr(_cfg_stub, "__file__"):
+    for _k, _v in (("ALPACA_API_KEY", ""), ("ALPACA_SECRET_KEY", ""),
+                   ("BROKER_MODE", "BACKTEST")):
+        if not hasattr(_cfg_stub, _k):
+            setattr(_cfg_stub, _k, _v)
+
 AlpacaOptionsBroker = _load_real("options_broker").AlpacaOptionsBroker
 ForexLayer = _load_real("forex_layer").ForexLayer
 

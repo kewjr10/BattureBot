@@ -106,14 +106,14 @@ from swing_trading_bot_v2 import (  # noqa: E402
     _is_order_halted,
     close_worthless_options,
     _direct_close_worthless_option,
-    _HALT_FILE,
+    _ORDER_HALT_PATH,
 )
 
 # ── helpers ─────────────────────────────────────────────────────────────────
 
 
 def _halt_path(tmp_path) -> str:
-    """Return a temp path for halt_orders.txt and redirect _HALT_FILE."""
+    """Return a temp path for halt_orders.txt and redirect _ORDER_HALT_PATH."""
     return str(tmp_path / "halt_orders.txt")
 
 
@@ -131,14 +131,14 @@ def _bot_bare() -> SwingTradingBot:
 class TestIsOrderHalted:
     def test_returns_false_when_no_halt_file(self, tmp_path, monkeypatch):
         """No halt file → function returns False, no log emitted."""
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(tmp_path / "halt_orders.txt"))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(tmp_path / "halt_orders.txt"))
         assert _is_order_halted("test order") is False
 
     def test_returns_true_when_halt_file_exists(self, tmp_path, monkeypatch, caplog):
         """Halt file present → returns True and logs ORDER_HALT."""
         halt = tmp_path / "halt_orders.txt"
         halt.write_text("halted by coordinator")
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(halt))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(halt))
 
         import logging
         with caplog.at_level(logging.WARNING, logger="swing_trading_bot_v2"):
@@ -154,7 +154,7 @@ class TestIsOrderHalted:
         """ORDER_HALT log message contains the passed order details."""
         halt = tmp_path / "halt_orders.txt"
         halt.write_text("")
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(halt))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(halt))
 
         import logging
         with caplog.at_level(logging.WARNING):
@@ -170,7 +170,7 @@ class TestCloseWorthlessOptionsHalt:
         """close_worthless_options must not call submit_options_order when halted."""
         halt = tmp_path / "halt_orders.txt"
         halt.write_text("dispatch halt")
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(halt))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(halt))
 
         mock_broker = MagicMock()
         mock_broker.submit_options_order = MagicMock()
@@ -188,7 +188,7 @@ class TestCloseWorthlessOptionsHalt:
 
     def test_proceeds_when_no_halt(self, tmp_path, monkeypatch):
         """close_worthless_options submits normally when halt file is absent."""
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(tmp_path / "halt_orders.txt"))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(tmp_path / "halt_orders.txt"))
 
         mock_broker = MagicMock()
         mock_broker.submit_options_order = MagicMock(
@@ -218,7 +218,7 @@ class TestCloseWorthlessOptionsHalt:
         submit_options_order is called exactly once (the first attempt).
         """
         halt = tmp_path / "halt_orders.txt"
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(halt))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(halt))
 
         def _raise_and_arm_halt(*args, **kwargs):
             halt.write_text("armed mid-flight")
@@ -247,7 +247,7 @@ class TestDirectCloseWorthlessOptionHalt:
         """_direct_close_worthless_option returns False and skips broker when halted."""
         halt = tmp_path / "halt_orders.txt"
         halt.write_text("dispatch halt")
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(halt))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(halt))
 
         mock_broker = MagicMock()
         mock_broker.submit_options_order = MagicMock()
@@ -264,7 +264,7 @@ class TestDirectCloseWorthlessOptionHalt:
 
     def test_returns_true_when_no_halt(self, tmp_path, monkeypatch):
         """_direct_close_worthless_option proceeds normally when halt file absent."""
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(tmp_path / "halt_orders.txt"))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(tmp_path / "halt_orders.txt"))
 
         mock_broker = MagicMock()
         mock_broker.submit_options_order = MagicMock(
@@ -287,7 +287,7 @@ class TestDirectCloseWorthlessOptionHalt:
         """TOCTOU guard: halt armed during the first submit attempt must block
         the TypeError market fallback and return False."""
         halt = tmp_path / "halt_orders.txt"
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(halt))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(halt))
 
         def _raise_and_arm_halt(*args, **kwargs):
             halt.write_text("armed mid-flight")
@@ -332,7 +332,7 @@ class TestPlaceHedgeHalt:
         contract), but the broker was given a chance — submit_options_order
         would have been called if the chain returned a valid strike.
         """
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(tmp_path / "halt_orders.txt"))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(tmp_path / "halt_orders.txt"))
 
         b = _bot_bare()
         # Empty chain → function returns False (no contract), but should not
@@ -353,7 +353,7 @@ class TestPlaceHedgeHalt:
         """
         import logging
 
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(tmp_path / "halt_orders.txt"))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(tmp_path / "halt_orders.txt"))
 
         b = _bot_bare()
         b._has_existing_hedge = MagicMock(return_value=False)
@@ -380,7 +380,7 @@ class TestStartupClearsHaltFile:
         """
         halt = tmp_path / "halt_orders.txt"
         halt.write_text("stale halt from previous session")
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(halt))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(halt))
 
         # Patch all __init__ dependencies so no real I/O fires.
         mock_broker_inst = MagicMock()
@@ -404,7 +404,7 @@ class TestStartupClearsHaltFile:
     def test_halt_file_absent_at_startup_is_no_op(self, tmp_path, monkeypatch):
         """No error if halt_orders.txt does not exist at startup."""
         nonexistent = tmp_path / "halt_orders.txt"
-        monkeypatch.setattr(bot_mod, "_HALT_FILE", str(nonexistent))
+        monkeypatch.setattr(bot_mod, "_ORDER_HALT_PATH", str(nonexistent))
 
         # Should not raise even when the file is absent.
         if os.path.exists(str(nonexistent)):
