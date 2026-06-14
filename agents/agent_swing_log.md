@@ -3438,3 +3438,99 @@ _Run 26 complete._
 **Commit hygiene:** `forex_bot.py` was already `MM` (dirty) at session start — a concurrent fleet session had an in-flight **dashboard-heartbeat** feature (`_update_dashboard`, `tools.batture_data_writer` import with graceful fallback) partly staged + partly unstaged in the SAME file. Used `git commit --only -- forex_bot.py` (per the hard rule — a bare commit sweeps the fleet's dirty index of kpler/reddit/agent-queue files). `--only` necessarily carried the coherent, test-passing dashboard changes along (single shared worktree; surgical single-hunk isolation not possible without reverting the other session's work); noted in the commit body. No other file entered the commit (verified `git show --stat`).
 
 **Restart:** poison-pill `request_restart()` fired post-commit (`.restart_requested` written; running bot reloads within 30 s for NSSM). Caveat: `.restart_requested` is shared across the 3 NSSM services — first to poll consumes it (documented shared race). Fix is also self-activating on the bot's next cold start regardless.
+
+
+---
+
+## Run 30 (2026-06-13) — STANDBY confirmed
+
+**STATUS: STANDBY — scope fully exhausted, no new assignments.**
+
+**Production parameter audit (backtester.py):**
+| Parameter | Expected | Actual | Status |
+|---|---|---|---|
+| SWING_ADX_BREAK | 25.0 | 25.0 | ✓ |
+| SWING_RSI_BUY | 45 | 45 | ✓ |
+| SWING_RSI_SELL | 55 | 55 | ✓ |
+| SWING_TIME_STOP | 15 | 15 | ✓ |
+| SWING_MIN_SCORE | 7.5 | 7.5 | ✓ |
+| SWING_BAND_STOP | 0.02 | 0.02 | ✓ |
+| SWING_BB_PER | 20 | 20 | ✓ |
+| s007_prev_mh_only (KAIZEN test) | False | False | ✓ |
+| HOLD_TRAIL_TIER1_PCT_TEST (H-SR-001, commented) | N/A | commented out | ✓ |
+
+**Smoke test:** PASSED — moonshot ✓ wheel ✓ forex ✓ futures ✓
+**Equity:** $92,416.37 PAPER (was $92,431.42 at run 29, -$15.05)
+
+**Coordinator pass 34 review (2026-06-13):** No new S-series assignments to agent_swing.
+Coordinator focus: C-049 (forex reconnect), C-050 (WHEEL sim notional cap), C-051 (kpler repair),
+C-052 (edgar sentinel date filter), MAC-E011 FOMC protocol, risk_score=100 halt active.
+
+**Note on SWING_STOP_ATR_MULT sweep (Pass 33):** Coordinator pass 33 mentioned dispatching
+quant-analyst to sweep ATR multiplier 1.0×–3.0× (0.25 increments). Checked agent_quant_log.md —
+only autonomous kaizen cycles present (cycles #28–37), no ATR sweep results logged. Also confirmed
+ATR multiplier is NOT a named constant in backtester.py — it is hardcoded at 1.5x via `PF_ATR_STOP=True`
+comment on line 79 and hardcoded literal on line 1149. If the quant-analyst ran the sweep, results
+were not logged to agent_quant_log.md. If the sweep requires parameterizing the 1.5x literal first,
+that is a coordinator-gated backtester.py change (strategy parameter). Surfacing to coordinator
+for follow-up decision on whether to open S-010 (ATR mult sweep, requires first parameterizing
+the hardcoded 1.5x literal in backtester.py as `SWING_STOP_ATR_MULT`).
+
+**S-008 / S-009 status:** Still BLOCKED (signal_below_threshold exit not in backtester.py —
+structural precondition unmet; requires coordinator-gated C-task for agent_codebase to build
+daily-score re-evaluation infrastructure before these can proceed).
+
+No code changes this session.
+
+_Run 30 complete._
+
+
+---
+
+## GeoMonitor service automation (2026-06-14, off-peak)
+
+**Task:** Register geo_monitor.py as a persistent, auto-restarting Windows service.
+
+**Approach that worked: Windows Scheduled Task (NSSM fallback).**
+NSSM service install (`nssm.exe install BattureBot-GeoMonitor`) was attempted
+first, mirroring the BattureBot-Main pattern (python.exe + script, AppExit
+Default Restart, AUTO_START, LocalSystem). It **hung on a UAC elevation prompt** —
+this shell is non-elevated (`net session` -> Access denied) and SCM
+CreateService requires admin. Killed the hung install; no orphan service left.
+
+Per the task's documented fallback, registered a **user-level scheduled task**
+instead (no admin required):
+- Definition: `tools/BattureBot-GeoMonitor.xml` (UTF-16, RunLevel LeastPrivilege)
+- Trigger: LogonTrigger for DESKTOP\kewjr (persists across reboots once logged in)
+- `AllowStartOnDemand=true` -> runnable via `schtasks /run /tn BattureBot-GeoMonitor`
+- `ExecutionTimeLimit=PT0S` (no 72h kill — required for a forever-loop monitor)
+- `RestartOnFailure` interval PT1M, count 999 (auto-restart on crash — the
+  scheduled-task equivalent of NSSM `AppExit Default Restart`)
+- `MultipleInstancesPolicy=IgnoreNew` (no double-launch)
+- Action: `python.exe geo_monitor.py`, WorkingDirectory = BattureBot
+
+**Bug found + fixed during verification (encoding — self-apply lane, not
+config.py/order path):** geo_monitor.py crash-looped with `UnicodeEncodeError`
+(exit 1) on the first material post. The alert emoji and the smart-quotes/
+em-dashes in Bluesky posts could not be encoded by Windows' default cp1252
+codec used by the log FileHandler, the stdout StreamHandler, and the alerts.log
+write. Fix: force UTF-8 on sys.stdout/stderr (guarded reconfigure),
+`FileHandler(LOG_FILE, encoding="utf-8")`, and `open(ALERTS_LOG, "a",
+encoding="utf-8")`. Without this the "service" would have died every time a
+real geopolitical post arrived.
+
+**Verified live:**
+- Task `Status: Running`; live python process confirmed (alive 14s+).
+- geo_monitor.log shows clean startup + material-post detection, no traceback.
+- logs/alerts.log receiving `GEO_ALERT` lines (Hormuz/Iran MoU posts) — the
+  bot's existing alert watcher path.
+- Cursor advanced (logs/geo_monitor_cursor.txt), so restarts resume cleanly.
+
+**Follow-up (surfaced, not blocking):** the task uses a LogonTrigger, so it only
+runs while DESKTOP\kewjr is logged in — unlike BattureBot-Main which runs as
+LocalSystem AUTO_START even when logged out. To get logged-out persistence the
+service must be installed via NSSM from an elevated context (one-time admin
+action). Coordinator can decide whether logged-out coverage is needed for the
+geo monitor.
+
+_GeoMonitor automation complete._
