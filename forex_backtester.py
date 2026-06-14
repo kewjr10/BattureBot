@@ -372,10 +372,32 @@ def prepare_gold(raw: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame]:
 
     weekly = _resample_weekly(raw)
 
-    # Forward-fill weekly trend onto daily index (each day inherits last week's trend)
-    wt = weekly[["weekly_trend"]]
-    daily = daily.join(wt, how="left")
-    daily["weekly_trend"] = daily["weekly_trend"].ffill().fillna("NEUTRAL")
+    # Map each daily bar to the most recent COMPLETED week's trend.
+    #
+    # N-036b: the old exact-label join (`daily.join(weekly[["weekly_trend"]])`)
+    # silently collapsed weekly_trend to all-NEUTRAL on real OANDA data. OANDA
+    # daily candles are stamped at the 21:00–22:00 UTC session boundary and the
+    # trading week is Sun–Thu (no Friday bar), so the W-FRI resample labels
+    # (midnight, Friday) never coincide with any daily index timestamp — the
+    # left-join produced an all-NaN column and ffill had nothing to propagate.
+    # Every signal was then rejected as "trend not aligned" at the live gate
+    # (forex_bot.py:705-710), which is why lastTransactionID was stuck at 18.
+    # An anchor swap (W-FRI→W-SUN/W) does NOT fix this: the 22:00-vs-midnight
+    # time-of-day mismatch defeats exact-label matching for any anchor.
+    #
+    # merge_asof(direction="backward") aligns by timestamp order rather than
+    # exact label, so it is robust to both the missing-Friday-bar and the
+    # time-of-day offset. It is lookahead-safe: each weekly bin is right-edge
+    # labelled, so the in-progress week's label (a future Friday) sorts AFTER
+    # the bar and the bar inherits the prior completed week's trend.
+    daily = daily.sort_index()
+    daily = pd.merge_asof(
+        daily,
+        weekly[["weekly_trend"]].sort_index(),
+        left_index=True, right_index=True,
+        direction="backward",
+    )
+    daily["weekly_trend"] = daily["weekly_trend"].fillna("NEUTRAL")
 
     return daily, weekly
 
