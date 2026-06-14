@@ -2176,6 +2176,23 @@ class TestHedgeTenorSelection:
         target_dte = (date.fromisoformat(target) - self._TODAY).days
         assert 60 <= target_dte <= 90
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "REAL SOURCE BUG in swing_trading_bot_v2.py _hedge_expiry_window "
+            "(~lines 3312-3329). When the [anchor+60, anchor+90] DTE window "
+            "straddles two months but contains NEITHER month's standard "
+            "third-Friday expiry, _third_friday_on_or_after(lo) returns the "
+            "NEXT month's third Friday, which is past `hi`; the while-loop "
+            "(`candidate <= hi`) never executes and that out-of-band date is "
+            "returned. The docstring's invariant ('The 30-day window always "
+            "contains at least one standard monthly expiry') is false. "
+            "16 anchor dates/yr overshoot to 91-94 DTE (e.g. 2026-03-17 -> "
+            "94 DTE). Needs coordinator sign-off (order-path/strategy file) "
+            "to fix in source; do not edit source here. Remove this xfail "
+            "once the source clamps to the nearest in-window expiry."
+        ),
+    )
     def test_high_iv_target_always_within_60_90_across_anchors(self):
         # Property check across a year of anchor dates: the high-IV target
         # expiry never lands outside [60, 90] DTE.

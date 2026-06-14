@@ -26,8 +26,13 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import macro_sentinel as ms
-import futures_layer as fl
+# Load the real modules from disk — in the full suite test_batturebot.py parks
+# MagicMock stubs at sys.modules['macro_sentinel'] and ['futures_layer'], which
+# would otherwise make ms._compute_risk_score / fl.FuturesLayer the stubs.
+from _real_modules import load_real  # noqa: E402
+
+ms = load_real("macro_sentinel")
+fl = load_real("futures_layer")
 
 
 # ──────────────────────────────────────────────────────────────────

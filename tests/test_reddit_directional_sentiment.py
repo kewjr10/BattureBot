@@ -16,7 +16,12 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-import macro_sentinel as ms  # noqa: E402
+# Load real macro_sentinel from disk — test_batturebot.py parks a MagicMock stub
+# at sys.modules['macro_sentinel'] during collection, which would otherwise be
+# returned by a plain ``import macro_sentinel``.
+from _real_modules import load_real  # noqa: E402
+
+ms = load_real("macro_sentinel")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

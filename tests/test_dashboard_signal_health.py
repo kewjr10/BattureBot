@@ -46,7 +46,7 @@ def test_status_from_age():
 
 def test_fresh_stale_and_missing(data_dir):
     _touch(data_dir / "adsb_cache.json", age_seconds=60)               # fresh
-    _touch(data_dir / "ais_cache.json", age_seconds=3 * 3600)          # >2h stale
+    _touch(data_dir / "ais_cache.json", age_seconds=7 * 3600)          # >6h (AIS threshold) -> stale
     # eia_cache.json intentionally absent -> error
     health = fdd.build_signal_health({"configured": False})
     assert health["ADSB"] == "ok"
