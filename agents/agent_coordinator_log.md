@@ -99,6 +99,51 @@ Bot state: restored 2 live equity position(s): LLY, XOVR
 
 ---
 
+## 2026-06-14 — Pass 36 — Coordinator Survey (no deployments)
+
+**Date:** 2026-06-14  **Session type:** Coordinator survey + FOMC week monitoring
+
+### Agent log review
+
+| Agent | Last entry | Status |
+|---|---|---|
+| agent_swing | 2026-06-10 run 27 | CLOSED — all SWING params exhausted |
+| agent_hold | 2026-06-12 | CLOSED — all HOLD + graduated-trail params exhausted |
+| agent_macro | 2026-06-13 night | GREEN — MAC-E014 PENDING_REVIEW (new); MAC-E011+E012 deployed |
+| agent_edgar | 2026-05-28 | STANDBY — EFTS 500 overnight (transient) |
+| agent_codebase | 2026-06-10 | ACTIVE — C-048/049/050/051/052 queued |
+| agent_moonshot | 2026-06-12 | BLOCKED — M-003 pending C-050 fix |
+| agent_wheel | 2026-06-12 | CLOSED — W-001 REJECTED; C-050 unblocks W-002+ |
+| agent_night | 2026-06-10 | COMPLETE — N-026 H1 pipeline built |
+
+**No READY_FOR_REVIEW entries.** No deployments this session.
+
+### Smoke test
+
+```
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+Equity: $92,416.37
+Bot state: restored 5 live equity position(s): BAC, JPM, LLY, SBUX, SPXS
+```
+
+### Key observations
+
+1. **FOMC June 16-17.** MAC-E011 active. 75% sizing Monday, 50% Tuesday, no new before 2:30 PM Wednesday; 50% after. Gold/WMT/COST carve-out.
+
+2. **MAC-E014 (Unhedged Portfolio Warning Gate) deferred.** Conditions are resolving (VIX 17.68, Iran deal in-writing). Agent_macro should re-evaluate post-FOMC to assess if standing gate has recurring value, then formally elevate to READY_FOR_REVIEW.
+
+3. **LLY at-risk.** Stop $1,105 vs ~$1,133 last close. Only $28 cushion. Trust systematic stop — no manual override.
+
+4. **SPXS discrepancy.** trade_log shows SPXS exited via stop_4pct (−$192.80) on 06-11, but smoke test shows SPXS restored in swing book. Verify against Alpaca at Monday open — phantom vs. re-entry TBD.
+
+5. **kpler_blog DARK (C-051).** Signal dark 3+ days during peak Hormuz/oil news cycle. Agent_codebase should prioritize C-051 before Monday open.
+
+6. **Break-even fix.** Commits 53f646d + ccbf610 may not be loaded in running instance. Verify bot restarted post-commit before Monday market open.
+
+### No change deployed this session. One variable at a time rule maintained.
+
+---
 
 ---
 
@@ -152,3 +197,27 @@ Bot state: restored 5 live equity position(s): BAC, JPM, LLY, SBUX, SPXS
 **1. Phantom baseline in N-033 mandate (data integrity).** N-033 was dispatched as a pre-approved deploy with baseline OOS Sharpe **3.586** and gate **3.765**. The source-of-truth forex backtester produces OOS Sharpe **0.907** (reproduced fresh; matches committed `forex_backtest_results.txt` and the FOREX-G002 code comment; consistent with N-026's 0.36 portfolio Sharpe). **3.586 appears nowhere in the backtester.** Any forex deploy mandate anchored to 3.586 is unreachable by construction — please correct the queued forex baselines (N-033, and check N-034 macro_risk calibration which was queued alongside it). N-033 itself: TESTED_REJECTED (bypass moves Sharpe 0.907 -> 0.583), no deploy, committed default-off (e5378c9).
 
 **2. LIVE-PATH RISK (needs sign-off).** While measuring N-033 I found a latent NaN-signal bug: `generate_signals` emits `np.nan` for no-signal bars, and an `if sig is None` guard does not catch NaN -> a `direction=nan` position SL/TP can never close (unbounded, account blow-up). I fixed it in the **backtester** (self-apply lane, e5378c9). The live `forex_bot._gate` (forex_bot.py ~707-715) uses the SAME `sig == "LONG"/"SHORT"` gate structure — **if the live `sig` can ever be NaN, the live bot has the same blow-up path.** This is a live order path, so it needs coordinator sign-off before I touch it. Recommend: confirm how live `sig` is produced and, if it can be NaN, authorize the same `sig in (LONG, SHORT)` guard in `_gate`.
+
+
+---
+
+## [N-036b] 2026-06-14 — COORDINATOR ISSUE #6 RESOLVED: forex weekly_trend NEUTRAL bug fixed
+
+**Status: FIXED & committed (4c982ae). Self-applied per relaxed sign-off.**
+
+Root cause confirmed: forex_backtester.prepare_gold resampled OANDA daily bars with resample("W-FRI") then did an exact-date join onto the daily index. OANDA daily candles close at the 21:00-22:00 UTC boundary -> index is Sun-Thu with NO Friday bar and a 22:00 time-of-day -> Friday-midnight weekly labels never matched any daily timestamp -> all-NaN -> ffill never seeded -> weekly_trend=NEUTRAL for every bar -> every trend-aligned signal rejected at forex_bot.py:705-710.
+
+KEY FINDING: the suggested anchor swap (W-FRI -> W-SUN / W) does NOT fix it. Verified empirically: 0.00 non-NEUTRAL for EVERY anchor, because the 22:00-vs-midnight time-of-day mismatch defeats exact-label matching regardless of weekday. 
+
+Fix: replaced the exact-label join+ffill with pd.merge_asof(daily, weekly[[weekly_trend]], direction=backward). Aligns by timestamp ORDER (robust to both missing-Friday-bar and 22:00 offset); lookahead-safe (right-edge labels -> in-progress week sorts after the bar -> bar inherits the prior completed week).
+
+Verification:
+- Live end-to-end on REAL OANDA candles: EUR_USD/GBP_USD/USD_JPY now populate weekly_trend (USD_JPY last bar d=UP/w=UP -> LONG passes gate).
+- ZERO backtest regression: byte-identical weekly_trend (0/1622 rows differ) on midnight-aligned yfinance gold; merge_asof == old join when Friday bars exist.
+- tests/test_forex_h1_pipeline.py: 3 passed, 4 skipped (pre-existing skips).
+- NOTE: current OOS Sharpe ~0.19 vs the old 0.907 is pure data-range drift (refreshed yfinance through 2026), NOT this change.
+
+DEPLOY PENDING (coordinator decision): BattureBot-Forex service is RUNNING with the OLD code (loaded prepare_gold at startup) and currently holds an open USD_JPY SHORT (50u) + 2 pending bracket orders (lastTransactionID=20). Restarting to deploy the fix would recycle a live order-path service mid-bracket -> NOT self-applied. Recommend a controlled restart when flat, mindful of the shared .restart_requested poison-pill race across the 3 NSSM services.
+
+## ISSUE #7 STILL OPEN: account is FX-majors-only
+Re-confirmed live via /v3/accounts/{id}/instruments: account 101-001-22818763-001 has exactly 68 instruments, ALL type=CURRENCY (zero METAL/CFD). XAU_USD/XAG_USD 404 NOT_TRADEABLE. config.OANDA_ACCOUNT_ID is the only account on the token. Metals enablement requires a practice account in an OANDA division that offers metals/CFDs (US division never will) + matching API token in config.py, verified by re-running the instruments probe before repointing. Until then XAU/XAG remain filter-only. The weekly_trend fix unblocks the 7 FX majors regardless.
