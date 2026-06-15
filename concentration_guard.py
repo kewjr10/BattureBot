@@ -36,6 +36,21 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+
+def _today_et() -> date:
+    """Today's date in US/Eastern (the schedule the guard runs on).
+
+    Falls back to the host-local date if the timezone helper is unavailable.
+    A naive ``date.today()`` can be off by a day near midnight on a non-ET host,
+    which shifts catalyst day-counts and the threshold window.
+    """
+    try:
+        from batture_time import now_et
+        return now_et().date()
+    except Exception:
+        return date.today()
+
+
 # ── Paths ─────────────────────────────────────────────────────────────────────
 _HERE           = os.path.dirname(os.path.abspath(__file__))
 EQUITY_LOG_PATH = os.path.join(_HERE, "data", "equity_log.csv")
@@ -145,10 +160,22 @@ def get_upcoming_catalysts(symbol: str, days_out: int = CATALYST_WINDOW_TRADING_
     business-day math so a Friday today with a Wednesday earnings call shows
     days_away=3, not 5.
     """
-    today = date.today()
-    out: list[dict] = []
+    return _collect_catalysts(symbol, days_out)[0]
 
-    # ── FOMC ────────────────────────────────────────────────────────────────
+
+def _collect_catalysts(symbol: str, days_out: int) -> tuple[list[dict], bool]:
+    """Implementation behind ``get_upcoming_catalysts``.
+
+    Returns ``(catalysts, earnings_lookup_ok)``. ``earnings_lookup_ok`` is False
+    when the yfinance earnings lookup raised/was unavailable — the caller can
+    then fail SAFE (tight threshold) instead of fail-open, because "no catalyst
+    found" and "couldn't check for a catalyst" are very different risk states.
+    """
+    today = _today_et()
+    out: list[dict] = []
+    earnings_ok = True
+
+    # ── FOMC (hardcoded, always available) ──────────────────────────────────
     for d in FOMC_DATES:
         days = _trading_days_between(today, d)
         if 0 < days <= days_out or (d == today):
@@ -160,15 +187,17 @@ def get_upcoming_catalysts(symbol: str, days_out: int = CATALYST_WINDOW_TRADING_
 
     # ── Earnings via yfinance ───────────────────────────────────────────────
     # Lazy import — yfinance is already a project dependency but failure here
-    # must never block the guard. Earnings absence is itself a valid result.
+    # must never block the guard. A failure flips earnings_ok to False so the
+    # caller can apply the conservative threshold.
     try:
         import yfinance as yf
         ticker = yf.Ticker(symbol)
-        cal = None
         try:
             cal = ticker.calendar
         except Exception as e:
             logger.debug(f"concentration_guard: ticker.calendar failed for {symbol}: {e}")
+            earnings_ok = False
+            cal = None
         earnings_dates = _extract_earnings_dates(cal)
         for ed in earnings_dates:
             days = _trading_days_between(today, ed)
@@ -180,10 +209,12 @@ def get_upcoming_catalysts(symbol: str, days_out: int = CATALYST_WINDOW_TRADING_
                 })
     except ImportError:
         logger.debug("concentration_guard: yfinance unavailable — skipping earnings check")
+        earnings_ok = False
     except Exception as e:
         logger.debug(f"concentration_guard: earnings lookup failed for {symbol}: {e}")
+        earnings_ok = False
 
-    return out
+    return out, earnings_ok
 
 
 def _extract_earnings_dates(cal) -> list[date]:
@@ -268,14 +299,26 @@ def check_concentration(symbol: str, notional: float, equity: float) -> dict:
             "catalyst_nearby": False,
             "catalyst_detail": "",
             "hedge_required":  False,
+            "data_gap":        False,
             "reason":          "equity_unknown — guard inactive",
         }
 
     pct = float(abs(notional)) / float(equity)
 
-    catalysts = get_upcoming_catalysts(symbol, days_out=CATALYST_WINDOW_TRADING_DAYS)
+    catalysts, earnings_ok = _collect_catalysts(symbol, days_out=CATALYST_WINDOW_TRADING_DAYS)
     catalyst_nearby = bool(catalysts)
-    threshold = THRESHOLD_NEAR_CATALYST if catalyst_nearby else THRESHOLD_DEFAULT
+    # Fail SAFE on a data gap: if the earnings lookup failed and no other
+    # catalyst is known, use the tighter threshold rather than fail-open to the
+    # looser default — a possibly-pre-earnings concentrated position must not
+    # pass the guard just because we couldn't check. (Only matters in the
+    # 10%–20% band; below 10% / above 20% the outcome is unchanged.)
+    data_gap = (not earnings_ok) and (not catalyst_nearby)
+    if catalyst_nearby:
+        threshold = THRESHOLD_NEAR_CATALYST
+    elif data_gap:
+        threshold = THRESHOLD_NEAR_CATALYST
+    else:
+        threshold = THRESHOLD_DEFAULT
 
     if catalysts:
         nearest = min(catalysts, key=lambda c: c["days_away"])
@@ -283,6 +326,8 @@ def check_concentration(symbol: str, notional: float, equity: float) -> dict:
             f"{nearest['type']} {nearest['date'].isoformat()} "
             f"({nearest['days_away']} trading days)"
         )
+    elif data_gap:
+        catalyst_detail = "earnings lookup unavailable — conservative threshold"
     else:
         catalyst_detail = ""
 
@@ -308,6 +353,7 @@ def check_concentration(symbol: str, notional: float, equity: float) -> dict:
         "catalyst_nearby": catalyst_nearby,
         "catalyst_detail": catalyst_detail,
         "hedge_required":  hedge_required,
+        "data_gap":        data_gap,
         "reason":          reason,
     }
 

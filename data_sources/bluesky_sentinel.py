@@ -66,7 +66,27 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CACHE_PATH = os.path.join(_REPO_ROOT, "data", "bluesky_geosignal_cache.json")
+_ALERTS_LOG = os.path.join(_REPO_ROOT, "logs", "alerts.log")
 _CACHE_TTL_SECONDS = 900  # 15 minutes
+
+
+def _write_stale_alert(reason: str) -> None:
+    """Append a SIGNAL_SOURCE_STALE WARNING to logs/alerts.log.
+
+    A dark source must be observable within one scan cycle (CLAUDE.md standing
+    rule). Without this, a total outage with a cold/missing cache returns an
+    empty signal list that downstream cannot distinguish from a genuinely quiet
+    night — a silent blind spot.
+    """
+    try:
+        os.makedirs(os.path.dirname(_ALERTS_LOG), exist_ok=True)
+        ts = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+        with open(_ALERTS_LOG, "a", encoding="utf-8") as fh:
+            fh.write(
+                f"{ts} [WARNING] SIGNAL_SOURCE_STALE: bluesky_sentinel ({reason})\n"
+            )
+    except OSError:
+        pass
 
 _BASE_URL = "https://api.bsky.app/xrpc"
 _USER_AGENT = "BattureBot/1.0 (+overnight-macro)"
@@ -344,6 +364,13 @@ def fetch_bluesky_geosignals(max_posts: int = 200) -> List[Dict]:
                 "bluesky_sentinel: all queries empty - returning %d stale signals",
                 len(stale),
             )
+        else:
+            # Cold/missing cache: surface the dark source instead of returning an
+            # empty list that reads downstream as "no geopolitical signals".
+            logger.error(
+                "bluesky_sentinel: all queries empty and no cache - source is dark"
+            )
+            _write_stale_alert("all queries returned empty and no cache available")
         return stale
 
     items = [_extract(p) for p in raw_by_uri.values()]
