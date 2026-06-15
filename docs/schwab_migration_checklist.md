@@ -1,7 +1,7 @@
 # Schwab Live Migration Checklist
 
-**Status:** PENDING_REVIEW — planning document only. No code changes have been made.
-**Author:** code session (documentation task), 2026-05-31.
+**Status:** IN_PROGRESS — broker abstraction complete, awaiting paper validation.
+**Author:** code session (documentation task), 2026-05-31. Updated 2026-06-15.
 **Owner:** coordinator (sign-off required on every config/live-order change per CLAUDE.md hard rules).
 
 ## Purpose & framing
@@ -15,7 +15,67 @@ The target account is **5% of the paper account's size**, so every position is *
 
 **This migration is gated** on several weeks of clean paper execution (see §5). Do **not** flip any switch in §1 until §5 passes.
 
-> ⚠️ **The single largest blocker (see §2): `SchwabBroker` is missing ~10 methods the live bot calls every cycle.** In its current state, setting `BROKER_MODE="LIVE"` would crash with `AttributeError` on the first bracket entry. The migration is **not** a config flip — it requires building out `SchwabBroker` first.
+> ✅ **2026-06-15 UPDATE:** `SchwabBroker` now has full method parity with `AlpacaBroker` — all equity order types (bracket, OCO, stop, limit, trailing stop), options (chains lookup + order placement), futures (market/limit/stop/bracket), and the `wait_for_qty_available` poll. The original §2.1 blocker (missing ~10 methods) is **RESOLVED**. Remaining blockers: sizing at $5K (§3), fill confirmation (§4), and the testing gate (§5).
+
+---
+
+## Schwab API Reference (researched 2026-06-15)
+
+### Authentication — OAuth 2.0
+- **Developer Portal:** https://developer.schwab.com — register app, get Client ID + Secret
+- **Flow:** Authorization Code Grant → access token (30-min TTL) + refresh token (7-day TTL)
+- **Auto-refresh:** `schwab_auth.py` handles token refresh transparently; bot only calls `get_access_token()`
+- **7-day re-auth:** If the bot is offline >7 days, run `python schwab_auth.py` manually to re-authenticate via browser
+- **Credentials:** Basic Auth header (base64 `client_id:client_secret`) on token endpoint
+
+### Endpoints
+- **Trader API:** `https://api.schwabapi.com/trader/v1` (accounts, orders, positions)
+- **Market Data:** `https://api.schwabapi.com/marketdata/v1` (quotes, chains, price history)
+- **Streaming:** WebSocket via schwab-py `StreamClient` (Level 1/2 quotes, OHLCV charts, account activity)
+
+### Rate Limits
+- **120 requests/minute** (2/sec) across all REST endpoints. HTTP 429 on exceed.
+- **Streaming:** No documented rate limit on WebSocket — subscribe once, data flows continuously
+- **Bot impact:** Current 5-min scan cycle makes ~15-20 calls/cycle — well within limits. Add 1s backoff on 429.
+
+### Order Types Supported
+| Order Type | Schwab Name | Supported |
+|------------|-------------|-----------|
+| Market | `MARKET` | ✅ |
+| Limit | `LIMIT` | ✅ |
+| Stop | `STOP` | ✅ |
+| Stop-Limit | `STOP_LIMIT` | ✅ |
+| Trailing Stop | `TRAILING_STOP` | ✅ (percent or dollar offset) |
+| Trailing Stop-Limit | `TRAILING_STOP_LIMIT` | ✅ |
+| Market-on-Close | `MARKET_ON_CLOSE` | ✅ |
+| Bracket (TRIGGER+OCO) | `orderStrategyType: TRIGGER` + child `OCO` | ✅ |
+| OCO | `orderStrategyType: OCO` | ✅ |
+
+### Futures Trading
+- **API support:** Same REST endpoint, `assetType: "FUTURE"` in `orderLegCollection`
+- **Symbol format:** Slash-prefixed with month code + 2-digit year: `/GCQ26`, `/ESU26`, `/CLN26`, `/6JU26`, `/6SU26`
+- **Month codes:** F=Jan G=Feb H=Mar J=Apr K=May M=Jun N=Jul Q=Aug U=Sep V=Oct X=Nov Z=Dec
+- **Streaming:** Level 1 futures quotes + minute OHLCV charts via WebSocket
+- **Price history:** NOT available for futures via REST (equities/ETFs only). Use streaming for real-time.
+- **Prerequisite:** Separate futures trading application on the Schwab account (distinct from equities approval)
+- **Margin note at $5K:** Full-size /GC (~$11K), /CL (~$8K), /ES (~$15K) exceed entire account. Use micros: /MGC (~$1.1K), /MES (~$1.5K), /MNQ (~$1.7K)
+
+### Streaming Quotes (WebSocket)
+- **Library:** `schwab-py` `StreamClient` wraps the WebSocket API
+- **Data types:** Level 1 quotes (equities, options, futures, forex), Level 2 order book (NYSE, NASDAQ, options), OHLCV charts (equity + futures minute bars), account activity (fills, updates)
+- **Connection:** Authenticate via `StreamClient.login()`, register handlers, subscribe per-symbol
+- **Current bot status:** NOT using streaming — polling only. Streaming is a future optimization for real-time trailing stops.
+
+### Paper Trading
+- **Schwab has no paper REST API.** The `SCHWAB_PAPER_ACCOUNT_HASH` config routes to a thinkorswim paperMoney account, but API behavior is identical to live (same endpoints, same fills).
+- **Testing strategy:** Use thinkorswim paperMoney for UI-level order verification; use Alpaca paper for automated paper execution; use Schwab paper hash for API integration testing.
+
+### Pricing
+| Product | Cost |
+|---------|------|
+| Equities | $0 commission |
+| Options | $0.65/contract |
+| Futures | $2.25/contract |
 
 ---
 
@@ -58,55 +118,71 @@ These are **not** controlled by `BROKER_MODE` and must be audited:
 
 ## Section 2 — Broker implementation (`broker.py`, `options_broker.py`)
 
-### 2.1 `SchwabBroker` is missing the order-management surface the live bot depends on — **CRITICAL**
+### 2.1 `SchwabBroker` method parity — ✅ RESOLVED (2026-06-15)
 
-`SchwabBroker` (`broker.py:406–541`) currently implements only:
+`SchwabBroker` (`broker.py`) now implements the full broker interface:
 
-- `place_order` (market/simple equity)
-- `get_positions`
-- `get_account`
-- `cancel_all`
+| Method | Status | Notes |
+|--------|--------|-------|
+| `place_order` (market) | ✅ Implemented | |
+| `place_bracket_order` (TRIGGER+OCO) | ✅ Implemented | Entry + child OCO (stop + TP) |
+| `place_limit_order` | ✅ Implemented | |
+| `place_stop_order` | ✅ Implemented | |
+| `place_trailing_stop_order` | ✅ NEW | Percent or dollar offset |
+| `submit_oco_order` | ✅ NEW | Returns `{id, stop_leg_id, limit_id, status}` |
+| `submit_stop_order` | ✅ Implemented | Alias for `place_stop_order` |
+| `cancel_order` / `cancel_order_by_id` | ✅ Implemented | |
+| `cancel_all` | ✅ Implemented | Iterates open orders (no Schwab bulk cancel) |
+| `get_account` | ✅ Implemented | Returns `{equity, cash, buying_power}` |
+| `get_positions` | ✅ Implemented | Normalised `{symbol, qty, side, unrealized_pl, avg_entry_price, asset_type}` |
+| `get_open_orders` | ✅ Implemented | |
+| `get_filled_orders` | ✅ Implemented | Last 7 days |
+| `wait_for_qty_available` | ✅ NEW | Polls open orders for symbol (Schwab has no qty_available field) |
+| `close_position` | ✅ Implemented | |
+| `get_quote` / `get_quotes` | ✅ Implemented | |
+| `get_candles` | ✅ Implemented | |
+| `get_option_contracts` | ✅ NEW | Via Schwab `/chains` endpoint |
+| `submit_options_order` | ✅ NEW | BUY_TO_OPEN/SELL_TO_CLOSE mapping |
+| `place_futures_order` | ✅ NEW | Market/limit/stop/stop-limit |
+| `place_futures_bracket_order` | ✅ NEW | TRIGGER + child OCO for futures |
 
-But the live bot (`swing_trading_bot_v2.py`) calls these methods **directly on `self.broker`** every cycle. They exist on `AlpacaBroker` and **do not exist on `SchwabBroker`**:
+**Return-shape contract:** every method returns the **same dict keys** `AlpacaBroker` returns. The bot reads these keys positionally.
 
-| Method called by bot | Call sites (swing_trading_bot_v2.py) | Purpose |
-|----------------------|--------------------------------------|---------|
-| `place_bracket_order` | 2393 | **Primary SWING entry** (entry + stop + TP). Without it, no SWING entry can be placed. |
-| `submit_oco_order` | 3158 | Attach stop + take-profit to an existing position (the held-qty-safe path). |
-| `submit_stop_order` | 4155 | Re-place / trail a protective stop. |
-| `cancel_order_by_id` | 2521, 3146, 3480, 3820, 4152 | Cancel a specific order before re-placing a stop/TP. |
-| `wait_for_qty_available` | 3155, 3829 | Poll until a cancel clears the qty reservation before re-submitting. |
-| `get_open_orders` | 2955, 4706 | Reconcile live stops/TPs against tracked state. |
-| `get_filled_orders` | 2832 | Detect fills for logging/position sync. |
-| `get_option_contracts` | 4589 | Resolve a real tradable OCC contract (MOONSHOT/hedge). |
-| `submit_options_order` | 4368, 4622 | Place/sweep option orders (incl. the $0.01 worthless-option sweep). |
-| `place_bracket_order_simple` | `forex_layer.py:193` | FUTURES/FOREX ETF-proxy entry. |
+**Remaining validation needed:**
+- [ ] Test all new methods against Schwab paperMoney via thinkorswim
+- [ ] Verify OCO child-order ID extraction (Schwab returns parent ID; child leg IDs may need a follow-up GET)
+- [ ] Verify options OCC symbol format compatibility between Alpaca format and Schwab format
+- [ ] Verify `get_option_contracts` chain parsing handles all expiry date formats Schwab returns
 
-**Impact:** With today's code, `BROKER_MODE="LIVE"` will raise `AttributeError: 'SchwabBroker' object has no attribute 'place_bracket_order'` the first time a SWING signal fires. **The bot cannot run live as written.**
+### 2.2 Futures support (GC, CL, ES, 6J, 6S) — ✅ STUBS BUILT (2026-06-15)
 
-**Work required (build out `SchwabBroker` to method-parity with `AlpacaBroker`):**
+**`SchwabBroker` now has `place_futures_order` and `place_futures_bracket_order`** with proper `assetType: "FUTURE"` legs and `FUTURES_MULTIPLIERS` reference table. The `futures_layer.py` ETF-proxy path remains the primary live path at $5K; real futures orders route through the new methods when the account is futures-enabled and equity supports the margin.
 
-1. **`place_bracket_order`** — Schwab models this as a `TRIGGER` parent (LIMIT/MARKET entry) with `childOrderStrategies` for the stop and take-profit legs. A reference implementation already exists at `SchwabAPI.place_bracket_order` (`swing_trading_bot_v2.py:1199–1281`) — it builds the correct Schwab JSON (entry + STOP child + two LIMIT children for the split exit). **Decide:** port/adapt that JSON into `SchwabBroker`, or have `SchwabBroker.place_bracket_order` delegate to a shared helper. Note its docstring says "Remove the early return below to enable live trading" but the shown body actually POSTs — **verify whether `SchwabAPI.place_bracket_order` is live, simulated, or dead** before reusing it. Return shape must match `AlpacaBroker` (`{id, status, filled_qty, filled_avg_price}`).
-2. **`submit_stop_order`** — single STOP order, `assetType: EQUITY`, `GOOD_TILL_CANCEL`.
-3. **`submit_oco_order`** — Schwab `OCO` order strategy (`orderStrategyType: OCO`) wrapping a STOP and a LIMIT leg on the same qty. Must return `{id, status, stop_leg_id, limit_id}` like Alpaca so the caller can track the stop leg.
-4. **`place_limit_order`** — single LIMIT.
-5. **`cancel_order_by_id`** — `DELETE /accounts/{id}/orders/{orderId}` (the `SchwabAPI.cancel_order` at `:1283` is a template).
-6. **`get_open_orders` / `get_filled_orders`** — `GET /accounts/{id}/orders?status=...`; **map Schwab order/status vocabulary to the Alpaca-shaped dicts the bot expects** (the bot keys off `o["id"]`, `o["status"]`, `o["symbol"]`, `o["type"]`). This mapping is where silent breakage hides — write it carefully and test the reconciliation loop.
-7. **`wait_for_qty_available`** — Schwab order cancels are also async; port the poll loop (Alpaca version at `broker.py:309`). Confirm Schwab exposes an equivalent "available vs total" quantity on the position; if not, poll open-orders for the symbol instead.
-8. **Options methods (`get_option_contracts`, `submit_options_order`)** — see §2.3.
+**Schwab futures API findings (2026-06-15 research):**
+- Same REST endpoint as equities (`/trader/v1/accounts/{hash}/orders`), different `assetType: "FUTURE"`
+- Symbol format: slash-prefix + root + month code + 2-digit year (e.g. `/GCQ26`, `/MESU26`, `/6JU26`)
+- Streaming Level 1 quotes + minute OHLCV charts available via WebSocket for futures
+- **No REST price history** for futures (equities/ETFs only) — must use streaming or external data for intraday
+- Futures trading requires a **separate account application** from equities
+- Schwab pricing: **$2.25/contract** for futures
 
-**Return-shape contract:** every method must return the **same dict keys** `AlpacaBroker` returns, because the bot reads those keys positionally. Treat the `AlpacaBroker` signatures as the interface spec.
+**Margin reality at $5K:**
 
-### 2.2 Futures support (GC, CL, ES, 6J, 6S) — net-new build
+| Contract | Multiplier | Approx. Margin | Viable at $5K? |
+|----------|-----------|----------------|----------------|
+| /GC (gold) | 100 | ~$11,000 | ❌ |
+| /CL (crude) | 1,000 | ~$8,000 | ❌ |
+| /ES (S&P E-mini) | 50 | ~$15,000 | ❌ |
+| /6J (yen) | 12.5M | ~$3,500 | ⚠️ marginal |
+| /6S (Swiss franc) | 125K | ~$3,200 | ⚠️ marginal |
+| /MGC (micro gold) | 10 | ~$1,100 | ✅ |
+| /MES (micro S&P) | 5 | ~$1,500 | ✅ |
+| /MNQ (micro Nasdaq) | 2 | ~$1,700 | ✅ |
+| /MCL (micro crude) | 100 | ~$800 | ✅ |
 
-**Today there is no real futures execution.** `futures_layer.py` trades **leveraged-ETF proxies** (`SSO, SPXS, TQQQ, SQQQ, GLD, USO, TLT` — `futures_layer.py:31–39`) via `broker.place_order`. The file's own header (`futures_layer.py:4–7`) documents the upgrade path: *"When `BROKER_MODE == "LIVE"` and Schwab futures API is confirmed, replace ETF orders with /MES and /MNQ contract orders via thinkorswim API. Account must have futures trading enabled (separate application from Schwab)."*
+**Recommendation:** Keep the ETF-proxy layer (`SSO/USO/GLD/...`) as the live futures expression at $5K. Gate real futures behind a later, larger account. When the account grows, the `place_futures_order` path is ready — just wire `futures_layer.py` to call it instead of `broker.place_order` for ETF proxies.
 
-To trade real futures (GC gold, CL crude, ES e-mini S&P, 6J yen, 6S franc):
-
-1. **Account entitlement** — Schwab futures trading is a **separate application** from the equities account (thinkorswim / Schwab Futures). Confirm approval **before** writing any futures order code. Without it, all futures orders reject.
-2. **API/contract layer** — Schwab futures route through the **thinkorswim API**, which is a different surface from the `trader/v1` equities REST API `SchwabBroker` uses today. A new `SchwabFuturesBroker` (or a futures path on `SchwabBroker`) is required: symbol/root mapping (`/GC`, `/CL`, `/ES`, `/6J`, `/6S`), contract month selection (front-month roll logic), tick size, and multiplier handling.
-3. **Margin & sizing reality at $5K (see §3/§4)** — **full-size GC/CL/ES margins exceed the entire $5K account.** Realistically only **micro** contracts fit (`MGC` micro gold ≈ $1.1K margin, `MES` micro S&P ≈ $1.2–1.5K, `MNQ` ≈ $1.7K). `6J`/`6S` are already-modest FX futures but still consume meaningful margin. **Recommendation:** keep the ETF-proxy layer (`SSO/USO/GLD/...`) as the live futures expression at $5K, and gate real futures behind a later, larger account. Document this as an explicit deferral, not a silent gap.
-4. **Geopolitical-shock expression** — today a geopolitical/safe-haven shock routes to the **`GLD` ETF** (`futures_layer.py:134–141`, gold on ≥2 geo events). Once real futures exist, the same signal could route to `GC`/`MGC` (gold) or `CL` (crude) directly. This is the "GC/CL/6J/6S instead of crypto proxy" upgrade — **note Alpaca paper has no futures at all**, so this capability is unlocked by Schwab, not migrated.
+**Geopolitical-shock expression** — today a geo/safe-haven shock routes to `GLD` ETF. Once real futures are live, the same signal routes to `/GC`/`/MGC` directly. This capability is **unlocked by Schwab** (Alpaca has no futures at all).
 
 ### 2.3 The `live_mode_blocked` guard in `options_broker.py`
 
@@ -121,12 +197,13 @@ So **as soon as `BROKER_MODE="LIVE"`, every protective-put hedge silently return
 
 Compounding this, `_get_trading_client()` (`options_broker.py:28–36`) uses `paper=(BROKER_MODE != "LIVE")` — in LIVE it tries to reach **Alpaca's live options endpoint with the Alpaca keys**, i.e. it would attempt to trade options at **Alpaca, not Schwab**. That is almost certainly not intended for a Schwab migration.
 
-**Decision required (coordinator):** pick one —
+**2026-06-15 UPDATE:** Option (A) is now **partially implemented** — `SchwabBroker` has both `get_option_contracts` (via `/chains` endpoint) and `submit_options_order` (with proper BUY_TO_OPEN/SELL_TO_CLOSE mapping). The `hasattr` guards in the bot will now find these methods and attempt to use them.
 
-- **(A) Build Schwab options execution.** Add `get_option_contracts` + `submit_options_order` to `SchwabBroker` (Schwab options order: `assetType: OPTION`, OCC symbol), and rewrite `place_protective_put` to route through `SchwabBroker` instead of `AlpacaOptionsBroker` when `BROKER_MODE="LIVE"`. Remove/replace the `live_mode_blocked` guard. This is the only way protective puts and MOONSHOT calls work live. **Verify Schwab options-trading entitlement** (a separate approval tier, like futures).
-- **(B) Keep options paper-only, equities live.** Leave the guard, but then MOONSHOT, the WHEEL, and protective-put hedging are **disabled live**. Acceptable as a phase-1 (equities-only) migration — but it must be a **conscious** scope cut, documented, with the SWING hedge logic adjusted so it doesn't assume a hedge was placed.
-
-**Until (A) is built, treat live options as non-functional.** The bot's option call sites (`submit_options_order` at 4368/4622, `get_option_contracts` at 4589) will `AttributeError` on `SchwabBroker` exactly like §2.1 — so even the worthless-option sweep and MOONSHOT entries are blocked live today.
+**Remaining work (coordinator decision still required):**
+- [ ] Remove the `live_mode_blocked` guard in `options_broker.py:316-322` (or route hedge logic through `SchwabBroker` instead of `AlpacaOptionsBroker` when BROKER_MODE=LIVE)
+- [ ] Verify Schwab options-trading entitlement is approved on the account
+- [ ] Verify OCC symbol format compatibility (Schwab chain returns its own format; confirm it matches what `submit_options_order` expects)
+- [ ] Test the worthless-option sweep ($0.01 close) actually works on Schwab
 
 ---
 
@@ -258,9 +335,10 @@ Do this **outside market hours** (after close / before open), with the bot **sto
 
 ## Quick reference — blocking items before go-live
 
-1. **`SchwabBroker` method parity** (§2.1) — ~10 missing methods; bot crashes live without them. *Largest blocker.*
-2. **Options decision** (§2.3) — `live_mode_blocked` guard + Alpaca-live routing; build Schwab options or scope to equities-only.
-3. **Sizing at $5K** (§3) — re-sync live equity; fix `concentration_guard` $100K fallback; fix round-to-100 skip path; revisit option premium cap.
-4. **Two-gate config** (§1) — both `BROKER_MODE` **and** `TRADING_MODE` = `"LIVE"`; set `EXPECTED_ACCOUNT_SUFFIX`.
-5. **Fill confirmation** (§4) — `place_order` must read real fills, not assume `filled @ 0.0`.
-6. **Futures** (§2.2) — defer real futures at $5K; keep ETF proxies; entitlement is a separate application.
+1. ~~**`SchwabBroker` method parity** (§2.1)~~ — ✅ RESOLVED 2026-06-15. Full method parity including OCO, options, futures, trailing stop.
+2. **Options routing decision** (§2.3) — `live_mode_blocked` guard in `options_broker.py` still blocks hedging in LIVE mode; needs coordinator decision to remove guard and route through `SchwabBroker`. *Partially unblocked — methods exist, guard remains.*
+3. **Sizing at $5K** (§3) — re-sync live equity; fix `concentration_guard` $100K fallback; fix round-to-100 skip path; revisit option premium cap. *Unchanged.*
+4. **Two-gate config** (§1) — both `BROKER_MODE` **and** `TRADING_MODE` = `"LIVE"`; set `EXPECTED_ACCOUNT_SUFFIX`. *Unchanged.*
+5. **Fill confirmation** (§4) — `place_order` returns `status: pending` / `filled_avg_price: 0.0`; must poll for real fill before trusting P&L. *Unchanged.*
+6. ~~**Futures** (§2.2)~~ — ✅ Stubs built 2026-06-15. Defer real futures at $5K; keep ETF proxies; entitlement is a separate application.
+7. **Testing gate** (§5) — ≥3 clean paper weeks + all §5.3 tests must pass. *Unchanged — this is the hard gate.*

@@ -33,6 +33,52 @@ def _raise_alpaca(resp: requests.Response, action: str) -> None:
     )
 
 
+_RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
+_RETRY_MAX_ATTEMPTS = 3
+_RETRY_BASE_DELAY = 1.0
+
+
+def _alpaca_request(method: str, url: str, headers: dict,
+                    action: str = "", **kwargs) -> requests.Response:
+    """HTTP request with exponential backoff on transient failures (429/5xx)."""
+    for attempt in range(1, _RETRY_MAX_ATTEMPTS + 1):
+        try:
+            resp = requests.request(method, url, headers=headers, **kwargs)
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            if attempt == _RETRY_MAX_ATTEMPTS:
+                raise
+            delay = _RETRY_BASE_DELAY * (2 ** (attempt - 1))
+            logger.warning(
+                f"Alpaca {action} attempt {attempt}/{_RETRY_MAX_ATTEMPTS} "
+                f"connection error: {exc} — retrying in {delay:.1f}s"
+            )
+            time.sleep(delay)
+            continue
+
+        if resp.status_code not in _RETRY_STATUS_CODES:
+            return resp
+
+        if attempt == _RETRY_MAX_ATTEMPTS:
+            return resp
+
+        retry_after = resp.headers.get("Retry-After")
+        if retry_after:
+            try:
+                delay = min(float(retry_after), 10.0)
+            except ValueError:
+                delay = _RETRY_BASE_DELAY * (2 ** (attempt - 1))
+        else:
+            delay = _RETRY_BASE_DELAY * (2 ** (attempt - 1))
+
+        logger.warning(
+            f"Alpaca {action} attempt {attempt}/{_RETRY_MAX_ATTEMPTS} "
+            f"returned {resp.status_code} — retrying in {delay:.1f}s"
+        )
+        time.sleep(delay)
+
+    return resp
+
+
 # ── Mode constants ────────────────────────────────────────────────────────────
 class BrokerMode:
     BACKTEST     = "BACKTEST"
@@ -94,6 +140,11 @@ class AlpacaBroker:
             "APCA-API-SECRET-KEY": getattr(config, "ALPACA_SECRET_KEY", ""),
             "Content-Type":        "application/json",
         }
+        self._CACHE_TTL = 30.0
+        self._positions_cache = None
+        self._positions_cache_ts = 0.0
+        self._account_cache = None
+        self._account_cache_ts = 0.0
         self.connected = False
         self.equity = 0.0          # Set on successful connect; 0 means not yet synced
         try:
@@ -104,19 +155,21 @@ class AlpacaBroker:
         except Exception as e:
             logger.warning(f"Alpaca connectivity check failed (check credentials): {e}")
 
-    def place_order(self, symbol: str, qty: int, side: str, order_type: str = "market") -> dict:
+    def place_order(self, symbol: str, qty: int, side: str,
+                    order_type: str = "market",
+                    time_in_force: str = "gtc") -> dict:
         payload = {
             "symbol":        symbol,
             "qty":           str(qty),
             "side":          side.lower(),
             "type":          order_type.lower(),
-            "time_in_force": "gtc",
+            "time_in_force": time_in_force.lower(),
         }
-        resp = requests.post(
-            f"{self.BASE_URL}/v2/orders",
+        resp = _alpaca_request(
+            "POST", f"{self.BASE_URL}/v2/orders",
             headers=self._headers,
-            json=payload,
-            timeout=10,
+            action=f"submit order {symbol} {order_type}",
+            json=payload, timeout=10,
         )
         _raise_alpaca(resp, f"submit order {payload.get('symbol')} {payload.get('type')}")
         data = resp.json()
@@ -139,11 +192,11 @@ class AlpacaBroker:
             "take_profit":   {"limit_price": str(round(take_profit_price, 2))},
             "stop_loss":     {"stop_price":  str(round(stop_price, 2))},
         }
-        resp = requests.post(
-            f"{self.BASE_URL}/v2/orders",
+        resp = _alpaca_request(
+            "POST", f"{self.BASE_URL}/v2/orders",
             headers=self._headers,
-            json=payload,
-            timeout=10,
+            action=f"place_bracket_order {symbol}",
+            json=payload, timeout=10,
         )
         _raise_alpaca(resp, f"place_bracket_order {symbol}")
         data = resp.json()
@@ -161,9 +214,10 @@ class AlpacaBroker:
     def get_filled_orders(self) -> list:
         """Return recently filled orders from Alpaca (up to 50)."""
         try:
-            resp = requests.get(
-                f"{self.BASE_URL}/v2/orders",
+            resp = _alpaca_request(
+                "GET", f"{self.BASE_URL}/v2/orders",
                 headers=self._headers,
+                action="get_filled_orders",
                 params={"status": "filled", "limit": 50},
                 timeout=10,
             )
@@ -175,9 +229,10 @@ class AlpacaBroker:
 
     def get_open_orders(self) -> list:
         """Return currently open orders from Alpaca (up to 500)."""
-        resp = requests.get(
-            f"{self.BASE_URL}/v2/orders",
+        resp = _alpaca_request(
+            "GET", f"{self.BASE_URL}/v2/orders",
             headers=self._headers,
+            action="get_open_orders",
             params={"status": "open", "limit": 500},
             timeout=10,
         )
@@ -194,11 +249,11 @@ class AlpacaBroker:
             "limit_price":   str(round(limit_price, 2)),
             "time_in_force": time_in_force.lower(),
         }
-        resp = requests.post(
-            f"{self.BASE_URL}/v2/orders",
+        resp = _alpaca_request(
+            "POST", f"{self.BASE_URL}/v2/orders",
             headers=self._headers,
-            json=payload,
-            timeout=10,
+            action=f"place_limit_order {symbol}",
+            json=payload, timeout=10,
         )
         _raise_alpaca(resp, f"submit order {payload.get('symbol')} {payload.get('type')}")
         data = resp.json()
@@ -210,31 +265,56 @@ class AlpacaBroker:
         }
 
     def get_positions(self) -> list:
-        resp = requests.get(
-            f"{self.BASE_URL}/v2/positions",
+        now = time.monotonic()
+        if (self._positions_cache is not None
+                and now - self._positions_cache_ts < self._CACHE_TTL):
+            return self._positions_cache
+        resp = _alpaca_request(
+            "GET", f"{self.BASE_URL}/v2/positions",
             headers=self._headers,
+            action="get_positions",
             timeout=10,
         )
         resp.raise_for_status()
-        return resp.json()
+        result = resp.json()
+        self._positions_cache = result
+        self._positions_cache_ts = now
+        return result
+
+    def invalidate_position_cache(self) -> None:
+        """Force next get_positions() to hit the API (after order placement)."""
+        self._positions_cache = None
 
     def get_account(self) -> dict:
-        resp = requests.get(
-            f"{self.BASE_URL}/v2/account",
+        now = time.monotonic()
+        if (self._account_cache is not None
+                and now - self._account_cache_ts < self._CACHE_TTL):
+            return self._account_cache
+        resp = _alpaca_request(
+            "GET", f"{self.BASE_URL}/v2/account",
             headers=self._headers,
+            action="get_account",
             timeout=10,
         )
         resp.raise_for_status()
         data = resp.json()
-        return {
+        result = {
             "equity":       float(data.get("equity", 0.0)),
             "buying_power": float(data.get("buying_power", 0.0)),
         }
+        self._account_cache = result
+        self._account_cache_ts = now
+        return result
+
+    def invalidate_account_cache(self) -> None:
+        """Force next get_account() to hit the API (after order placement)."""
+        self._account_cache = None
 
     def cancel_all(self):
-        resp = requests.delete(
-            f"{self.BASE_URL}/v2/orders",
+        resp = _alpaca_request(
+            "DELETE", f"{self.BASE_URL}/v2/orders",
             headers=self._headers,
+            action="cancel_all",
             timeout=10,
         )
         if resp.status_code not in (200, 207):
@@ -243,9 +323,10 @@ class AlpacaBroker:
             logger.info("Alpaca: all open orders cancelled.")
 
     def cancel_order_by_id(self, order_id: str) -> None:
-        resp = requests.delete(
-            f"{self.BASE_URL}/v2/orders/{order_id}",
+        resp = _alpaca_request(
+            "DELETE", f"{self.BASE_URL}/v2/orders/{order_id}",
             headers=self._headers,
+            action=f"cancel_order {order_id[:8]}",
             timeout=10,
         )
         if resp.status_code not in (200, 204):
@@ -261,11 +342,11 @@ class AlpacaBroker:
             "stop_price":    str(round(stop_price, 2)),
             "time_in_force": time_in_force.lower(),
         }
-        resp = requests.post(
-            f"{self.BASE_URL}/v2/orders",
+        resp = _alpaca_request(
+            "POST", f"{self.BASE_URL}/v2/orders",
             headers=self._headers,
-            json=payload,
-            timeout=10,
+            action=f"submit_stop_order {symbol}",
+            json=payload, timeout=10,
         )
         _raise_alpaca(resp, f"submit_stop_order {symbol}")
         data = resp.json()
@@ -294,11 +375,11 @@ class AlpacaBroker:
             "take_profit":   {"limit_price": str(round(limit_price, 2))},
             "stop_loss":     {"stop_price":  str(round(stop_price, 2))},
         }
-        resp = requests.post(
-            f"{self.BASE_URL}/v2/orders",
+        resp = _alpaca_request(
+            "POST", f"{self.BASE_URL}/v2/orders",
             headers=self._headers,
-            json=payload,
-            timeout=10,
+            action=f"submit_oco_order {symbol}",
+            json=payload, timeout=10,
         )
         _raise_alpaca(resp, f"submit_oco_order {symbol}")
         data = resp.json()
@@ -904,6 +985,321 @@ class SchwabBroker:
         df = pd.DataFrame(candles)
         df["time"] = pd.to_datetime(df["datetime"], unit="ms", utc=True)
         return df[["time", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
+
+    # ── OCO / trailing / qty-available ─────────────────────────────────────
+
+    def submit_oco_order(self, symbol: str, qty: int, side: str,
+                         stop_price: float, limit_price: float,
+                         time_in_force: str = "gtc") -> dict:
+        """
+        Submit an OCO (one-cancels-other) order: a stop-loss leg and a
+        take-profit (limit) leg that share the position's qty reservation.
+
+        Returns: {id, status, stop_leg_id, limit_id} — compatible with
+        AlpacaBroker.submit_oco_order.
+        """
+        instruction = "SELL" if side.lower() in ("sell", "short") else "BUY"
+        sl_leg = {
+            "orderStrategyType": "SINGLE",
+            "orderType":         "STOP",
+            "session":           "NORMAL",
+            "duration":          "GOOD_TILL_CANCEL",
+            "stopPrice":         round(float(stop_price), 2),
+            "orderLegCollection": [self._equity_leg(symbol, qty, instruction)],
+        }
+        tp_leg = {
+            "orderStrategyType": "SINGLE",
+            "orderType":         "LIMIT",
+            "session":           "NORMAL",
+            "duration":          "GOOD_TILL_CANCEL",
+            "price":             round(float(limit_price), 2),
+            "orderLegCollection": [self._equity_leg(symbol, qty, instruction)],
+        }
+        body = {
+            "orderStrategyType":    "OCO",
+            "childOrderStrategies": [sl_leg, tp_leg],
+        }
+        resp = requests.post(
+            f"{self.TRADER_URL}/accounts/{self._account_hash}/orders",
+            headers=self._get_headers(),
+            json=body,
+            timeout=10,
+        )
+        self._raise_schwab(resp, f"submit_oco_order {symbol}")
+        parent_id = self._extract_order_id(resp)
+        logger.info(
+            f"Schwab OCO: {side.upper()} {qty} {symbol} "
+            f"stop={stop_price} tp={limit_price} -> {parent_id}"
+        )
+        return {
+            "id":          parent_id,
+            "limit_id":    parent_id,
+            "stop_leg_id": parent_id,
+            "status":      "pending",
+        }
+
+    def place_trailing_stop_order(self, symbol: str, qty: int, side: str,
+                                  trail_offset: float,
+                                  trail_type: str = "percent") -> dict:
+        """
+        Trailing-stop order.  Schwab supports both dollar and percentage offsets.
+
+        Args:
+            trail_offset: The offset value (e.g. 2.0 for 2% or $2).
+            trail_type:   'percent' or 'dollar'.
+        """
+        instruction = "SELL" if side.lower() in ("sell", "short") else "BUY"
+        body = {
+            "orderType":          "TRAILING_STOP",
+            "session":            "NORMAL",
+            "duration":           "GOOD_TILL_CANCEL",
+            "orderStrategyType":  "SINGLE",
+            "orderLegCollection": [self._equity_leg(symbol, qty, instruction)],
+            "stopPriceLinkBasis": "MARK",
+            "stopPriceLinkType":  "PERCENT" if trail_type == "percent" else "VALUE",
+            "stopPriceOffset":    round(float(trail_offset), 2),
+        }
+        result = self._submit_order(body)
+        logger.info(
+            f"Schwab trailing stop: {side.upper()} {qty} {symbol} "
+            f"trail={trail_offset} ({trail_type}) -> {result['id']}"
+        )
+        return result
+
+    def wait_for_qty_available(self, symbol: str, max_wait: float = 5.0,
+                               poll_interval: float = 0.4) -> bool:
+        """
+        Poll until the symbol has no working orders holding its qty.
+        Schwab has no 'qty_available' field, so we poll open orders for the
+        symbol instead.  Returns True once clear, False on timeout.
+        """
+        deadline = time.monotonic() + max_wait
+        while time.monotonic() < deadline:
+            try:
+                orders = self.get_open_orders()
+                blocking = [
+                    o for o in orders
+                    if any(
+                        leg.get("instrument", {}).get("symbol") == symbol
+                        for leg in o.get("orderLegCollection", [])
+                    )
+                ]
+                if not blocking:
+                    return True
+            except Exception:
+                pass
+            time.sleep(poll_interval)
+        return False
+
+    # ── Options ──────────────────────────────────────────────────────────────
+
+    def get_option_contracts(self, underlying: str, option_type: str,
+                             min_strike: float, max_strike: float,
+                             min_expiry: str, max_expiry: str,
+                             limit: int = 100) -> list:
+        """
+        Look up tradable option contracts via Schwab's chains endpoint.
+        Returns a list of dicts compatible with AlpacaBroker.get_option_contracts.
+
+        Each dict: {symbol (OCC), underlying_symbol, type, strike_price,
+                     expiration_date, status}
+        """
+        params = {
+            "symbol":      underlying,
+            "contractType": option_type.upper(),  # CALL | PUT
+            "strike":       f"{min_strike}",
+            "strikeCount":  50,
+            "range":        "ALL",
+            "fromDate":     min_expiry,
+            "toDate":       max_expiry,
+        }
+        resp = requests.get(
+            f"{self.MARKETDATA_URL}/chains",
+            headers=self._get_headers(),
+            params=params,
+            timeout=15,
+        )
+        self._raise_schwab(resp, f"get_option_contracts {underlying}")
+
+        contracts = []
+        data = resp.json()
+        map_key = "putExpDateMap" if option_type.upper() == "PUT" else "callExpDateMap"
+        exp_map = data.get(map_key, {})
+
+        for exp_date_str, strikes in exp_map.items():
+            for strike_str, chain_list in strikes.items():
+                for c in chain_list:
+                    strike_val = float(c.get("strikePrice", 0))
+                    if strike_val < min_strike or strike_val > max_strike:
+                        continue
+                    contracts.append({
+                        "symbol":            c.get("symbol", ""),
+                        "underlying_symbol": underlying,
+                        "type":              option_type.lower(),
+                        "strike_price":      strike_val,
+                        "expiration_date":   c.get("expirationDate", ""),
+                        "status":            "active",
+                        "bid":               float(c.get("bid", 0)),
+                        "ask":               float(c.get("ask", 0)),
+                        "last":              float(c.get("last", 0)),
+                        "open_interest":     int(c.get("openInterest", 0)),
+                    })
+                    if len(contracts) >= limit:
+                        return contracts
+        return contracts
+
+    def submit_options_order(self, occ_symbol: str, qty: int, side: str,
+                             order_type: str = "market",
+                             time_in_force: str = "day",
+                             limit_price: Optional[float] = None) -> dict:
+        """
+        Submit an options order via Schwab.
+        occ_symbol: standard OCC symbol (e.g. 'AAPL  260717P00200000')
+        side: 'buy' → BUY_TO_OPEN, 'sell' → SELL_TO_CLOSE
+        """
+        _side_map = {
+            "buy":            "BUY_TO_OPEN",
+            "buy_to_open":    "BUY_TO_OPEN",
+            "buy_to_close":   "BUY_TO_CLOSE",
+            "sell":           "SELL_TO_CLOSE",
+            "sell_to_close":  "SELL_TO_CLOSE",
+            "sell_to_open":   "SELL_TO_OPEN",
+        }
+        instruction = _side_map.get(side.lower(), side.upper())
+        _type_map = {"market": "MARKET", "limit": "LIMIT"}
+        schwab_type = _type_map.get(order_type.lower(), order_type.upper())
+        _tif_map = {"day": "DAY", "gtc": "GOOD_TILL_CANCEL"}
+        duration = _tif_map.get(time_in_force.lower(), time_in_force.upper())
+
+        body = {
+            "orderType":          schwab_type,
+            "session":            "NORMAL",
+            "duration":           duration,
+            "orderStrategyType":  "SINGLE",
+            "orderLegCollection": [{
+                "instruction": instruction,
+                "quantity":    qty,
+                "instrument":  {
+                    "symbol":    occ_symbol.strip(),
+                    "assetType": "OPTION",
+                },
+            }],
+        }
+        if schwab_type == "LIMIT":
+            if limit_price is None:
+                raise ValueError("limit_price required for limit option orders")
+            body["price"] = round(float(limit_price), 2)
+
+        result = self._submit_order(body)
+        logger.info(
+            f"Schwab option: {instruction} {qty} {occ_symbol} ({order_type}) -> {result['id']}"
+        )
+        return result
+
+    # ── Futures ──────────────────────────────────────────────────────────────
+
+    # Schwab futures symbol format: same slash-prefixed roots used in
+    # thinkorswim (e.g. /GCQ26, /ESU26, /CLN26, /6JU26, /6SU26).
+    # Month codes: F=Jan G=Feb H=Mar J=Apr K=May M=Jun
+    #              N=Jul Q=Aug U=Sep V=Oct X=Nov Z=Dec
+    # assetType = "FUTURE" in the orderLegCollection.
+
+    FUTURES_MULTIPLIERS = {
+        "/GC": 100,    "/MGC": 10,     # gold
+        "/CL": 1000,   "/MCL": 100,    # crude oil
+        "/ES": 50,     "/MES": 5,      # S&P 500 E-mini / micro
+        "/NQ": 20,     "/MNQ": 2,      # Nasdaq E-mini / micro
+        "/6J": 12_500_000,              # Japanese yen
+        "/6S": 125_000,                 # Swiss franc
+    }
+
+    @staticmethod
+    def _futures_leg(symbol: str, qty: int, instruction: str) -> dict:
+        """Build a single orderLegCollection entry for a futures order."""
+        return {
+            "instruction": instruction.upper(),
+            "quantity":    qty,
+            "instrument":  {"symbol": symbol, "assetType": "FUTURE"},
+        }
+
+    def place_futures_order(self, symbol: str, qty: int, side: str,
+                            order_type: str = "market",
+                            limit_price: Optional[float] = None,
+                            stop_price: Optional[float] = None) -> dict:
+        """
+        Place a futures order.  symbol must be the full Schwab futures symbol
+        including month/year (e.g. '/GCQ26', '/MESU26').
+
+        The Schwab account must have futures trading enabled (separate
+        application from equities).
+        """
+        instruction = "BUY" if side.lower() in ("buy", "long") else "SELL"
+        _type_map = {"market": "MARKET", "limit": "LIMIT", "stop": "STOP",
+                     "stop_limit": "STOP_LIMIT"}
+        schwab_type = _type_map.get(order_type.lower(), order_type.upper())
+
+        body = {
+            "orderType":          schwab_type,
+            "session":            "NORMAL",
+            "duration":           "DAY",
+            "orderStrategyType":  "SINGLE",
+            "orderLegCollection": [self._futures_leg(symbol, qty, instruction)],
+        }
+        if schwab_type in ("LIMIT", "STOP_LIMIT") and limit_price is not None:
+            body["price"] = round(float(limit_price), 2)
+        if schwab_type in ("STOP", "STOP_LIMIT") and stop_price is not None:
+            body["stopPrice"] = round(float(stop_price), 2)
+
+        result = self._submit_order(body)
+        logger.info(
+            f"Schwab futures: {side.upper()} {qty} {symbol} ({order_type}) -> {result['id']}"
+        )
+        return result
+
+    def place_futures_bracket_order(self, symbol: str, qty: int, side: str,
+                                    stop_loss: float,
+                                    take_profit: float) -> dict:
+        """
+        TRIGGER + OCO bracket for a futures position.
+        Same structure as the equity bracket but with assetType FUTURE.
+        """
+        is_long     = side.lower() in ("buy", "long")
+        entry_instr = "BUY"  if is_long else "SELL"
+        exit_instr  = "SELL" if is_long else "BUY"
+
+        sl_leg = {
+            "orderStrategyType":  "SINGLE",
+            "orderType":          "STOP",
+            "session":            "NORMAL",
+            "duration":           "GOOD_TILL_CANCEL",
+            "stopPrice":          round(float(stop_loss), 2),
+            "orderLegCollection": [self._futures_leg(symbol, qty, exit_instr)],
+        }
+        tp_leg = {
+            "orderStrategyType":  "SINGLE",
+            "orderType":          "LIMIT",
+            "session":            "NORMAL",
+            "duration":           "GOOD_TILL_CANCEL",
+            "price":              round(float(take_profit), 2),
+            "orderLegCollection": [self._futures_leg(symbol, qty, exit_instr)],
+        }
+        body = {
+            "orderStrategyType":  "TRIGGER",
+            "session":            "NORMAL",
+            "duration":           "DAY",
+            "orderType":          "MARKET",
+            "orderLegCollection": [self._futures_leg(symbol, qty, entry_instr)],
+            "childOrderStrategies": [{
+                "orderStrategyType":    "OCO",
+                "childOrderStrategies": [sl_leg, tp_leg],
+            }],
+        }
+        result = self._submit_order(body)
+        logger.info(
+            f"Schwab futures bracket: {side.upper()} {qty} {symbol} "
+            f"stop={stop_loss} tp={take_profit} -> {result['id']}"
+        )
+        return result
 
     # ── AlpacaBroker-compatible aliases ───────────────────────────────────────
     # swing_trading_bot_v2.py guards these with hasattr() before calling, so
