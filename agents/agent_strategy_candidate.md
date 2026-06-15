@@ -177,3 +177,43 @@ python _wf_verify.py    # C1 diagnostics: forex split, per-year, portfolio Sharp
 ```
 Harness validated to reproduce official `run_walkforward_comparison` reference
 points exactly (A0=0.64, vol_filter=False=1.86).
+
+---
+
+## 8. ADDENDUM — proper portfolio Sharpe implemented (2026-06-15 cycle 6)
+
+The §5 recommendation was executed: `portfolio_curve_metrics()` now computes a
+TRUE daily mark-to-market portfolio equity-curve Sharpe (backtester.py; TDD'd in
+`tests/test_portfolio_sharpe.py`). `_simulate_one` now emits `daily_equity`
+(whole-account MTM) and `swing_value` (exact SWING-sleeve realized+unrealized).
+Re-ran C1 vs prod (`_wf_portfolio.py`, OOS 2014-2026):
+
+| Config        | trade-lvl | SWING-sleeve | full-account | acct CAGR | n   |
+|---------------|-----------|--------------|--------------|-----------|-----|
+| A0 baseline   | 0.64      | 0.67         | 0.72         | 10.3%     | 164 |
+| TRUE prod     | 0.66      | 0.58         | 0.43         | 5.9%      | 373 |
+| **C1**        | 2.13      | **2.38**     | **0.29**     | **2.0%**  | 154 |
+
+**Two claims in §0/§5 are now CORRECTED:**
+
+1. **The official metric is NOT "~2x biased low."** The proper SWING-sleeve
+   portfolio Sharpe (2.38) ≈ the trade-level Sharpe (2.13). The §5 per-year-avg
+   ~4.3 and portfolio-attribution ~4.37 figures were ARTIFACTS of within-year
+   averaging / uniform-spread smoothing, not the true curve. C1 IS a strong SWING
+   *sleeve* (2.38 vs 0.67 baseline) — but it does NOT secretly clear 3.0. The §0
+   sentence "Under a correct portfolio equity-curve metric, C1 already clears 3.0"
+   is **RETRACTED**.
+
+2. **On the honest full-ACCOUNT curve, C1 scores 0.29 — WORSE than baseline (0.72)
+   — and account CAGR collapses 10.3% → 2.0%.** C1 maximizes *Sharpe* by banking
+   small consistent gains (staged +6% partial → trail to BE, 90% WR) — i.e. it
+   minimizes variance — but at a large cost to **compounding**. For a terminal-
+   wealth objective this is a poor trade: A0 (low sleeve Sharpe 0.67) compounds the
+   account 5× faster than C1. The account is also HOLD/MOON-dominated, so the real
+   lever for *account* Sharpe is those layers, not SWING.
+
+**Net:** C1 remains the best SWING config *if the objective is sleeve risk-adjusted
+return*. If the objective is account CAGR / terminal wealth, C1 is a regression and
+the choice should be revisited (Sharpe-vs-CAGR is a real objective decision for the
+coordinator). The live-wiring gating in §6 stands; this addendum only corrects the
+metric narrative, not the deploy checklist.

@@ -778,6 +778,17 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
     atr_stop        = flags.get("atr_stop",        False)
     graduated_trail = flags.get("graduated_trail", False)
     score_sizing    = flags.get("score_sizing",    False)
+    forex_own_regime = flags.get("forex_own_regime", False)  # N-037: forex entries run
+                                                             # independent of SPY-bull gate
+    fx_tp_scale     = flags.get("fx_tp_scale", 1.0)          # N-037: scale 6/12% TP for FX
+                                                             # (FX swings are ~1/4 equity size)
+    # N-038 (P5): regime-adaptive SWING sizing — scale base lot by target/realized
+    # SPY vol (VIX proxy). Lower vol → larger lot, higher vol → smaller. Off by default.
+    vol_target_sizing = flags.get("vol_target_sizing", False)
+    vol_target        = flags.get("vol_target", 0.15)        # annualized SPY rvol anchor
+    vol_size_lo       = flags.get("vol_size_lo", 0.5)        # min size multiplier
+    vol_size_hi       = flags.get("vol_size_hi", 1.5)        # max size multiplier
+    spy_rvol_map      = prep.get("spy_rvol_map", {})
     # SWING take-profit levels (fractions of entry). Defaults preserve the
     # live-bot +6% partial / +12% full structure; sweepable for Sharpe research.
     swing_partial_pct = flags.get("swing_partial_pct", 0.06)
@@ -800,6 +811,9 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
     open_trades:     Dict[str, Trade] = {}
     all_trades:      List[Trade]      = []
     equity_curve:    Dict[int, float] = {}
+    daily_equity:    Dict[pd.Timestamp, float] = {}   # true daily mark-to-market portfolio value
+    swing_value:     Dict[pd.Timestamp, float] = {}    # SWING-sleeve realized+unrealized $ value
+    swing_realized_cum = 0.0                           # cumulative realized SWING P&L
     milestones       = {m: None for m in REPORT_MILESTONES}
     milestone_trades = {m: None for m in REPORT_MILESTONES}
     wash_sale_log:   Dict[str, date]  = {}   # sym -> last loss-close date
@@ -840,10 +854,14 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                 else:
                     # Momentum exits matching live bot: +6% partial, +12% full
                     # (replaces BB-touch exits; ADX-break exit removed — we enter ON high ADX)
-                    partial_tp = t.entry_price * ((1 + swing_partial_pct) if t.direction == "BUY"
-                                                  else (1 - swing_partial_pct))
-                    full_tp    = t.entry_price * ((1 + swing_full_pct) if t.direction == "BUY"
-                                                  else (1 - swing_full_pct))
+                    # N-037: forex moves ~1/4 of equity swing size — scale TP for FX.
+                    _tp_scale = fx_tp_scale if t.symbol in FOREX_SYMBOLS else 1.0
+                    _pp = swing_partial_pct * _tp_scale
+                    _fp = swing_full_pct * _tp_scale
+                    partial_tp = t.entry_price * ((1 + _pp) if t.direction == "BUY"
+                                                  else (1 - _pp))
+                    full_tp    = t.entry_price * ((1 + _fp) if t.direction == "BUY"
+                                                  else (1 - _fp))
 
                     if t.direction == "BUY":
                         # 3-bar dead-money exit (no favorable move after 3 bars)
@@ -858,6 +876,7 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                             cal_days    = (dt - t.entry_date).days
                             half_net, half_tax = _apply_tax(half_gross, cal_days)
                             equity += half_net
+                            swing_realized_cum    += half_net   # sleeve-curve: partial now realized
                             t.partial_exited       = True
                             t.partial_pnl_booked   = half_net
                             t.partial_gross_booked = half_gross
@@ -889,6 +908,7 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                             cal_days    = (dt - t.entry_date).days
                             half_net, half_tax = _apply_tax(half_gross, cal_days)
                             equity += half_net
+                            swing_realized_cum    += half_net   # sleeve-curve: partial now realized
                             t.partial_exited       = True
                             t.partial_pnl_booked   = half_net
                             t.partial_gross_booked = half_gross
@@ -977,6 +997,8 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
 
             if closed:
                 equity += t.pnl  # second-half only (partial already credited)
+                if t.layer == "SWING":
+                    swing_realized_cum += t.pnl  # second-half (partial added at booking)
                 # Fold partial exit into trade totals for reporting / profit factor
                 t.pnl        += t.partial_pnl_booked
                 t.pnl_pretax += t.partial_gross_booked
@@ -1122,6 +1144,12 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                 if t.layer in ("HOLD", "MOONSHOT")
             )
             swing_pct_base = 0.15 if hold_moon_alloc < equity * 0.50 else _swing_pct(equity)
+            # N-038 (P5): scale base lot inversely with SPY realized vol (VIX proxy).
+            if vol_target_sizing:
+                _rv = spy_rvol_map.get(ts, vol_target)
+                if _rv and _rv > 0:
+                    _mult = min(vol_size_hi, max(vol_size_lo, vol_target / _rv))
+                    swing_pct_base *= _mult
 
             # Regular SWING
             for sym, direction, lb_entry, ub_entry, conf_score in swing_cal.get(ts, []):
@@ -1203,6 +1231,65 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                 )
                 open_trades[sym] = t; allocated += alloc; swing_open += 1
 
+        # ── Forex SWING entries — own regime (N-037, runs regardless of spy_bull) ─
+        # Forex bypasses SWING_MIN_SCORE (conf_score is equity-confluence, ~0 for
+        # FX); its gate is the pair's own EMA/MACD/ADX trend already in the signal.
+        # Capped separately at FOREX_SWING_MAX, flat-sized, independent of equity
+        # SWING concurrency so the two sleeves don't crowd each other out.
+        if forex_own_regime:
+            forex_open = sum(1 for _t in open_trades.values()
+                             if _t.layer == "SWING" and _t.symbol in FOREX_SYMBOLS)
+            for sym, direction, lb_entry, ub_entry, conf_score in swing_cal.get(ts, []):
+                if forex_open >= FOREX_SWING_MAX:
+                    break
+                if sym not in FOREX_SYMBOLS or sym in open_trades:
+                    continue
+                alloc = equity * 0.15   # flat sizing (matches C1 equity SWING base)
+                if allocated + alloc > equity * MAX_EQUITY_USE:
+                    continue
+                if ts not in ts_idx.get(sym, {}):
+                    continue
+                i = ts_idx[sym][ts]
+                entry = float(tradeable[sym]["Close"].iloc[i])
+                if entry <= 0:
+                    continue
+                stop = (round(lb_entry * (1 - SWING_BAND_STOP), 4) if direction == "BUY"
+                        else round(ub_entry * (1 + SWING_BAND_STOP), 4))
+                t = Trade(
+                    symbol=sym, layer="SWING", direction=direction,
+                    entry_date=dt, entry_price=entry, position_dollar=alloc,
+                    stop_loss=stop, score=conf_score, highest_close=entry,
+                    equity_at_entry=equity,
+                )
+                open_trades[sym] = t; allocated += alloc; forex_open += 1
+
+        # ── Daily mark-to-market portfolio value ───────────────────────────────
+        # equity is realized cash (with WHEEL collateral already reserved out of
+        # it). Add each open position's current unrealized P&L, marked at today's
+        # close, to get the true account equity. WHEEL collateral is added back at
+        # face so the reservation nets out (premium accrual modeled at close).
+        mtm = equity
+        swing_unreal = 0.0
+        for _sym, _t in open_trades.items():
+            if _t.layer == "WHEEL":
+                mtm += _t.position_dollar
+                continue
+            _df = tradeable.get(_sym)
+            _row = ts_idx.get(_sym, {}).get(ts)
+            if _df is None or _row is None:
+                continue  # no bar today → carry at entry (unrealized 0)
+            _cl = float(_df["Close"].iloc[_row])
+            if _t.entry_price > 0:
+                if _t.direction == "BUY":
+                    _unreal = (_cl / _t.entry_price - 1.0) * _t.position_dollar
+                else:
+                    _unreal = (1.0 - _cl / _t.entry_price) * _t.position_dollar
+                mtm += _unreal
+                if _t.layer == "SWING":
+                    swing_unreal += _unreal
+        daily_equity[ts] = mtm
+        swing_value[ts]  = swing_realized_cum + swing_unreal
+
     # ── Close all open positions at end of data ────────────────────────────────
     last_ts = trading_days[-1]
     last_dt = last_ts.date()
@@ -1213,11 +1300,15 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
         div_inc = _compute_dividend_income(t, div_data) if t.layer == "HOLD" else 0.0
         _close_trade(t, last_dt, price, reason, div_inc)
         equity += t.pnl  # second-half only (partial already credited)
+        if t.layer == "SWING":
+            swing_realized_cum += t.pnl
         t.pnl        += t.partial_pnl_booked   # fold partial into trade totals
         t.pnl_pretax += t.partial_gross_booked
         all_trades.append(t)
 
     equity_curve[last_dt.year] = equity
+    daily_equity[last_ts] = equity   # all positions flat → MTM == realized cash
+    swing_value[last_ts]  = swing_realized_cum
     log.info(f"  [${starting_capital:>10,.0f}] Done — {len(all_trades)} trades, final ${equity:,.2f}")
 
     return dict(
@@ -1225,6 +1316,8 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
         all_trades=all_trades,
         final_equity=equity,
         equity_curve=equity_curve,
+        daily_equity=daily_equity,
+        swing_value=swing_value,
         milestones=milestones,
         milestone_trades=milestone_trades,
     )
@@ -1247,6 +1340,11 @@ def _build_swing_calendar(
     # KAIZEN TEST — agent_swing S-007 2026-06-08
     s007_prev_mh_only: bool = False, # S-007: True → replace joint condition with (mh>prev_mh) alone
                                      # (histogram rising regardless of sign/crossover)
+    # N-037 2026-06-15 — forex sleeve own regime gate (overnight P2)
+    forex_own_regime: bool = False,  # True → forex pairs gate on their OWN EMA trend
+                                     # (the pair's bull_ema/bear_ema already in the signal),
+                                     # NOT SPY's is_bull/is_bear. Lets forex signal in any
+                                     # equity regime (and admits forex SHORTs at all).
 ) -> Dict[pd.Timestamp, List[Tuple[str, str, float, float, float]]]:
     """
     SWING entry signals matching swing_trading_bot_v2.py score_trending() logic.
@@ -1342,14 +1440,19 @@ def _build_swing_calendar(
                         if "confluence" in df.columns and np.isfinite(df["confluence"].iloc[i])
                         else 0.0)
             entry_px = float(cl.iloc[i])
+            # N-037: forex with own-regime gate ignores SPY is_bull/is_bear — the
+            # pair's own EMA/MACD/ADX trend (already in buy_sig/sell_sig) is the gate.
+            _fx_own = forex_own_regime and (sym in FOREX_SYMBOLS)
+            _allow_bull = is_bull or _fx_own
+            _allow_bear = is_bear or _fx_own
             # lb_entry = fallback stop (3% below for BUY, 12% below for SELL)
             # ub_entry = fallback target (12% above for BUY, 3% above for SELL)
-            if buy_sig.iloc[i] and is_bull:
+            if buy_sig.iloc[i] and _allow_bull:
                 swing_cal[ts].append((sym, "BUY",
                                       round(entry_px * 0.97, 4),
                                       round(entry_px * 1.12, 4),
                                       conf_val))
-            elif sell_sig.iloc[i] and is_bear:
+            elif sell_sig.iloc[i] and _allow_bear:
                 swing_cal[ts].append((sym, "SELL",
                                       round(entry_px * 0.88, 4),
                                       round(entry_px * 1.03, 4),
@@ -1838,6 +1941,92 @@ def compute_trade_metrics(trades: List[Trade]) -> dict:
         metrics["max_drawdown_pct"] = float(dd.min() * 100) if len(dd) else 0.0
 
     return metrics
+
+
+def portfolio_curve_metrics(
+    daily_equity,
+    since: Optional[date] = None,
+    until: Optional[date] = None,
+) -> dict:
+    """
+    Risk-adjusted metrics from a *portfolio equity curve* — the correct measure
+    for a low-frequency strategy.
+
+    ``compute_trade_metrics`` dumps each trade's whole pct return onto its exit
+    day and zero-fills the full business-day span. A strategy that trades a few
+    times a year therefore has a daily-return series that is mostly zeros with
+    rare large spikes: the std is dominated by the gaps, which understates Sharpe
+    by roughly 2x. This function instead takes a genuine day-by-day equity curve
+    (realized cash + marked-to-market open positions) and computes the annualized
+    Sharpe / max-drawdown / CAGR from its *daily simple returns* — exactly what a
+    real account experiences (holding-period time, concurrency and cash drag all
+    captured natively by the curve).
+
+    Parameters
+    ----------
+    daily_equity : Mapping[date|Timestamp, float] | pd.Series
+        Portfolio value per calendar/trading day.
+    since, until : date, optional
+        Restrict the daily-*return* series to ``since <= day < until`` (the same
+        half-open OOS convention used elsewhere). Drawdown is measured within the
+        window (peak resets at the window start).
+
+    Returns keys: n_days, sharpe, max_drawdown_pct, cagr_pct, ann_return_pct,
+    ann_vol_pct.
+    """
+    EMPTY = {"n_days": 0, "sharpe": 0.0, "max_drawdown_pct": 0.0,
+             "cagr_pct": 0.0, "ann_return_pct": 0.0, "ann_vol_pct": 0.0}
+
+    if isinstance(daily_equity, pd.Series):
+        eq = daily_equity.copy()
+    else:
+        if not daily_equity:
+            return dict(EMPTY)
+        eq = pd.Series(dict(daily_equity))
+    # Normalise the index to Timestamps and sort chronologically.
+    eq.index = pd.to_datetime(eq.index)
+    eq = eq[~eq.index.duplicated(keep="last")].sort_index()
+    eq = eq[(eq > 0) & np.isfinite(eq.values)]
+    if len(eq) < 2:
+        return dict(EMPTY)
+
+    # Daily returns on the full curve, then restrict to the [since, until) window
+    # (slicing returns — not equity — so the first windowed return is measured
+    # against the prior day's equity, never a within-window reset).
+    rets = eq.pct_change().dropna()
+    if since is not None:
+        rets = rets[rets.index >= pd.Timestamp(since)]
+    if until is not None:
+        rets = rets[rets.index < pd.Timestamp(until)]
+    if len(rets) < 2:
+        return dict(EMPTY)
+
+    sd   = rets.std(ddof=1)
+    mean = rets.mean()
+    sharpe = float(mean / sd * np.sqrt(252)) if sd and np.isfinite(sd) and sd > 0 else 0.0
+
+    # Drawdown within the window: rebuild a window-local equity curve from the
+    # windowed returns (starts at 1.0 at the window open).
+    win_eq = (1.0 + rets).cumprod()
+    dd     = win_eq / win_eq.cummax() - 1.0
+    max_dd = float(dd.min() * 100) if len(dd) else 0.0
+
+    # Annualized return / vol and a calendar-time CAGR over the window span.
+    ann_return = float(mean * 252)
+    ann_vol    = float(sd * np.sqrt(252)) if sd and np.isfinite(sd) else 0.0
+    total_growth = float(win_eq.iloc[-1])
+    span_days = (rets.index[-1] - rets.index[0]).days or 1
+    years = span_days / 365.25
+    cagr = (total_growth ** (1.0 / years) - 1.0) if years > 0 and total_growth > 0 else 0.0
+
+    return {
+        "n_days":           int(len(rets)),
+        "sharpe":           sharpe,
+        "max_drawdown_pct": max_dd,
+        "cagr_pct":         float(cagr * 100),
+        "ann_return_pct":   float(ann_return * 100),
+        "ann_vol_pct":      float(ann_vol * 100),
+    }
 
 
 def run_walkforward_comparison() -> None:
