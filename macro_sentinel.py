@@ -40,6 +40,7 @@ from config import (
     UNUSUAL_WHALES_API_KEY,
 )
 from notifier import SlackAlerter
+from data_sources.reddit_circuit_breaker import reddit_cb
 
 logger = logging.getLogger(__name__)
 
@@ -374,6 +375,8 @@ class RedditMonitor:
     """
 
     def get_hot_posts(self, subreddit: str, limit: int = 25) -> List[Dict]:
+        if reddit_cb.is_open():
+            return []
         try:
             resp = requests.get(
                 f"https://www.reddit.com/r/{subreddit}/hot.json",
@@ -381,7 +384,11 @@ class RedditMonitor:
                 params={"limit": limit},
                 timeout=10
             )
+            if resp.status_code == 403:
+                reddit_cb.record_403()
+                return []
             if resp.status_code == 200:
+                reddit_cb.record_success()
                 posts = resp.json()["data"]["children"]
                 return [{
                     "title":       p["data"]["title"],
@@ -2244,7 +2251,15 @@ def _fetch_reddit_trading_directional() -> dict:
     bullish_count = 0
     bearish_count = 0
 
+    if reddit_cb.is_open():
+        return {
+            "posts": [], "bullish_count": 0, "bearish_count": 0,
+            "total": 0, "source": "reddit_public",
+        }
+
     for subreddit, endpoint in _DIRECTIONAL_SUBREDDIT_ENDPOINTS:
+        if reddit_cb.is_open():
+            break
         try:
             resp = requests.get(
                 endpoint,
@@ -2252,9 +2267,13 @@ def _fetch_reddit_trading_directional() -> dict:
                 params={"limit": 50},
                 timeout=10,
             )
+            if resp.status_code == 403:
+                reddit_cb.record_403()
+                continue
             if resp.status_code != 200:
                 logger.warning(f"Reddit public .json {endpoint}: HTTP {resp.status_code}")
                 continue
+            reddit_cb.record_success()
             children = resp.json().get("data", {}).get("children", [])
             for child in children:
                 post, sentiment = _score_reddit_post(child.get("data", {}), subreddit)
@@ -2290,6 +2309,8 @@ def _fetch_user_trading_signals(username: str) -> list:
         where subreddit is "u/{username}". Returns [] on any error / non-200.
     """
     posts_out: list = []
+    if reddit_cb.is_open():
+        return posts_out
     url = f"https://www.reddit.com/user/{username}/submitted.json"
     label = f"u/{username}"
     try:
@@ -2299,6 +2320,11 @@ def _fetch_user_trading_signals(username: str) -> list:
             params={"limit": 25},
             timeout=10,
         )
+        if resp.status_code == 403:
+            reddit_cb.record_403()
+            return posts_out
+        if resp.status_code == 200:
+            reddit_cb.record_success()
         if resp.status_code != 200:
             logger.warning(f"Reddit user feed {label}: HTTP {resp.status_code}")
             return posts_out
@@ -2468,7 +2494,13 @@ def fetch_reddit_conflict_signals() -> list:
     cutoff_ts = (datetime.now(timezone.utc) - timedelta(hours=2)).timestamp()
     flagged: list = []
 
+    if reddit_cb.is_open():
+        _save_cache(CACHE_PATH, flagged)
+        return flagged
+
     for sub_name in _CONFLICT_SUBS:
+        if reddit_cb.is_open():
+            break
         try:
             resp = requests.get(
                 f"https://www.reddit.com/r/{sub_name}/new.json",
@@ -2476,6 +2508,11 @@ def fetch_reddit_conflict_signals() -> list:
                 params={"limit": 50},
                 timeout=10,
             )
+            if resp.status_code == 403:
+                reddit_cb.record_403()
+                continue
+            if resp.status_code == 200:
+                reddit_cb.record_success()
             if resp.status_code != 200:
                 logger.warning(f"Reddit conflict fetch ({sub_name}): HTTP {resp.status_code}")
                 continue

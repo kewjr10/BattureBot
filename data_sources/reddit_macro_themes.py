@@ -60,6 +60,8 @@ from typing import Dict, List, Optional
 
 import requests
 
+from data_sources.reddit_circuit_breaker import reddit_cb
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -208,13 +210,20 @@ def _rate_limit() -> None:
 
 
 def _get(url: str, params: Optional[dict] = None) -> Optional[dict]:
+    if reddit_cb.is_open():
+        return None
     _rate_limit()
     headers = {"User-Agent": _USER_AGENT}
     try:
         resp = requests.get(url, headers=headers, params=params or {}, timeout=_HTTP_TIMEOUT)
+        if resp.status_code == 403:
+            reddit_cb.record_403()
+            return None
         if resp.status_code == 429:
             logger.warning("reddit_macro_themes: rate limited (429) on %s", url)
             return None
+        if resp.status_code == 200:
+            reddit_cb.record_success()
         resp.raise_for_status()
         return resp.json()
     except Exception as exc:

@@ -43,6 +43,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from data_sources.reddit_circuit_breaker import reddit_cb
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -88,10 +90,12 @@ def _fetch_subreddit(sub: str, symbol: str, limit: int = 100) -> List[Dict[str, 
 
     Uses the public /search.json endpoint (no auth).  Returns [] on error.
     """
+    if reddit_cb.is_open():
+        return []
     params = urllib.parse.urlencode({
         "q":       symbol,
         "sort":    "new",
-        "t":       "day",   # last 24 h of indexing; we filter by created_utc ourselves
+        "t":       "day",
         "limit":   limit,
         "type":    "link",
         "restrict_sr": "true",
@@ -101,14 +105,15 @@ def _fetch_subreddit(sub: str, symbol: str, limit: int = 100) -> List[Dict[str, 
     try:
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
             raw = resp.read()
+        reddit_cb.record_success()
         data = json.loads(raw)
         posts = data.get("data", {}).get("children", [])
         return [p.get("data", {}) for p in posts if isinstance(p, dict)]
     except urllib.error.HTTPError as exc:
-        if exc.code == 429:
+        if exc.code == 403:
+            reddit_cb.record_403()
+        elif exc.code == 429:
             logger.warning(f"reddit_scanner: 429 rate-limit on r/{sub}")
-        elif exc.code == 403:
-            logger.warning(f"reddit_scanner: 403 on r/{sub} (sub may be private)")
         else:
             logger.debug(f"reddit_scanner: HTTP {exc.code} on r/{sub}: {exc}")
         return []

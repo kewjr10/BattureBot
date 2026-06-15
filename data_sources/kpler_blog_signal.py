@@ -2,7 +2,7 @@
 data_sources/kpler_blog_signal.py — Kpler blog commodity-flow signal scraper
 =============================================================================
 INTERIM SOURCE: Kpler publishes no public RSS feed. This module scrapes the
-blog listing page (https://www.kpler.com/resources/blog), extracts recent
+blog listing page (https://www.kpler.com/blog), extracts recent
 Market Update posts, filters by commodity-flow keywords, classifies each
 article's directional lean (bullish disruption / bearish demand / informational),
 and returns structured signals for the macro thesis pipeline.
@@ -55,6 +55,12 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+try:
+    from signal_health import update_signal_health
+except ImportError:
+    def update_signal_health(source: str, status: str, error: str | None = None) -> None:  # type: ignore[misc]
+        pass  # signal_health not available; degrade silently
+
 logger = logging.getLogger(__name__)
 
 # ─────────────────────────────────────────────
@@ -65,7 +71,8 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CACHE_PATH = os.path.join(_REPO_ROOT, "data", "kpler_blog_cache.json")
 _SIGNALS_LOG_PATH = os.path.join(_REPO_ROOT, "data", "macro_signals.jsonl")
 
-BLOG_LISTING_URL = "https://www.kpler.com/resources/blog"
+BLOG_LISTING_URL = "https://www.kpler.com/blog"
+_BLOG_LISTING_URL_LEGACY = "https://www.kpler.com/resources/blog"
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -146,8 +153,8 @@ _DATE_RE = re.compile(
 )
 
 # Matches /blog/{slug} or /resources/blog/{slug} — handles both single and
-# double-quoted href attributes. kpler.com migrated blog URLs to /resources/blog/
-# in 2026; keep both patterns for backward compatibility.
+# double-quoted href attributes. kpler.com uses /blog/ as of mid-2026;
+# keep /resources/blog/ pattern for backward compatibility.
 _HREF_RE = re.compile(
     r'''href=["']((?:https?://(?:www\.)?kpler\.com)?(/(?:resources/)?blog/([a-z0-9][a-z0-9_-]{3,})))["']''',
     re.IGNORECASE,
@@ -158,8 +165,8 @@ _HREF_RE = re.compile(
 # Handles both /blog/{slug} and /resources/blog/{slug} URL structures,
 # and both single- and double-quoted href values.
 _ANCHOR_RE = re.compile(
-    r'''<a\s[^>]{0,800}href=["']((?:https?://(?:www\.)?kpler\.com)?/(?:resources/)?blog/([a-z0-9][a-z0-9_-]{3,}))["']'''
-    r'[^>]{0,400}>((?:(?!</a>).){0,4000})</a>',
+    r'''<a\s[^>]{0,2000}href=["']((?:https?://(?:www\.)?kpler\.com)?/(?:resources/)?blog/([a-z0-9][a-z0-9_-]{3,}))["']'''
+    r'[^>]{0,2000}>((?:(?!</a>).){0,20000})</a>',
     re.DOTALL | re.IGNORECASE,
 )
 
@@ -214,6 +221,23 @@ def _write_alert(msg: str) -> None:
         pass
 
 
+def _write_ok_alert(n_signals: int, n_posts: int) -> None:
+    """Write SIGNAL_SOURCE_OK to logs/alerts.log on successful scrape."""
+    try:
+        alerts_path = os.path.normpath(
+            os.path.join(_REPO_ROOT, "logs", "alerts.log")
+        )
+        os.makedirs(os.path.dirname(alerts_path), exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        with open(alerts_path, "a", encoding="utf-8") as fh:
+            fh.write(
+                f"{ts} [INFO] SIGNAL_SOURCE_OK: kpler_blog "
+                f"({n_signals} signals from {n_posts} posts)\n"
+            )
+    except OSError:
+        pass
+
+
 def _save_cache(data: dict) -> None:
     try:
         os.makedirs(os.path.dirname(_CACHE_PATH), exist_ok=True)
@@ -242,7 +266,9 @@ def _append_signals_log(signals: List[dict]) -> None:
 
 def _strip_tags(html_fragment: str) -> str:
     """Remove HTML tags and decode common entities; collapse whitespace."""
-    text = re.sub(r"<[^>]{0,500}>", " ", html_fragment)
+    text = re.sub(r"<style[^>]*>.*?</style>", " ", html_fragment, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r"<script[^>]*>.*?</script>", " ", text, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r"<[^>]*>", " ", text)
     text = (
         text.replace("&amp;", "&")
             .replace("&lt;", "<")
@@ -285,35 +311,49 @@ def _is_within_days(date_str: str, days: int) -> bool:
         return True
 
 
-def _extract_title(anchor_text: str, slug: str) -> str:
+def _extract_title(anchor_text: str, slug: str, anchor_html: str = "") -> str:
     """
-    Extract a clean headline from the anchor plain text.
+    Extract a clean headline from the anchor content.
 
-    The Kpler Webflow template repeats the title twice inside the anchor
-    (before the date for the summary card, after the date for the detail card),
-    and injects the category string between them. Strategy:
-      1. Take the text that appears BEFORE the first date match.
-      2. Strip category noise words.
-      3. If nothing usable, fall back to the slug.
+    As of mid-2026 the Kpler blog wraps titles in ``<h6>`` tags inside
+    anchor cards.  We try that first (most reliable), then fall back to
+    the older plain-text heuristics for backward compatibility.
+
+    Parameters
+    ----------
+    anchor_text : str
+        Plain text (tags already stripped) of the anchor content.
+    slug : str
+        The URL slug, used as a last-resort fallback.
+    anchor_html : str, optional
+        Raw inner HTML of the anchor (before tag-stripping).
+        Passed so we can extract ``<h6>`` titles directly.
     """
-    # Step 1: slice before the date
+    # ---- Strategy 0: extract from <h6> (current Kpler layout) ----
+    if anchor_html:
+        h6_match = re.search(r"<h6[^>]*>(.*?)</h6>", anchor_html, re.DOTALL | re.IGNORECASE)
+        if h6_match:
+            h6_text = _strip_tags(h6_match.group(1)).strip()
+            if len(h6_text) >= 10:
+                return h6_text
+
+    # ---- Strategy 1: text BEFORE the first date ----
     date_m = _DATE_RE.search(anchor_text)
     if date_m:
         candidate = anchor_text[: date_m.start()].strip()
     else:
         candidate = anchor_text.strip()
 
-    # Step 2: remove category noise (longer strings first to avoid partial removal)
+    # Remove category noise (longer strings first to avoid partial removal)
     for noise in sorted(_CATEGORY_NOISE, key=len, reverse=True):
         candidate = candidate.replace(noise, " ")
 
     candidate = re.sub(r"\s+", " ", candidate).strip()
 
-    # Step 3: if candidate looks valid return it, else fall back
     if len(candidate) >= 10:
         return candidate
 
-    # Try the text after the date
+    # ---- Strategy 2: text AFTER the date ----
     if date_m:
         after = anchor_text[date_m.end() :].strip()
         for noise in sorted(_CATEGORY_NOISE, key=len, reverse=True):
@@ -322,7 +362,7 @@ def _extract_title(anchor_text: str, slug: str) -> str:
         if len(after) >= 10:
             return after
 
-    # Last resort: humanize the slug
+    # ---- Last resort: humanize the slug ----
     return slug.replace("-", " ").title()
 
 
@@ -359,31 +399,58 @@ def _confidence_for(text: str) -> float:
 # HTML scraper
 # ─────────────────────────────────────────────
 
+_session: Optional[requests.Session] = None
+
+
+def _get_session() -> requests.Session:
+    """Reuse a requests.Session for connection pooling and TLS reuse."""
+    global _session
+    if _session is None:
+        _session = requests.Session()
+        _session.headers.update(_HTTP_HEADERS)
+    return _session
+
+
 def _http_get(url: str) -> Optional[str]:
-    """Fetch URL; return HTML text or None on any failure."""
-    try:
-        resp = requests.get(
-            url,
-            timeout=_HTTP_TIMEOUT,
-            headers=_HTTP_HEADERS,
-            allow_redirects=True,
-        )
-        if resp.status_code != 200:
-            logger.warning(f"kpler_blog: HTTP {resp.status_code} fetching {url}")
-            return None
-        html = resp.text
-        # Debug guard: if the page is suspiciously small (bot detection /
-        # Cloudflare challenge page) log a warning and treat as failure.
-        if len(html) < 2000:
+    """Fetch URL with retry + exponential backoff; return HTML or None."""
+    session = _get_session()
+    backoff = 2.0
+    for attempt in range(3):
+        try:
+            resp = session.get(url, timeout=_HTTP_TIMEOUT, allow_redirects=True)
+            if resp.status_code != 200:
+                logger.warning("kpler_blog: HTTP %d fetching %s", resp.status_code, url)
+                if resp.status_code in (429, 503) and attempt < 2:
+                    time.sleep(backoff)
+                    backoff *= 2
+                    continue
+                return None
+            html = resp.text
+            if len(html) < 2000:
+                logger.warning(
+                    "kpler_blog: response too small (%d chars) -- "
+                    "possible bot-detection page at %s", len(html), url
+                )
+                if attempt < 2:
+                    time.sleep(backoff)
+                    backoff *= 2
+                    continue
+                return None
+            return html
+        except (requests.ConnectionError, requests.Timeout) as e:
             logger.warning(
-                f"kpler_blog: response too small ({len(html)} chars) -- "
-                "possible bot-detection page at %s", url
+                "kpler_blog: HTTP fetch attempt %d/3 failed for %s: %s",
+                attempt + 1, url, e,
             )
+            if attempt < 2:
+                time.sleep(backoff)
+                backoff *= 2
+                continue
             return None
-        return html
-    except Exception as e:
-        logger.warning(f"kpler_blog: HTTP fetch failed for {url}: {e}")
-        return None
+        except Exception as e:
+            logger.warning("kpler_blog: HTTP fetch failed for %s: %s", url, e)
+            return None
+    return None
 
 
 def _extract_posts_from_html(html: str) -> List[Dict[str, str]]:
@@ -412,7 +479,7 @@ def _extract_posts_from_html(html: str) -> List[Dict[str, str]]:
         url = href if href.startswith("http") else f"https://www.kpler.com{href}"
         plain = _strip_tags(inner_html)
         date_str = _parse_date(plain)
-        title = _extract_title(plain, slug)
+        title = _extract_title(plain, slug, anchor_html=inner_html)
 
         posts.append({
             "url": url,
@@ -452,14 +519,28 @@ def _extract_posts_from_html(html: str) -> List[Dict[str, str]]:
 
 
 def _scrape_listing() -> List[Dict[str, str]]:
-    """Fetch and parse the blog listing page. Returns raw post dicts."""
-    html = _http_get(BLOG_LISTING_URL)
-    if not html:
-        logger.warning("kpler_blog: listing page returned no content")
-        return []
-    posts = _extract_posts_from_html(html)
-    logger.info(f"kpler_blog: scraped {len(posts)} unique slugs from listing page")
-    return posts
+    """Fetch and parse the blog listing page.
+
+    Tries the canonical /blog URL first; falls back to the legacy
+    /resources/blog URL if the primary returns no parseable posts
+    (handles the case where kpler.com still serves content at both
+    paths but with different HTML structures).
+
+    Returns raw post dicts.
+    """
+    for url in (BLOG_LISTING_URL, _BLOG_LISTING_URL_LEGACY):
+        html = _http_get(url)
+        if not html:
+            logger.warning("kpler_blog: %s returned no content", url)
+            continue
+        posts = _extract_posts_from_html(html)
+        if posts:
+            logger.info(
+                "kpler_blog: scraped %d unique slugs from %s", len(posts), url
+            )
+            return posts
+        logger.warning("kpler_blog: 0 posts parsed from %s — trying next URL", url)
+    return []
 
 
 # ─────────────────────────────────────────────
@@ -494,6 +575,7 @@ def fetch_kpler_blog_signals(force_refresh: bool = False) -> List[Dict[str, Any]
         posts = _scrape_listing()
     except Exception as e:
         logger.error(f"kpler_blog: unexpected error during scrape: {e}")
+        update_signal_health("kpler_blog", "error", f"scrape exception: {e}")
         return []
 
     if not posts:
@@ -511,6 +593,10 @@ def fetch_kpler_blog_signals(force_refresh: bool = False) -> List[Dict[str, Any]
                 f"cache fallback active ({len(stale)} signals). Inspect page HTML "
                 f"and update _ANCHOR_RE / _HREF_RE in data_sources/kpler_blog_signal.py."
             )
+            update_signal_health(
+                "kpler_blog", "error",
+                f"0 posts scraped; stale cache fallback ({len(stale)} signals)"
+            )
             return stale
         logger.warning(
             "kpler_blog: 0 posts scraped and no stale cache available — returning []"
@@ -518,6 +604,10 @@ def fetch_kpler_blog_signals(force_refresh: bool = False) -> List[Dict[str, Any]
         _write_alert(
             f"kpler_blog: 0 posts scraped from {BLOG_LISTING_URL} and no stale "
             f"cache. Signal source is DARK. Update regex patterns or check network."
+        )
+        update_signal_health(
+            "kpler_blog", "error",
+            "0 posts scraped; no stale cache; signal source DARK"
         )
         return []
 
@@ -552,9 +642,12 @@ def fetch_kpler_blog_signals(force_refresh: bool = False) -> List[Dict[str, Any]
 
     _save_cache({"signals": signals, "fetched_at": fetched_at})
     _append_signals_log(signals)
+    _write_ok_alert(len(signals), len(posts))
+    update_signal_health("kpler_blog", "ok")
     logger.info(
-        f"kpler_blog: {len(signals)} signals from {len(posts)} scraped posts "
-        f"(filter: {LOOKBACK_DAYS}d lookback, keywords: {len(FILTER_KEYWORDS)})"
+        "kpler_blog: %d signals from %d scraped posts "
+        "(filter: %dd lookback, keywords: %d)",
+        len(signals), len(posts), LOOKBACK_DAYS, len(FILTER_KEYWORDS),
     )
     return signals
 

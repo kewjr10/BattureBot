@@ -38,6 +38,8 @@ from typing import Dict, List, Optional
 
 import requests
 
+from data_sources.reddit_circuit_breaker import reddit_cb
+
 logger = logging.getLogger(__name__)
 
 
@@ -226,6 +228,8 @@ def ensure_trusted_authors_file() -> None:
 # ----------------------------------------------------------------------
 def _fetch_new(subreddit: str, limit: int = 100) -> List[dict]:
     """Pull /new.json for one subreddit. Returns raw 'data' dicts. Empty on error."""
+    if reddit_cb.is_open():
+        return []
     url = f"https://www.reddit.com/r/{subreddit}/new.json"
     try:
         resp = requests.get(
@@ -234,14 +238,18 @@ def _fetch_new(subreddit: str, limit: int = 100) -> List[dict]:
             params={"limit": min(limit, 100)},
             timeout=10,
         )
+        if resp.status_code == 403:
+            reddit_cb.record_403()
+            return []
+        if resp.status_code == 200:
+            reddit_cb.record_success()
+            children = resp.json().get("data", {}).get("children", [])
+            return [c.get("data", {}) for c in children if c.get("data")]
         if resp.status_code == 429:
             logger.warning(f"reddit_signals: 429 on /r/{subreddit} -- backing off")
             return []
-        if resp.status_code != 200:
-            logger.warning(f"reddit_signals: /r/{subreddit} HTTP {resp.status_code}")
-            return []
-        children = resp.json().get("data", {}).get("children", [])
-        return [c.get("data", {}) for c in children if c.get("data")]
+        logger.warning(f"reddit_signals: /r/{subreddit} HTTP {resp.status_code}")
+        return []
     except Exception as e:
         logger.warning(f"reddit_signals: /r/{subreddit} fetch error: {e}")
         return []

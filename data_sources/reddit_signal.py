@@ -99,6 +99,8 @@ from typing import Dict, List, Optional, Tuple
 
 import requests
 
+from data_sources.reddit_circuit_breaker import reddit_cb
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -385,6 +387,9 @@ def _fetch_reddit_json(
     """
     global _last_request_time
 
+    if reddit_cb.is_open():
+        return None
+
     # Rate-limit gate
     elapsed = time.time() - _last_request_time
     if elapsed < _MIN_REQUEST_GAP:
@@ -406,10 +411,15 @@ def _fetch_reddit_json(
             resp = requests.get(url, headers=headers, timeout=_HTTP_TIMEOUT)
 
             if resp.status_code == 200:
+                reddit_cb.record_success()
                 payload = resp.json()
                 posts   = payload.get("data", {}).get("children", [])
-                # Each child: {"kind": "t3", "data": {...post fields...}}
                 return [c["data"] for c in posts if c.get("kind") == "t3"]
+
+            if resp.status_code == 403:
+                reddit_cb.record_403()
+                _update_health("error", "HTTP 403")
+                return None
 
             if resp.status_code in (429, 503):
                 msg = f"HTTP {resp.status_code} r/{subreddit}/{sort} (attempt {attempt + 1}/3)"
@@ -466,6 +476,9 @@ def _fetch_user_submitted(
     """
     global _last_request_time
 
+    if reddit_cb.is_open():
+        return None
+
     elapsed = time.time() - _last_request_time
     if elapsed < _MIN_REQUEST_GAP:
         time.sleep(_MIN_REQUEST_GAP - elapsed)
@@ -486,12 +499,17 @@ def _fetch_user_submitted(
             resp = requests.get(url, headers=headers, timeout=_HTTP_TIMEOUT)
 
             if resp.status_code == 200:
+                reddit_cb.record_success()
                 payload = resp.json()
                 posts   = payload.get("data", {}).get("children", [])
                 return [c["data"] for c in posts if c.get("kind") == "t3"]
 
+            if resp.status_code == 403:
+                reddit_cb.record_403()
+                _update_health("error", "HTTP 403")
+                return None
+
             if resp.status_code == 404:
-                # User is private, banned, or deleted — skip gracefully.
                 logger.warning(
                     "reddit_signal: u/%s returned 404 (private/banned/deleted) -- skipping",
                     username,

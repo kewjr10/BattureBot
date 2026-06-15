@@ -24,6 +24,7 @@ import requests
 import json
 import time
 import logging
+import logging.handlers
 from datetime import datetime, timedelta, date, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -163,7 +164,9 @@ _LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trading_bo
 _root_logger = logging.getLogger()
 _root_logger.setLevel(logging.INFO)
 _log_fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
-_fh = logging.FileHandler(_LOG_PATH, encoding="utf-8")
+_fh = logging.handlers.RotatingFileHandler(
+    _LOG_PATH, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"
+)
 _fh.setFormatter(_log_fmt)
 _sh = logging.StreamHandler()
 _sh.setFormatter(_log_fmt)
@@ -179,6 +182,21 @@ if hasattr(_sys.stdout, "reconfigure"):
         pass
 _root_logger.addHandler(_sh)
 logger = logging.getLogger(__name__)
+
+# Rotate alerts.log on startup if oversized (10 MB, 5 backups)
+_ALERTS_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "alerts.log")
+try:
+    if os.path.exists(_ALERTS_LOG_PATH) and os.path.getsize(_ALERTS_LOG_PATH) > 10 * 1024 * 1024:
+        for i in range(4, 0, -1):
+            src = f"{_ALERTS_LOG_PATH}.{i}"
+            dst = f"{_ALERTS_LOG_PATH}.{i + 1}"
+            if os.path.exists(src):
+                if os.path.exists(dst):
+                    os.remove(dst)
+                os.rename(src, dst)
+        os.rename(_ALERTS_LOG_PATH, f"{_ALERTS_LOG_PATH}.1")
+except OSError:
+    pass
 
 # ─────────────────────────────────────────────
 # Poison-pill halt: operator drops data/HALT to stop the bot cleanly.
@@ -235,6 +253,67 @@ MIN_PRICE         = 5.0     # defensive: reject penny / sub-$5 entries (aligns w
 # guard. Keep these as the only place the cap/lot are defined.
 CONCENTRATION_CAP_PCT = 0.20
 MIN_LOT_SHARES        = 100
+
+# Sector concentration cap — max fraction of portfolio in any single GICS sector.
+# OOS backtest (2014-2026): 20% cap improves Sharpe +31% vs uncapped (0.455 vs 0.348).
+# Parameter is robust: flat sensitivity 15-20% (no cliff). BAC/GS/JPM correlation
+# 0.80-0.88 static, spikes to 0.87-0.94 in banking shocks — not three independent bets.
+# Applied to SWING entries only; ETFs (SSO/QQQ/IWM) and coordinator-gated positions
+# (XOVR) are exempt. WATCHLIST_AUDIT_2026-06-15.
+SECTOR_CAP_PCT = 0.20
+
+# GICS sector map for the live watchlist. Only symbols that appear in the watchlist
+# need entries here — the cap skips symbols not found in the map (fail-open to avoid
+# blocking entries for newly-added symbols). ETFs are mapped to their own pseudo-sector
+# so they don't collide with equity sector caps.
+_LIVE_SECTOR_MAP: Dict[str, str] = {
+    # Financials
+    "JPM": "Financials", "GS": "Financials", "BAC": "Financials",
+    "XLF": "Financials",
+    # Information Technology
+    "AAPL": "Technology", "MSFT": "Technology", "NVDA": "Technology",
+    "AMD": "Technology", "AVGO": "Technology", "MU": "Technology",
+    "ADSK": "Technology", "DELL": "Technology", "HPE": "Technology",
+    "SMCI": "Technology", "MRVL": "Technology", "CRDO": "Technology",
+    "GLW": "Technology", "ORCL": "Technology", "CIEN": "Technology",
+    "SMH": "Technology", "DDOG": "Technology", "SNOW": "Technology",
+    "LDOS": "Technology",
+    # Communication Services
+    "GOOGL": "Communication Services", "META": "Communication Services",
+    "PLTR": "Communication Services",
+    # Consumer Discretionary
+    "AMZN": "Consumer Disc", "HD": "Consumer Disc", "NKE": "Consumer Disc",
+    "SBUX": "Consumer Disc", "CCL": "Consumer Disc", "DAL": "Consumer Disc",
+    "UAL": "Consumer Disc", "LUV": "Consumer Disc", "FDX": "Consumer Disc",
+    "CSGP": "Consumer Disc", "IPAR": "Consumer Disc", "COTY": "Consumer Disc",
+    "VSXY": "Consumer Disc", "TMHC": "Consumer Disc",
+    # Consumer Staples
+    "KO": "Consumer Staples", "PG": "Consumer Staples", "WMT": "Consumer Staples",
+    "COST": "Consumer Staples", "CL": "Consumer Staples",
+    # Health Care
+    "UNH": "Health Care", "LLY": "Health Care", "XLV": "Health Care",
+    # Energy
+    "XOM": "Energy", "CVX": "Energy", "XLE": "Energy", "USO": "Energy",
+    "MPC": "Energy", "VLO": "Energy", "PSX": "Energy", "FSLR": "Energy",
+    "CVE": "Energy", "CNQ": "Energy", "BTE": "Energy", "OBE": "Energy",
+    # Industrials / Defense
+    "RTX": "Industrials", "NOC": "Industrials", "LHX": "Industrials",
+    "KTOS": "Industrials", "AVAV": "Industrials", "RCAT": "Industrials",
+    "AXON": "Industrials", "TDG": "Industrials", "PWR": "Industrials",
+    "GEV": "Industrials",
+    # Materials
+    "ECL": "Materials", "IFF": "Materials",
+    # Real Estate
+    "EQIX": "Real Estate",
+    # Utilities
+    "NEE": "Utilities", "CEG": "Utilities",
+    # ETFs — own pseudo-sectors, exempt from equity sector cap
+    "QQQ": "ETF-Tech", "IWM": "ETF-Small", "SSO": "ETF-Levered",
+    "EUAD": "ETF-Defense", "SHLD": "ETF-Defense", "JEDI": "ETF-Defense",
+    "XAR": "ETF-Defense",
+    # Special / coordinator-gated — exempt
+    "XOVR": "EXEMPT",
+}
 
 # Dollar-based minimum lot for UNHEDGED entries. The 100-share MIN_LOT_SHARES
 # above is the smallest tradeable unit only for HEDGED positions, because one
@@ -380,8 +459,8 @@ def _load_position_peaks() -> dict:
                 data = json.load(fh)
             if isinstance(data, dict):
                 return {k: float(v) for k, v in data.items() if isinstance(v, (int, float))}
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"_load_position_peaks: read/parse failed (non-fatal): {e}")
     return {}
 
 
@@ -1071,8 +1150,8 @@ def close_worthless_options(broker) -> int:
                     ):
                         existing_exit = True
                         break
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"close_worthless_options: order check for {sym} raised: {e}")
         if existing_exit:
             logger.debug(
                 f"close_worthless_options: {sym} already has a live sell "
@@ -1186,7 +1265,8 @@ def _find_option_position(broker, occ_symbol: str) -> Optional[dict]:
     target = occ_symbol.upper()
     try:
         raw_positions = broker.get_positions()
-    except Exception:
+    except Exception as e:
+        logger.debug(f"get_option_position: broker.get_positions failed: {e}")
         return None
     positions: list = []
     if isinstance(raw_positions, dict):
@@ -1731,8 +1811,8 @@ class SchwabAPI:
                 else:
                     df.columns = [c.lower() for c in df.columns]
                 return df
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"get_option_contracts: yfinance fallback failed for {symbol}: {e}")
         return None
 
     def get_account_balance(self) -> float:
@@ -2358,8 +2438,8 @@ class EarningsChecker:
             if days_away <= EarningsChecker.BLACKOUT_DAYS:
                 logger.info(f"{symbol}: Earnings in {days_away} days — skipping.")
                 return True
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"is_near_earnings: check failed for {symbol}: {e}")
         return False
 
 
@@ -3090,6 +3170,10 @@ class SwingTradingBot:
         if EarningsChecker.is_near_earnings(symbol):
             return None
 
+        if hasattr(self.broker, "is_tradable") and not self.broker.is_tradable(symbol):
+            logger.info(f"{symbol}: not tradable / delisted on broker — skipped.")
+            return None
+
         raw_df = self.api.get_market_data(symbol)
         df = TechnicalAnalysis.fetch_data(symbol, df=raw_df)
         if df is None:
@@ -3704,7 +3788,7 @@ class SwingTradingBot:
                         signals.append(signal)
                 except Exception as e:
                     logger.error(f"Error scanning {symbol}: {e}")
-                time.sleep(0.5)
+                time.sleep(0.1)
 
             signals.sort(key=lambda s: s.risk_adj_score, reverse=True)
             available_slots = self.max_positions - len(self.open_positions)
@@ -3747,6 +3831,29 @@ class SwingTradingBot:
                     )
 
             for signal in signals[:available_slots]:
+                # ── Sector concentration cap (WATCHLIST_AUDIT_2026-06-15) ────────
+                # Skip entry if adding this symbol would push any single GICS sector
+                # above SECTOR_CAP_PCT of the portfolio. OOS backtest: 20% cap
+                # improved Sharpe +31% vs uncapped by forcing diversification across
+                # uncorrelated sectors. ETF pseudo-sectors and EXEMPT symbols bypass.
+                _sig_sector = _LIVE_SECTOR_MAP.get(signal.symbol, "")
+                if _sig_sector and not _sig_sector.startswith("ETF-") and _sig_sector != "EXEMPT":
+                    try:
+                        _acct_eq = equity  # already fetched above
+                        _sector_val = 0.0
+                        for _pos in self.open_positions.values():
+                            if _LIVE_SECTOR_MAP.get(_pos.symbol, "") == _sig_sector:
+                                _sector_val += float(getattr(_pos, "market_value", 0.0) or 0.0)
+                        if _acct_eq > 0 and (_sector_val / _acct_eq) >= SECTOR_CAP_PCT:
+                            logger.info(
+                                f"{signal.symbol}: SECTOR_CAP blocked — {_sig_sector} "
+                                f"already {_sector_val / _acct_eq:.1%} of equity "
+                                f"(cap={SECTOR_CAP_PCT:.0%})"
+                            )
+                            continue
+                    except Exception as _sc_exc:
+                        logger.debug(f"sector_cap check failed for {signal.symbol}: {_sc_exc} — skipping cap")
+
                 # Same-day re-entry block: never re-enter a symbol that already
                 # exited today. The score may still be "armed" (e.g. DAL 9.0)
                 # right after a stop-out — without this guard the next scan cycles
@@ -5928,6 +6035,140 @@ class SwingTradingBot:
             logger.warning(msg)
             notifier.send_alert(msg, "CRITICAL")
 
+    # ── Exit Order Cancel Helper ─────────────────────────────
+    def _cancel_exit_orders(self, symbol: str, pos: "Position") -> None:
+        """Cancel all exit-side broker orders (stop, TP, OCO legs) for a symbol.
+
+        Call before any bot-initiated exit to prevent double-execution
+        (bot market order + resting OCO leg firing on the same position).
+        Best-effort: logs warnings but never raises.
+        """
+        if not hasattr(self.broker, "cancel_order_by_id"):
+            return
+
+        canceled = []
+
+        _stop_id = getattr(pos, "stop_order_id", "")
+        if _stop_id:
+            try:
+                self.broker.cancel_order_by_id(_stop_id)
+                margin_ledger.release(_stop_id)
+                canceled.append(f"stop:{_stop_id[:8]}")
+            except Exception as e:
+                logger.warning(f"CANCEL_EXIT {symbol}: stop {_stop_id[:8]} cancel failed: {e}")
+
+        _tp_id = getattr(pos, "tp_order_id", "")
+        if _tp_id:
+            try:
+                self.broker.cancel_order_by_id(_tp_id)
+                canceled.append(f"tp:{_tp_id[:8]}")
+            except Exception as e:
+                logger.warning(f"CANCEL_EXIT {symbol}: TP {_tp_id[:8]} cancel failed: {e}")
+
+        try:
+            if hasattr(self.broker, "get_open_orders"):
+                _exit_side = "sell" if pos.action == "BUY" else "buy"
+                for o in (self.broker.get_open_orders() or []):
+                    _oid = o.get("id", "")
+                    if (o.get("symbol") == symbol
+                            and (o.get("side") or "").lower() == _exit_side
+                            and _oid
+                            and _oid not in (_stop_id, _tp_id)):
+                        try:
+                            self.broker.cancel_order_by_id(_oid)
+                            margin_ledger.release(_oid)
+                            canceled.append(f"{o.get('type', '?')}:{_oid[:8]}")
+                        except Exception:
+                            pass
+        except Exception as e:
+            logger.warning(f"CANCEL_EXIT {symbol}: sweep failed: {e}")
+
+        if canceled:
+            logger.info(
+                f"CANCEL_EXIT {symbol}: canceled {len(canceled)} order(s): "
+                f"{', '.join(canceled)}"
+            )
+
+    # ── Bot-Initiated Exit Helper ─────────────────────────────
+    def _force_exit_position(
+        self, symbol: str, pos: "Position", exit_price: float,
+        exit_reason: str, time_in_force: str = "day",
+    ) -> bool:
+        """Cancel exit orders, place market close order, then bookkeep.
+
+        Use for exits triggered by the bot's logic (trailing stop, profit
+        lock, overnight gate, time stop, dead money, graduated trail) where
+        the broker has NOT already executed the close.  For broker-initiated
+        exits (stop fill reconciliation), use ``_close_position`` directly.
+
+        Returns True if the position was closed, False if the broker order
+        failed (position stays tracked; compliance will re-arm).
+        """
+        try:
+            self._cancel_exit_orders(symbol, pos)
+        except Exception as e:
+            logger.warning(
+                f"FORCE_EXIT {symbol}: cancel_exit_orders error (continuing): {e}"
+            )
+
+        # Verify position still exists at broker before sending market order.
+        # If the OCO stop filled in the meantime, placing a market sell would
+        # accidentally open a SHORT — the exact double-exit we're preventing.
+        try:
+            _positions = self.broker.get_positions() or []
+            _found = False
+            for _bp in (_positions if isinstance(_positions, list) else []):
+                if isinstance(_bp, dict) and _bp.get("symbol") == symbol:
+                    _qty = abs(int(float(_bp.get("qty", 0) or 0)))
+                    if _qty > 0:
+                        _found = True
+                        break
+            if not _found:
+                logger.info(
+                    f"FORCE_EXIT {symbol}: broker position already flat — "
+                    f"skipping market order (exit-side order likely filled)."
+                )
+                self._close_position(symbol, pos, exit_price, exit_reason)
+                return True
+        except Exception as e:
+            logger.warning(
+                f"FORCE_EXIT {symbol}: position check failed: {e} — "
+                f"proceeding with market order"
+            )
+
+        _exit_side = "sell" if pos.action == "BUY" else "buy"
+        _halt_msg = (
+            f"force_exit {symbol} {_exit_side} qty={pos.position_size} "
+            f"reason={exit_reason}"
+        )
+        if _is_order_halted(_halt_msg):
+            logger.warning(
+                f"FORCE_EXIT {symbol}: ORDER_HALT — market {_exit_side} "
+                f"skipped. Position remains at broker; compliance will re-arm."
+            )
+            return False
+
+        try:
+            _result = self.broker.place_order(
+                symbol, pos.position_size, _exit_side,
+                order_type="market",
+                time_in_force=time_in_force,
+            )
+            logger.info(
+                f"FORCE_EXIT {symbol}: market {_exit_side} x{pos.position_size} "
+                f"tif={time_in_force} for {exit_reason}: "
+                f"status={_result.get('status', '?')}"
+            )
+        except Exception as e:
+            logger.error(
+                f"FORCE_EXIT {symbol}: market order FAILED: {e}. "
+                f"Position may remain open at broker — compliance will catch."
+            )
+            return False
+
+        self._close_position(symbol, pos, exit_price, exit_reason)
+        return True
+
     # ── Stop Order Cancel+Replace Helper (Fix 1) ─────────────
     def _update_stop_order(self, pos: "Position", symbol: str) -> None:
         """Cancel the active GTC stop order and resubmit at the updated pos.stop_loss price.
@@ -7263,9 +7504,6 @@ class SwingTradingBot:
                                 and _now_et.weekday() < 5
                             )
 
-                            # Exit price: use trail_fire_price as the simulated fill.
-                            # Outside RTH: log MOO intent; use current close as P&L
-                            # reference (broker will execute at next open).
                             _exit_px = _trail_fire_price if _in_rth else close
                             _exit_reason = "trailing_stop"
 
@@ -7276,45 +7514,19 @@ class SwingTradingBot:
                                 f"rth={_in_rth} exit_px={_exit_px:.2f}"
                             )
 
-                            if not _in_rth:
-                                # Submit MOO for next open if outside RTH.
-                                # Broker executes market-on-open (time_in_force="opg")
-                                _exit_side = "sell" if pos.action == "BUY" else "buy"
-                                try:
-                                    if not _is_order_halted(
-                                        f"intraday_trail MOO {symbol} {_exit_side}"
-                                    ):
-                                        _moo_result = self.broker.place_order(
-                                            symbol,
-                                            pos.position_size,
-                                            _exit_side,
-                                            order_type="market",
-                                            time_in_force="opg",
-                                        )
-                                        logger.info(
-                                            f"INTRADAY_TRAIL {symbol}: MOO submitted "
-                                            f"({_exit_side} x{pos.position_size}) "
-                                            f"result={_moo_result}"
-                                        )
-                                except Exception as _moo_err:
-                                    logger.warning(
-                                        f"INTRADAY_TRAIL {symbol}: MOO submission "
-                                        f"failed (non-fatal): {_moo_err}"
-                                    )
-
-                            # Mark as trail-exit eligible for re-entry, then close
-                            self._trail_reentry_eligible.add(symbol)
-
-                            # Remove from same-day exits block so re-entry is
-                            # permitted for trailing_stop exits when score qualifies.
-                            # The churn circuit-breaker remains the hard cap.
-                            self._same_day_exits.discard(symbol)
-
-                            # Clean up peak tracking for this position
-                            self._intraday_peaks.pop(_peak_key, None)
-                            _save_position_peaks(self._intraday_peaks)
-
-                            self._close_position(symbol, pos, _exit_px, _exit_reason)
+                            # EXIT_COHERENCE_2026-06-15: cancel OCO first, then
+                            # place market (RTH) or MOO (after hours) to actually
+                            # close the position at the broker. Previous code
+                            # called _close_position (bookkeeping only) without a
+                            # broker order during RTH.
+                            _tif = "day" if _in_rth else "opg"
+                            _exited = self._force_exit_position(
+                                symbol, pos, _exit_px, _exit_reason,
+                                time_in_force=_tif,
+                            )
+                            if _exited:
+                                self._trail_reentry_eligible.add(symbol)
+                                self._same_day_exits.discard(symbol)
                             continue
 
                     except Exception as _trail_err:
@@ -7353,7 +7565,7 @@ class SwingTradingBot:
                                     f"(min={100*SAME_DAY_PROFIT_LOCK_MIN_GAIN:.1f}%) "
                                     f"-- locking gain @ {close:.2f}."
                                 )
-                                self._close_position(
+                                self._force_exit_position(
                                     symbol, pos, close, "same_day_profit_lock"
                                 )
                                 continue
@@ -7398,7 +7610,7 @@ class SwingTradingBot:
                                     f"above_ema50={_above_ema50} -- exiting before close "
                                     f"to re-enter next session if setup resets."
                                 )
-                                self._close_position(
+                                self._force_exit_position(
                                     symbol, pos, close, "overnight_hold_exit"
                                 )
                                 continue
@@ -7432,7 +7644,7 @@ class SwingTradingBot:
                     logger.info(
                         f"{symbol}: Time stop hit on day {hold_days} @ {close:.2f} — closing flat."
                     )
-                    self._close_position(symbol, pos, close, "time_stop")
+                    self._force_exit_position(symbol, pos, close, "time_stop")
                     continue
 
                 # ── Change 2: 3-bar dead-money exit ──────────────────────────
@@ -7443,7 +7655,7 @@ class SwingTradingBot:
                     )
                     if no_move:
                         logger.info(f"{symbol}: 3-bar dead-money exit @ {close:.2f}")
-                        self._close_position(symbol, pos, close, "dead_money")
+                        self._force_exit_position(symbol, pos, close, "dead_money")
                         continue
 
                 # ── Same-day below-threshold exit (default OFF) ───────────────
@@ -7479,7 +7691,7 @@ class SwingTradingBot:
                                 f"(threshold={100*SAME_DAY_EXIT_IF_BELOW_PCT:.1f}%) "
                                 f"— closing."
                             )
-                            self._close_position(
+                            self._force_exit_position(
                                 symbol, pos, close, "same_day_below_threshold_exit"
                             )
                             continue
@@ -7529,7 +7741,10 @@ class SwingTradingBot:
                             f"{symbol}: {reason} hit @ close={close:.2f} "
                             f"(stop={pos.stop_loss:.2f}, grad={grad_trail_stop:.2f})"
                         )
-                        self._close_position(symbol, pos, close, reason)
+                        if reason == "grad_trail_stop":
+                            self._force_exit_position(symbol, pos, close, reason)
+                        else:
+                            self._close_position(symbol, pos, close, reason)
                         continue
 
                     # Full target on daily high (12%)
@@ -7576,7 +7791,10 @@ class SwingTradingBot:
                     if close >= effective_stop_s:
                         reason = "grad_trail_stop" if grad_trail_stop_s < pos.stop_loss else "stop_loss"
                         logger.info(f"{symbol}: Short {reason} hit @ close={close:.2f} — closing.")
-                        self._close_position(symbol, pos, close, reason)
+                        if reason == "grad_trail_stop":
+                            self._force_exit_position(symbol, pos, close, reason)
+                        else:
+                            self._close_position(symbol, pos, close, reason)
                         continue
 
                     if low <= pos.take_profit_full:

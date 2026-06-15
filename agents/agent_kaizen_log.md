@@ -4,6 +4,52 @@ Focused kaizen audit of BattureBot. Run: 2026-06-03. Sequential read methodology
 
 ---
 
+## INFRA_HARDENING_2026-06-15
+
+Overnight infrastructure hardening session covering 6 items from Kaizen sweep.
+
+### 1. Kpler scraper fix (URGENT — was DARK >24h)
+**Root cause:** Two bugs:
+- `_strip_tags` regex limit `{0,500}` couldn't strip Webflow's giant `<img srcset style>` tags (>1000 chars between angle brackets), so headlines contained raw HTML
+- `_ANCHOR_RE` inner content limit `{0,4000}` too small for blog cards with multiple large image tags
+- No retry on transient TLS connection resets from kpler.com
+**Fix:** Updated `_strip_tags` to use `<[^>]*>` (unbounded), added `<style>` and `<script>` block stripping, increased `_ANCHOR_RE` limits (20K inner, 2K attrs), added session-based HTTP with 3-retry exponential backoff, added `SIGNAL_SOURCE_OK` alert on success.
+**Result:** 6 signals scraped, clean headlines, SIGNAL_SOURCE_OK written to alerts.log.
+
+### 2. Host timezone check
+**Created:** `tools/check_tz.py` — detects host UTC offset, warns if fixed -0500 during DST period (should be EDT UTC-4). Clear remediation steps printed.
+**Integrated:** Added as Step 0 in `tools/premarket_check.py` startup. Writes TZ_MISMATCH to alerts.log if wrong.
+**Confirmed:** TZ check correctly detects the DST mismatch on this host (UTC-5 in summer = wrong).
+**Action required:** User must set Windows TZ to "Eastern Time (US & Canada)" with DST auto-adjust.
+
+### 3. Reddit 403 circuit breaker
+**Created:** `data_sources/reddit_circuit_breaker.py` — session-scoped, thread-safe circuit breaker. After 3 consecutive 403s, skips all Reddit calls for the rest of the process. Logs "Reddit API unavailable -- circuit open" once.
+**Wired into:** All 6 Reddit callers:
+- `data_sources/reddit_signal.py` (_fetch_reddit_json, _fetch_user_submitted)
+- `reddit_scanner.py` (_fetch_subreddit)
+- `reddit_signals.py` (_fetch_new)
+- `data_sources/reddit_macro_themes.py` (_get)
+- `macro_sentinel.py` (get_hot_posts, _fetch_reddit_trading_directional, _fetch_user_trading_signals, fetch_reddit_conflict_signals)
+**Impact:** Eliminates ~840 log lines/day of 403 noise when Reddit blocks the IP.
+
+### 4. Log rotation
+**swing_trading_bot_v2.py:** Replaced `FileHandler` with `RotatingFileHandler` (10 MB max, 5 backups) for trading_bot_v2.log.
+**geo_monitor.py:** Same for logs/geo_monitor.log.
+**alerts.log:** Added startup rotation in swing_trading_bot_v2.py (10 MB threshold, manual rotate-and-rename, 5 backups) since alerts.log is written by raw `open()` across many modules.
+
+### 5. Premarket check scheduled task
+**Verified:** Both `tools/premarket_check.py` and `tools/register_premarket_task.bat` exist and are syntactically correct.
+**Enhanced:** Added TZ check as Step 0 in premarket_check.py.
+**Note:** User must run `register_premarket_task.bat` once to register the schtasks entry.
+
+### 6. Same-day exit gate
+**Already implemented:** Lines 7325-7362 in swing_trading_bot_v2.py. SAME_DAY_PROFIT_LOCK at 15:30 ET, 0.5% threshold, force-sells profitable same-day longs. Plus OVERNIGHT_HOLD_GATE at 15:45 ET (3% + EMA50 filter). No changes needed.
+
+### Test suite
+1072 passed, 36 skipped, 1 xfailed — zero regressions.
+
+---
+
 ## KAIZEN-2026-06-08 — Autonomous code-health sweep (16 SELF_APPLIED fixes + 5 tests)
 
 **Scope:** Full autonomous improvement pass. Four parallel read-only scanners swept the core
