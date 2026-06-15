@@ -8825,3 +8825,41 @@ New opt-in `vol_target_sizing`: scale SWING base lot by clip(target_vol / SPY_rv
 Code committed (cycle 6+7): backtester.py (portfolio_curve_metrics + daily_equity/swing_value capture +
 opt-in forex_own_regime / vol_target_sizing / fx_tp_scale flags, all default-off), tests/test_portfolio_sharpe.py,
 _wf_portfolio.py / _wf_overnight.py / _wf_final.py / _p4_pairs.py. No config.py or live-order-path changes.
+
+
+<!-- STANDING/RESEARCH | 2026-06-15 -->
+## N-040: FUTURES_STRATEGY_REBUILD — find a validated 24/5 futures strategy (RESEARCH)
+
+**Status:** RESEARCH — quant-analyst. Off-peak. Re-enabling FUTURES is NOT permanent-off;
+the current strategy is broken (0% WR), not the asset class. 24/5 coverage = real edge-time.
+**Owner:** quant-analyst
+**Priority:** P1
+
+**Goal:** Highest-Sharpe futures strategy runnable on existing infra (Alpaca paper: MES/MNQ/GC/CL),
+backtestable in backtester.py or a standalone futures_backtester.py.
+
+**TRUTH CONSTRAINTS (do not violate):**
+- The spec's 'SWING OOS Sharpe 2.99' is a PHANTOM (retracted). Real SWING OOS ~0.64-0.66 — anchor
+  on the true baseline; candidate 4 does NOT inherit a 2.99 it never had.
+- Acceptance bar (OOS Sharpe>2.0, WR>55%, maxDD<20%, >=50 OOS trades) is a DEPLOY GATE, not a
+  target. Expect most/all candidates to FAIL it; failing honestly is the correct outcome. No
+  overfitting/window-shopping to force a pass. Report IS and OOS separately. WF_SPLIT_DATE=2014-01-01.
+- DATA-FEASIBILITY FIRST: verify required bars exist before backtesting. Data here is daily Stooq;
+  intraday/overnight futures bars and a historical geo-score series likely DO NOT exist. Mark any
+  data-blocked candidate NOT-BACKTESTABLE — never fabricate bars or a Sharpe.
+
+**Candidates (backtest the feasible; flag the rest blocked):**
+1. ES/MES overnight gap fade (18:00 ET in / 09:30 ET out; fade gap <0.5% or >1.5%) — needs intraday/overnight bars (likely blocked).
+2. GC gold geo-trend (long when geo>=6.0 AND EMA20>EMA50; exit 8%) — needs HISTORICAL geo-score series (likely live-only → flag).
+3. CL EIA-week momentum (Wed pre-EIA long when 4H up and prior-wk DD < -2%; exit 48h/5%) — needs 4H CL + EIA calendar.
+4. NQ/MNQ EMA20>50>200 trend with VIX>25 block — most likely backtestable on daily data.
+
+**Per candidate report:** backtestable Y/N+why, IS Sharpe, OOS Sharpe, WR, OOS trade count, maxDD, verdict vs gate.
+**Implementation:** do NOT auto-flip FUTURES_LAYER_ENABLED. Only if a candidate genuinely clears ALL
+criteria OOS, write a standalone strategy file + test and RECOMMEND integration behind a new
+FUTURES_STRATEGY_ENABLED flag (default off) — leave the live-enable decision to review. Else keep
+FUTURES_LAYER_ENABLED=False and state what edge/data would be required.
+**Report:** agents/agent_quant_log.md, tag NIGHT_REVIEW_FUTURES_REBUILD.
+**Tag:** NIGHT_REVIEW_FUTURES_REBUILD
+
+---
