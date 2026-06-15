@@ -221,3 +221,39 @@ DEPLOY PENDING (coordinator decision): BattureBot-Forex service is RUNNING with 
 
 ## ISSUE #7 STILL OPEN: account is FX-majors-only
 Re-confirmed live via /v3/accounts/{id}/instruments: account 101-001-22818763-001 has exactly 68 instruments, ALL type=CURRENCY (zero METAL/CFD). XAU_USD/XAG_USD 404 NOT_TRADEABLE. config.OANDA_ACCOUNT_ID is the only account on the token. Metals enablement requires a practice account in an OANDA division that offers metals/CFDs (US division never will) + matching API token in config.py, verified by re-running the instruments probe before repointing. Until then XAU/XAG remain filter-only. The weekly_trend fix unblocks the 7 FX majors regardless.
+
+
+## [API-opt] 2026-06-14 — External-API call-reduction: 2 self-applied, 3 gated items for sign-off
+
+Audited every external API call site (5 parallel read-only passes). Self-applied 2
+caching/dedup fixes in macro_sentinel.py (signal-layer, fail-open, non-order-path),
+both verified + 127 macro tests green:
+  - b93127b FIRMS detect_anomalies() cache (run_scan stopped re-downloading multi-MB MODIS CSV)
+  - 969570a adsb.lol/v2/mil deduped to one shared cached fetch (was up to 3x/scan)
+Full detail: agents/agent_api_optimization_log.md.
+
+The following are GROUND-TRUTHED and ready to apply but are live order-adjacent /
+broker-shared, so they need coordinator sign-off (not self-apply lane):
+
+ISSUE #A (highest call-volume win): Alpaca broker.get_positions() is called 7+ times
+per scan cycle in swing_trading_bot_v2.py (2498, 2577, 2770, 3760, 909, 1094;
+scalp_layer 635). Proposed: cache at the AlpacaBroker.get_positions() level with a
+~3s TTL plus an explicit cache-bust after every order submit/cancel, collapsing it
+to ~1 read/cycle. It is a READ (not an order path) but mis-caching could resurface
+the duplicate-entry / missed-exit failure modes (memory: open_positions_not_restored,
+duplicate_entry). REQUEST: approve a broker-level positions cache + I will add a
+dedicated test (stale-read-after-order-bust) before deploy.
+
+ISSUE #B: OANDA /v3/candles (forex_bot.py:543) has NO cache — 260 daily bars fetched
+every 15-min scan for ~9 instruments; daily bars only roll at UTC midnight. Proposed:
+per-day cache keyed by (instrument, UTC date) -> ~98% fewer candle calls. Gated:
+forex_bot is broker-shared with the order path (C-049).
+
+ISSUE #C: OANDA /v3/pricing (forex_bot.py:755) is called once per instrument; the API
+supports /v3/pricing?instruments=A,B,C... Proposed: single batched call per scan.
+Gated: same broker/order-path coupling as #B.
+
+All three are deploy-time-risky for the same reason as the forex weekly_trend fix:
+the live NSSM services loaded the old code at startup, so applying #B/#C means
+recycling an order-path service. Recommend bundling with the next controlled
+restart-when-flat.
