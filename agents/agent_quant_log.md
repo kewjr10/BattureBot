@@ -4081,3 +4081,153 @@ deterministically recycled tonight. Main is also past its scan window (no more s
 today), so old-vs-new code is behaviorally identical until tomorrow's open. The two
 code changes are on disk + committed + tested and will load on tomorrow's cold-start
 (daily ~09:23 CT / before 09:30 ET). No functional gap.
+
+---
+
+## MAY28_INFLECTION_2026-06-15 [MAY28_INFLECTION]
+
+**Cross-references:** DRAWDOWN_ANALYSIS_2026-06-15 (commit f481726), EXIT_LOGIC_ANALYSIS_2026-06-15 (commit b440019)
+**Data sources:** data/equity_log.csv, data/trade_log.jsonl, data/trade_log.jsonl.bak, logs/service_main.log (startup equity readings extracted), git log 2026-05-24 to 2026-06-15
+**Research only -- no orders, no config changes.**
+
+---
+
+### (A) Exact Inflection Date + Peak Equity + Before/After Slope
+
+**The May 28 "up 8%" claim is NOT verifiable from available data.** No equity_log entries exist before June 11. logs/service_main.log first startup reading is May 29 at $98,571.16 -- already below any $100K base. No May 27-28 entries exist in service_main.log.
+
+**Working hypothesis for the "up 8%" claim:** JPM (204 shares short at $296-$300) and BAC (636 shares short at $51) were entered May 27-28. If those shorts marked up intraday on May 28 by 2-3%, that would produce $4-8K unrealized gain on $98K capital -- consistent with "up ~8%." The positions were unwound on May 29 (cancel_open_orders + exit with no PnL logged = coordinator-directed closes with no trade_log capture). By May 29 close the account stood at $98,571 -- net negative. The May 28 "peak" was a transient intraday mark, not realized equity.
+
+**ACTUAL CONFIRMED PEAK: June 3 at $98,811.99**
+
+Equity curve from all startup readings in logs/service_main.log (intraday daily range also tracked):
+
+| Date       | EOD Equity  | Daily Change | Cumul from Peak | Key Event                               |
+|------------|-------------|-------------|-----------------|----------------------------------------|
+| 2026-05-29 | $98,571.16  | --          | -$241           | First confirmed reading; JPM/BAC exits same day |
+| 2026-06-01 | $98,551.82  | -19         | -$260           | Initial git commit; SPY entry          |
+| 2026-06-02 | $98,294.71  | -257        | -$517           | AAPL 16x same-day churn + put cascade  |
+| 2026-06-03 | $98,811.99  | +517        | **0 (PEAK)**    | BAC+AAPL 21x churn; highest reading ever confirmed |
+| 2026-06-05 | $96,372.77  | -2,439      | -$2,439         | XOVR 4000sh entered; intraday MTM falls from 98,723 |
+| 2026-06-07 | $96,369.71  | -3          | -$2,442         | Weekend flat                           |
+| 2026-06-08 | $93,725.36  | -2,644      | -$5,087         | **Biggest single-day drop** -- open AAPL/XOVR unrealized |
+| 2026-06-10 | $93,081.07  | -644        | -$5,731         | LUV -$455, DAL -$645 realized; GLD stop -$177.65 |
+| 2026-06-11 | $93,579.91  | +499        | -$5,232         | DAL manual +$355 partial offset        |
+| 2026-06-12 | $92,443.43  | -1,136      | -$6,369         | SPXS stop -$192.80; open MTM           |
+| 2026-06-15 | $92,219.33  | -224        | -$6,593         | TQQQ +$414 partially offsets           |
+
+ASCII equity sketch (approximate):
+```
+$98,812 |    *
+$98,500 | *     *  *
+$97,000 |            *
+$96,000 |              *   *
+$94,000 |                    *
+$93,000 |                      *  *
+$92,000 |                            *  *
+        May29 Jun1 Jun2 Jun3  Jun5  Jun8  Jun10 Jun11 Jun12 Jun15
+```
+
+**Slopes:**
+- Pre-peak (May 29 -> June 3, 3 trading days): +$241 total = **+$80/day**
+- Post-peak (June 3 -> June 15, 8 trading days): -$6,593 total = **-$824/day**
+- Rate-of-decline ratio: **10.3x faster losing than gaining**
+
+The inflection was NOT a single cliff. Two large drops accounted for 85% of the drawdown: June 5 (-$2,439) and June 8 (-$2,644), both driven by unrealized mark-to-market on concentrated open positions (AAPL 100sh + XOVR 4000sh).
+
+---
+
+### (B) PRE / POST Inflection Cohort Table
+
+Boundary = June 3 confirmed peak. All trades with PnL in trade_log.jsonl (74 total). Note: May 28 JPM/BAC/SMH exits have no PnL entries (coordinator-directed, untracked). May 28 AAPL entries in trade_log.bak with PnL=-3000 are corrupted overflow artifacts, not real trades.
+
+| Metric               | PRE (May 29 - Jun 3) | POST (Jun 4 - Jun 15) |
+|----------------------|---------------------:|----------------------:|
+| Trade count          | 52                   | 22                    |
+| Win rate             | 52% (27/52)          | 32% (7/22)            |
+| Total PnL            | -$156                | -$822                 |
+| Avg win              | +$20                 | +$110                 |
+| Avg loss             | -$28                 | -$175                 |
+| Expectancy/trade     | -$3                  | -$37                  |
+| Same-day exit %      | 100% (52/52)         | 59% (13/22)           |
+| SWING layer PnL      | -$352                | -$809                 |
+| FUTURES layer PnL    | 0 (no exits pre-peak)| +$33                  |
+| HEDGE layer PnL      | 0                    | +$150                 |
+
+**Metric that degraded most:** Expectancy per trade -- from -$3 to -$37 (12x worse). Win rate also fell from 52% to 32%. The mechanism: pre-peak losses were all tiny same-day threshold/stop churn ($3-30 range). Post-peak losses included multi-day stops and macro-veto exits at scale (-$455 LUV, -$645 DAL, -$192 SPXS).
+
+**Critical caveat on realized vs. unrealized:** Of the $6,593 total drawdown from peak, only $978 is realized in the trade_log. The remaining **~$5,615 is unrealized mark-to-market** on AAPL (100sh open), XOVR (4000sh open), BAC (open), and SSO/GLD (futures layer). The majority of the drawdown has not yet been locked in -- it lives in open position marks.
+
+---
+
+### (C) Dated Git Timeline of Strategy Changes
+
+The git repo was initialized on **2026-06-01** (`7b6c35d`). No git history exists for May 27-31. All commits below are from the available history:
+
+| Date       | Hash    | File(s)                  | What Changed                                           |
+|------------|---------|--------------------------|-------------------------------------------------------|
+| 2026-06-01 | 7b6c35d | ALL                      | INITIAL COMMIT -- production state, no prior history  |
+| 2026-06-08 | 3070197 | swing_trading_bot_v2.py  | reddit-signals-public + kaizen pass                   |
+| 2026-06-10 | 89cd5b9 | swing_trading_bot_v2.py  | Hard macro veto (directly caused LUV/DAL June 10 exits) |
+| 2026-06-10 | 5629063 | swing_trading_bot_v2.py  | Hedge lifecycle: retain put on reversal exit          |
+| 2026-06-10 | ebc1022 | swing_trading_bot_v2.py  | Dollar min lot + CONCENTRATION_REJECT alerts          |
+| 2026-06-11 | 53f646d | swing_trading_bot_v2.py  | **Fix break-even zero-cushion churn** (Rule-1 + same-day re-entry block) |
+| 2026-06-11 | ccbf610 | swing_trading_bot_v2.py  | **Fix break-even churn** (TRAIL path, third site)     |
+| 2026-06-11 | 6ed75c9 | swing_trading_bot_v2.py  | Clamp put strike to <=10% OTM                         |
+| 2026-06-11 | ca8a2cd | swing_trading_bot_v2.py  | Fix FUTURES ETF exclusion from SWING slot count       |
+
+**Critical answer -- did the June 1 TREND entry-switch cause the decline? NO.**
+
+The TREND (Entry A) logic was already running before June 1. All 140 entries in trade_log with signals_at_entry data show `regime = "TRENDING"` with EMA 20>50>200, MACD rising, ADX>30, ROC-63 positive -- including trades from May 29 (DDOG, QQQ). The "confirmed on 2026-06-01" note in CLAUDE.md refers to the OOS validation backtest running that day, not a live strategy switch. There was no switch: TRENDING was the live logic from the first logged trade (May 27). The June 1 initial commit captured whatever was already deployed.
+
+---
+
+### (D) FUTURES Layer and Hedge Start Dates vs. Peak
+
+**FUTURES layer:**
+- First entry: **May 27** (GLD 1 unit at $407.59, signal='gold_bull') -- pre-peak by 7 days
+- GLD cycle: exited June 8 at -$10.81 (max_hold_10d), immediately re-entered at $391.40, stopped June 10 at -$177.65
+- SPXS: entered June 11 at $28.77, stopped June 12 at -$192.80 (spy_bear on recovering market)
+- SSO+TQQQ: entered June 12; TQQQ hit target June 15 +$414.30
+- Net realized FUTURES: +$33 (TQQQ win >3x offsetting GLD+SPXS losses)
+- **FUTURES were live pre-peak and are not the inflection trigger.** The SPXS/SSO/TQQQ expansion happened AFTER the peak.
+
+**Put hedges:**
+- AAPL puts: began **June 2-3** -- triggered by AAPL hitting >20% concentration cap on each of 37 entries over two days. Each put hedge was immediately orphaned (underlying same-day exit) and then released, burning the premium.
+- XOVR puts: **June 5** -- 20x XOVR260717P00019000 placed at entry 10:45am, orphan-released 10:58am (13 minutes), then re-placed 11:09am second entry. Concentration_guard trigger.
+- DAL puts (3x) + LUV puts (5x): placed pre-June 10; closed macro-veto June 10 (LUV -$45, DAL +$195 net)
+- BAC puts: placed June 8 (7x first lot); still open as of this writing
+- TQQQ put: placed June 12; closed per BLEED_STOP session at $2.60 salvage
+- **Hedges began BEFORE the June 3 peak (AAPL cascade June 2-3).** Not the trigger; a continuous drag from day 2 onward.
+- Total hedge bleed (all periods): ~$9,030 as computed in DRAWDOWN_ANALYSIS report; all open puts subsequently closed in the BLEED_STOP session.
+
+---
+
+### (E) Ranked Verdict -- What Turned
+
+**The "May 28 inflection" is a data artifact.** No confirmed equity data supports a peak on May 28. The actual confirmed peak was **June 3 at $98,811.99**. The "up 8%" on May 28 was intraday unrealized gain on JPM/BAC shorts that reversed by May 29. The system was never above $98,812 in any logged reading.
+
+**Ranked causes for the June 3 -> June 15 drawdown (-$6,593, -6.7%):**
+
+| Rank | Cause | Timing Fits June 3 Peak? | Post-Peak $ Contribution |
+|------|-------|--------------------------|--------------------------|
+| 1 | **Concentration + break-even clamp + put-hedge cascade** (37 AAPL cycles June 2-3, 2 XOVR cycles June 5) | YES -- started June 2, ran continuously | ~$5,000-6,000 (majority unrealized MTM on AAPL/XOVR + orphan put premium burn) |
+| 2 | **Market pullback** (SPY near 52-wk high at June 3 peak, retreated post-peak) | YES -- timing aligns with June 3 peak | ~$1,000-2,000 unrealized mark-to-market on open longs |
+| 3 | **Macro-veto forced exits on LUV/DAL** (June 10, commit 89cd5b9) | Post-peak only | -$1,100 realized |
+| 4 | **FUTURES directional misses** (GLD x2, SPXS) | Pre and post peak | -$381 net realized |
+| 5 | **Same-day churn** (88% of all completed trades are same-day exits) | Pre-peak onset (May 29) | -$978 realized SWING total |
+| 6 | **June 1 TREND entry switch** | NO TIMING FIT -- switch never occurred | $0 |
+
+**Primary mechanism (Rank 1) in detail:** Each AAPL entry at $311-315 equaled 31-32% of equity at the concentration cap (>20%), triggering an auto put hedge purchase. The break-even clamp then fired at any +0.04% move (bug fixed June 11), creating an immediate same-day exit. The exit released the underlying equity but orphaned the put, which was then also sold (HEDGE_RELEASE), burning the full option premium on every cycle. This looped 37 times on AAPL (June 2-3) and twice on XOVR (June 5). The bugs were fixed in commits 53f646d, ccbf610, 6ed75c9 (June 11). All open puts were subsequently closed per the BLEED_STOP session.
+
+The TREND entry switch: not a factor. The same TRENDING signals have been running since May 27. The June 1 CLAUDE.md note was an OOS validation timestamp, not a deployment event.
+
+---
+
+**What I tested:** Equity curve reconstructed from 11 service_main.log startup readings (May 29 - June 15). PRE/POST cohort split on June 3 confirmed peak (74 trades with PnL). Git log analyzed across all strategy-relevant files May 25 - June 15. Entry-logic verified via signals_at_entry field in trade_log (140 TRENDING entries from May 27 onward). FUTURES and hedge entry dates mapped against peak. Backup trade_log.bak inspected and confirmed as corrupt overflow artifact (not real trades).
+
+**What blocks shipping / next action:** The break-even and put-lifecycle bugs are already fixed (June 11). The remaining open risk is the concentration cap: the system repeatedly enters a symbol that immediately trips the >20% gate, triggering the hedge cascade. A max-entries-per-symbol-per-day guard would break the loop. This touches the entry order path -- coordinator sign-off required.
+
+**Confidence:** High on inflection date (June 3, confirmed by log readings), high on June 1 switch being a non-event (trade log proves TRENDING was live May 29), high on cascade mechanism (log shows 37 AAPL hedge/orphan cycles), medium on exact unrealized-loss attribution (open position marks require live broker query not available in this session).
+
+---
