@@ -199,6 +199,19 @@ class ForexLayer:
                 logger.error(f"ForexLayer order error ({etf}): {e}")
                 result = {"status": "error", "id": "ERROR"}
 
+            # Validate broker acceptance before recording the position. The order
+            # result was previously discarded, so a rejected/errored order was
+            # still tracked as an open position and logged as a successful
+            # "FOREX ENTRY" (phantom position). Skip recording on any non-accepted
+            # status.
+            _status = str(result.get("status", "")).lower()
+            if _status in ("error", "rejected", "canceled", "cancelled", "expired"):
+                logger.warning(
+                    f"FOREX ENTRY ABORTED: {etf} x{qty} order not accepted "
+                    f"(status={_status or 'unknown'}) — position not recorded"
+                )
+                continue
+
             position = {
                 "etf":         etf,
                 "signal_key":  sig["signal_key"],
