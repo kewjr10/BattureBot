@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -503,6 +503,7 @@ class Trade:
     stop_loss:       float = 0.0
     target:          float = 0.0
     highest_close:   float = 0.0
+    lowest_close:    float = 0.0   # SWING MFE trail (SELL): lowest favorable price seen
     score:           float = 0.0
     hold_days:       int   = 0
     spy_bear_streak: int   = 0
@@ -793,6 +794,12 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
     # live-bot +6% partial / +12% full structure; sweepable for Sharpe research.
     swing_partial_pct = flags.get("swing_partial_pct", 0.06)
     swing_full_pct    = flags.get("swing_full_pct",    0.12)
+    # Track C (NIGHT_REVIEW_MFE): MFE/peak-profit trailing stop on the SWING
+    # remainder. 0.0 = off (use fixed +full_tp exit, current behavior). When >0,
+    # the full-target exit is replaced by a trail that exits after giving back
+    # `swing_mfe_trail` of the peak unrealized profit (e.g. 0.15 = give back 15%
+    # of max favorable excursion). Stop-loss and +partial behavior are unchanged.
+    swing_mfe_trail   = flags.get("swing_mfe_trail",   0.0)
 
     tradeable    = prep["tradeable"]
     ts_idx       = prep["ts_idx"]
@@ -863,6 +870,37 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                     full_tp    = t.entry_price * ((1 + _fp) if t.direction == "BUY"
                                                   else (1 - _fp))
 
+                    # Track C: effective full-exit trigger. swing_mfe_trail>0
+                    # replaces the fixed full-target with a peak-profit trail
+                    # (exit after giving back `swing_mfe_trail` of max favorable
+                    # excursion). swing_mfe_trail==0 → unchanged fixed-target.
+                    if swing_mfe_trail > 0.0:
+                        _full_reason = "SWING_MFE_TRAIL"
+                        if t.direction == "BUY":
+                            if hi_val > t.highest_close:
+                                t.highest_close = hi_val
+                            if t.highest_close > t.entry_price:
+                                _mfe_stop = t.entry_price + (1.0 - swing_mfe_trail) * (t.highest_close - t.entry_price)
+                                _full_hit = close_val <= _mfe_stop
+                                _full_px  = min(close_val, _mfe_stop)
+                            else:
+                                _full_hit, _full_px = False, full_tp
+                        else:
+                            if t.lowest_close <= 0.0:
+                                t.lowest_close = t.entry_price
+                            if lo_val < t.lowest_close:
+                                t.lowest_close = lo_val
+                            if t.lowest_close < t.entry_price:
+                                _mfe_stop = t.entry_price - (1.0 - swing_mfe_trail) * (t.entry_price - t.lowest_close)
+                                _full_hit = close_val >= _mfe_stop
+                                _full_px  = max(close_val, _mfe_stop)
+                            else:
+                                _full_hit, _full_px = False, full_tp
+                    else:
+                        _full_reason = "SWING_TARGET"
+                        _full_px     = full_tp
+                        _full_hit    = (hi_val >= full_tp) if t.direction == "BUY" else (lo_val <= full_tp)
+
                     if t.direction == "BUY":
                         # 3-bar dead-money exit (no favorable move after 3 bars)
                         if atr_stop and t.hold_days == 3 and close_val <= t.entry_price:
@@ -883,14 +921,14 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                             t.position_dollar     *= 0.5
                             t.stop_loss            = round(t.entry_price * 1.005, 4)
                             # Full target also hit on same bar → close remaining immediately
-                            if hi_val >= full_tp:
+                            if _full_hit:
                                 if apply_tax_filter(t, dt)[0] == "HOLD_FOR_LTCG":
-                                    log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} SWING_TARGET ({(dt - t.entry_date).days}d)")
-                                _close_trade(t, dt, full_tp, "SWING_TARGET"); closed = True
-                        elif hi_val >= full_tp:
+                                    log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} {_full_reason} ({(dt - t.entry_date).days}d)")
+                                _close_trade(t, dt, _full_px, _full_reason); closed = True
+                        elif _full_hit:
                             if apply_tax_filter(t, dt)[0] == "HOLD_FOR_LTCG":
-                                log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} SWING_TARGET ({(dt - t.entry_date).days}d)")
-                            _close_trade(t, dt, full_tp, "SWING_TARGET"); closed = True
+                                log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} {_full_reason} ({(dt - t.entry_date).days}d)")
+                            _close_trade(t, dt, _full_px, _full_reason); closed = True
                         elif t.hold_days >= SWING_TIME_STOP:
                             if apply_tax_filter(t, dt)[0] == "HOLD_FOR_LTCG":
                                 log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} SWING_TIME ({(dt - t.entry_date).days}d)")
@@ -915,14 +953,14 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                             t.position_dollar     *= 0.5
                             t.stop_loss            = round(t.entry_price * 0.995, 4)
                             # Full target also hit on same bar → close remaining immediately
-                            if lo_val <= full_tp:
+                            if _full_hit:
                                 if apply_tax_filter(t, dt)[0] == "HOLD_FOR_LTCG":
-                                    log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} SWING_TARGET ({(dt - t.entry_date).days}d)")
-                                _close_trade(t, dt, full_tp, "SWING_TARGET"); closed = True
-                        elif lo_val <= full_tp:
+                                    log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} {_full_reason} ({(dt - t.entry_date).days}d)")
+                                _close_trade(t, dt, _full_px, _full_reason); closed = True
+                        elif _full_hit:
                             if apply_tax_filter(t, dt)[0] == "HOLD_FOR_LTCG":
-                                log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} SWING_TARGET ({(dt - t.entry_date).days}d)")
-                            _close_trade(t, dt, full_tp, "SWING_TARGET"); closed = True
+                                log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} {_full_reason} ({(dt - t.entry_date).days}d)")
+                            _close_trade(t, dt, _full_px, _full_reason); closed = True
                         elif t.hold_days >= SWING_TIME_STOP:
                             if apply_tax_filter(t, dt)[0] == "HOLD_FOR_LTCG":
                                 log.debug(f"  Tax advisory HOLD_FOR_LTCG: {t.symbol} SWING_TIME ({(dt - t.entry_date).days}d)")
@@ -1345,6 +1383,11 @@ def _build_swing_calendar(
                                      # (the pair's bull_ema/bear_ema already in the signal),
                                      # NOT SPY's is_bull/is_bear. Lets forex signal in any
                                      # equity regime (and admits forex SHORTs at all).
+    # N-018 2026-06-15 — regime-conditional RSI widening (NIGHT_REVIEW_R003)
+    rvol_widen_rsi: bool = False,    # True → on high-vol days widen the BUY RSI band to
+                                     # [40,75] (vs [rsi_buy,70]); SELL to [25,60] (vs [30,rsi_sell]).
+    spy_rvol_map: Optional[Dict] = None,   # ts → SPY 20d annualized realized vol
+    rvol_high_threshold: float = 0.22,     # rvol above this = "high-vol regime"
 ) -> Dict[pd.Timestamp, List[Tuple[str, str, float, float, float]]]:
     """
     SWING entry signals matching swing_trading_bot_v2.py score_trending() logic.
@@ -1411,6 +1454,15 @@ def _build_swing_calendar(
         # rsi_buy / rsi_sell are patchable inner bounds; outer caps (70 / 30) are fixed.
         rsi_bull_ok = rsi.notna() & (rsi >= rsi_buy) & (rsi <= 70)   # C-P-031
         rsi_bear_ok = rsi.notna() & (rsi >= 30) & (rsi <= rsi_sell)  # C-P-031
+        # N-018: in high-vol regimes, widen the RSI band instead of blocking entries.
+        if rvol_widen_rsi and spy_rvol_map:
+            _rv_series = pd.Series(
+                {ts: spy_rvol_map.get(ts, 0.0) for ts in df.index}, index=df.index)
+            _hi = _rv_series > rvol_high_threshold
+            rsi_bull_hi = rsi.notna() & (rsi >= 40) & (rsi <= 75)
+            rsi_bear_hi = rsi.notna() & (rsi >= 25) & (rsi <= 60)
+            rsi_bull_ok = (_hi & rsi_bull_hi) | (~_hi & rsi_bull_ok)
+            rsi_bear_ok = (_hi & rsi_bear_hi) | (~_hi & rsi_bear_ok)
 
         # ── Volume: 1.5x average for equities (forex exempt) ─────────────────
         # vol_filter gates whether the equity volume-confirmation requirement

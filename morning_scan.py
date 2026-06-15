@@ -8,6 +8,7 @@ applies structural filter, and outputs top-10 ranked candidates.
 """
 
 import logging
+import sys
 from datetime import date
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -551,9 +552,19 @@ def run_morning_scan() -> str:
 
 
 if __name__ == "__main__":
+    # Log messages contain box-drawing chars (═) and en-dashes. On a Windows
+    # console the default stdout codec is cp1252, which raises UnicodeEncodeError
+    # in the StreamHandler ("--- Logging error ---") and drops the line. Force
+    # the stream to UTF-8 (3.7+: reconfigure); fall back to a replace-on-error
+    # handler if reconfigure is unavailable.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    _stream = logging.StreamHandler(sys.stdout)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
-        handlers=[logging.StreamHandler()],
+        handlers=[_stream],
     )
     run_morning_scan()

@@ -17,7 +17,6 @@ Hard rules enforced in this file:
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 from typing import Optional
 
@@ -30,12 +29,48 @@ try:
 except OSError:
     pass  # non-fatal
 
+
+class _RedactingFormatter(logging.Formatter):
+    """Formatter that scrubs the OANDA account ID / API key from every line.
+
+    oandapyV20 + requests embed the account-bearing URL (/v3/accounts/{id}/...)
+    in connection-error strings, which then get logged verbatim via ``%s``. That
+    wrote the account number to forex_broker.log thousands of times. Redacting at
+    the formatter (not each call site) catches all current AND future log lines.
+    Secrets are loaded lazily so import never hard-depends on config.
+    """
+
+    _secrets: Optional[list] = None
+
+    def _load_secrets(self) -> list:
+        if self._secrets is None:
+            vals = []
+            try:
+                import config as _cfg  # noqa: PLC0415
+                for name, mask in (("OANDA_ACCOUNT_ID", "<OANDA_ACCT>"),
+                                   ("OANDA_API_KEY", "<OANDA_KEY>")):
+                    v = getattr(_cfg, name, "")
+                    if isinstance(v, str) and len(v) >= 8:
+                        vals.append((v, mask))
+            except Exception:
+                pass
+            self._secrets = vals
+        return self._secrets
+
+    def format(self, record: logging.LogRecord) -> str:
+        s = super().format(record)
+        for val, mask in self._load_secrets():
+            if val in s:
+                s = s.replace(val, mask)
+        return s
+
+
 logger = logging.getLogger(__name__)
 if not logger.handlers:
     try:
         _fh = logging.FileHandler(_LOG_DIR / "forex_broker.log")
         _fh.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+            _RedactingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
         )
         logger.addHandler(_fh)
     except OSError:

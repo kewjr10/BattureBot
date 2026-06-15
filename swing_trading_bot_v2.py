@@ -29,12 +29,11 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
 import schedule
-import threading
 import yfinance as yf  # Fallback only — Schwab market data used when authenticated
 from schwab_auth import SchwabTokenManager
 import contrarian_monitor
 import execution_score
-from hold_classifier import HoldSignal, is_hold_candidate
+from hold_classifier import is_hold_candidate
 import trade_decider
 from trade_decider import structural_filter
 try:
@@ -149,7 +148,6 @@ def _alert_entry_blocked_concentration(
 #   See: agents/human_action_required.md item 16 for complete setup steps.
 _BROKER_MODE = getattr(config, "BROKER_MODE", "PAPER")
 
-from config import SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, SCHWAB_ACCOUNT_ID, BROKER_MODE
 from options_broker import AlpacaOptionsBroker
 from moonshot_layer import MoonshotLayer
 from wheel_layer import WheelLayer
