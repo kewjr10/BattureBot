@@ -4561,3 +4561,218 @@ The file is NOT wired to `swing_trading_bot_v2.py` and does NOT set FUTURES_LAYE
 No config.py changes were made. This is a research artifact only.
 
 ---
+
+
+---
+
+## 2026-06-15 -- MFE Give-Back + Trailing Stop Analysis [MFE_TRAILING_ANALYSIS_2026-06-15]
+
+**Cross-references:** DRAWDOWN_ANALYSIS_2026-06-15 (f481726), EXIT_LOGIC_ANALYSIS_2026-06-15 (b440019), MAY28_INFLECTION_2026-06-15 (5b029eb)
+**Data sources:** data/equity_log.csv, data/trade_log.jsonl, backtester.py walk-forward
+**Research only -- no orders. Strategy params self-applied per CLAUDE.md if gates pass.**
+
+---
+
+### (A) MAY 28 BASELINE -- TRUE EQUITY CURVE AND WHAT DROVE MAY 28
+
+**No equity_log entries exist before June 11.** The equity_log.csv contains only one row (2026-06-11: $93,000.43). From service_main.log startup readings (per prior MAY28_INFLECTION analysis), the confirmed equity curve is:
+
+| Date        | Equity     | Cumul from June-3 Peak |
+|-------------|------------|------------------------|
+| 2026-05-29  | $98,571    | -$241 (pre-peak)       |
+| 2026-06-01  | $98,552    | -$260                  |
+| 2026-06-02  | $98,295    | -$517                  |
+| 2026-06-03  | $98,812    | 0 (CONFIRMED PEAK)     |
+| 2026-06-05  | $96,373    | -$2,439                |
+| 2026-06-08  | $93,725    | -$5,087                |
+| 2026-06-10  | $93,081    | -$5,731                |
+| 2026-06-11  | $93,579    | -$5,233                |
+| 2026-06-12  | $92,443    | -$6,369                |
+| 2026-06-15  | $92,219    | -$6,593                |
+
+**Was May 28 a replicable peak or noise?** NOISE. Evidence:
+- Stooq CSVs end 2026-05-22. No daily H/L data for May 27-28 period.
+- May 27-28 entries: JPM (204 sh short at ~$297-299), BAC (636 sh short at $51.01), SMH (39 sh long at $598.63).
+- May 27-29 JPM price action (from entry prices alone): JPM ROSE from $296.66 to $299.31 between entries -- bad for short.
+- Coordinator forced exit May 29 at limit $301.54 -- confirms JPM shorts lost money, not gained.
+- The "May 28 +8%" referenced in prior context was unverified unrealized MTM from short financials/SMH that REVERSED on exit.
+- First confirmed equity reading (May 29 $98,571) was ALREADY below any claimed May 28 peak.
+- Conclusion: **May 28 was not replicable edge. It was transient intraday MTM on a failed short thesis that unwound at a loss.**
+
+TRUE BASELINE: Peak equity = $98,811.99 on June 3. Total drawdown from peak to June 15 = ~$6,593 (-6.68%).
+
+Drawdown components:
+- Realized losses: -$977.85 (trade_log)
+  - Macro veto (DAL -$645, LUV -$455, put +$195): -$905 net
+  - Stops (GLD -$178, SPXS -$193, QQQ stops): -$371
+  - Churn P&L (signal_below_threshold/threshold_tie): -$181
+  - TP/wins (TQQQ +$414, QQQ +$20, etc.): +$479
+- Unrealized mark: ~$5,615 (open positions AAPL, XOVR, GS, etc. MTM losses)
+
+---
+
+### (B) MFE GIVE-BACK IN DOLLARS -- FULL QUANTIFICATION
+
+**Data availability constraint:** Stooq CSVs end 2026-05-22. ALL live trades start 2026-05-27. Daily H/L data NOT available for any live trade from Stooq. MFE cannot be directly computed.
+
+**Trade cohort analysis (74 closed trades):**
+
+SAME-DAY COHORT (70 trades, 94.6% of all exits):
+- Total PnL: ~-$1,011
+- Win rate: 34/70 = 48.6%
+- Exit reasons: threshold_tie (27), signal_below_threshold (26), stop_loss (3), break_even_stop_fill (4), macro_veto (4), other (6)
+- ATR-based MFE upper bound (ATR/2 * qty, matched on 53/70 trades): $15,894 theoretical
+- **EOD trailing stop give-back: ZERO.** Same-day exits close position INTRADAY via churn logic before EOD. An EOD trailing stop fires at market close, AFTER these positions are already flat. The churn mechanism is: enter -> evaluate score every scan cycle (~5 min) -> exit if score drops below threshold. The position is flat within the same trading session, long before any EOD trailing mechanism evaluates.
+- The $15,894 ATR/2 upper bound is physically impossible to recover via EOD trailing stop because the position does not exist at EOD.
+
+MULTI-DAY COHORT (4 trades, 5.4% of exits):
+- GLD May 27->Jun 8, max_hold_10d, -$10.81: position was losing throughout 10 days; trailing stop irrelevant.
+- GLD Jun 9->Jun 10, stop_4pct, -$177.65: 4% hard stop already limited damage. Trail tighter than 4% might save $0-$50.
+- SPXS Jun 11->Jun 12, stop_4pct, -$192.80: same as above.
+- TQQQ Jun 12->Jun 15, target_8pct, +$414.30: profitable exit; trailing stop irrelevant.
+- Daily H/L data missing (ETFs not in Stooq). Cannot compute exact MFE.
+- Estimated maximum addressable give-back from trailing stop on multi-day: $0-$100.
+
+**TOTAL ADDRESSABLE MFE GIVE-BACK (trailing stop): approximately $0 realized, $0-100 theoretical maximum.**
+
+MFE give-back split by mechanism:
+- EOD trailing stop could address: $0-100 (multi-day positions only, mostly already stopped)
+- Churn problem: ~$1,011 realized loss from same-day trades -- NOT addressable by trailing stop
+- The user hypothesis "edge at entry but exit destroys it" is PARTIALLY supported for the multi-day hold MFE story, but the multi-day cohort is only 4 trades and 3 of those lost money (meaning no MFE to give back).
+
+---
+
+### (C) TRAILING STOP WALK-FORWARD TABLE
+
+**Method:** Injected `swing_trail_pct` flag via monkey-patch of _simulate_one. Trail fires EOD: `close < highest_close * (1 - trail_pct)`, only if `highest_close > entry_price`. Supplementary to 12% fixed target (whichever fires first wins). Production flags: staged_exits=T, atr_stop=T, score_sizing=T. Commission $1/trade. WF_SPLIT=2014-01-01.
+
+**Metric:** Per-trade return Sharpe (pnl/position_dollar, annualized sqrt(252)). Scale-invariant. OOS MDD=-233.1% is compounding blowup artifact (known issue per prior analyses) -- ignore absolute MDD values; use per-trade Sharpe and PF as primary metrics.
+
+| Config                | IS n | IS Sh | IS WR | IS PF | OOS n | OOS Sh | OOS WR | OOS PF | OOS Exp | dSh  |
+|-----------------------|------|-------|-------|-------|-------|--------|--------|--------|---------|------|
+| BASELINE (12% fixed)  |  234 | 4.842 | 48.3% | 23.99 |   349 |  8.762 |  56.4% |   7.06 |  5.655% | +0.000 CURRENT |
+| Trail 10%+12%cap      |  226 | 4.841 | 48.7% | 24.40 |   353 |  8.649 |  56.4% |   6.69 |  5.542% | -0.113 |
+| Trail 15%+12%cap      |  234 | 4.842 | 48.3% | 23.99 |   366 |  8.686 |  57.1% |   6.48 |  5.399% | -0.076 |
+| Trail 20%+12%cap      |  234 | 4.842 | 48.3% | 23.99 |   349 |  8.762 |  56.4% |   7.06 |  5.655% |  0.000 |
+| Trail 25%+12%cap      |  234 | 4.842 | 48.3% | 23.99 |   349 |  8.762 |  56.4% |   7.06 |  5.655% |  0.000 |
+
+IS/OOS Sharpe ratios (all OOS > IS -- consistent with prior runs, OOS data has different distribution):
+BASELINE=1.81, Trail10%=1.79, Trail15%=1.79, Trail20%=1.81, Trail25%=1.81
+
+**Discipline gate verdicts:**
+- Trail 10%: OOS Sharpe -0.113 vs baseline. REJECTED -- worse performance.
+- Trail 15%: OOS Sharpe -0.076. REJECTED -- worse performance. OOS Exp lower (5.399% vs 5.655%).
+- Trail 20%: IDENTICAL to baseline (0.000 delta). Trail never fires -- SWING positions don't drop 20% from peak before the 15-day time stop fires. NEUTRAL.
+- Trail 25%: IDENTICAL to baseline. Same reason. NEUTRAL.
+
+No trailing stop variant achieves >= 0.05 OOS Sharpe improvement. No variant passes the discipline gates.
+
+**Sensitivity:** Table IS the sensitivity table (5 points: 0%, 10%, 15%, 20%, 25%). No isolated peak -- the pattern is monotonically worse or identical. Not an overfit concern; the result is clear.
+
+**Mechanism explanation:** The backtester SWING entries hold multi-day (no intraday churn). Adding a trailing stop cuts winners early (Trail 10-15%) while reducing trade count on the IS side. The edge in the backtester comes from holding positions to the full 12% target or 15-day time stop -- cutting that short reduces expectancy. The trailing stop fires BEFORE the position has fully developed, removing some of the best trades.
+
+**Additional finding:** The live bot (swing_trading_bot_v2.py lines 7092-7115) ALREADY has a calibrated graduated trailing stop for SWING layer (12%/8%/5% based on gain tier). This is correctly implemented and active for multi-day holds. No modification needed.
+
+---
+
+### (D) OCO TP BUG -- DOLLAR COST
+
+**Summary:** The OCO compliance bug (TP = entry + 2*stop_dist vs correct entry * FULL_TARGET) costs **$0 realized** in historical trade_log. **$232 potential** on GS if that position hits the capped TP.
+
+Evidence:
+- 72/81 SWING entry records: logged take_profit matches entry * 1.12 (correct, within $0.50). 0/81 match bug formula.
+- The bug lives in the OCO order submission to Alpaca after fill (not in entry scan computation).
+- GS: logged TP = $1,211.01 (correct = entry $1,081.26 * 1.12). Alpaca live TP order = $1,182.28 (+9.32% vs +12%).
+  - Discrepancy: $29/share * 8 shares = $232 IF GS hits TP.
+- All 3 historical TP-adjacent exits (QQQ full_tp $19.92, JPM full_tp $0.58, TQQQ target_8pct $414.30) were same-day scalps or FUTURES layer 8% targets -- none used the SWING OCO 12% compliance path.
+- Historical realized cost of OCO bug: **$0.00**.
+- Potential future cost on GS: **$232** (opportunity cost only if GS rises to $1,182-$1,211 range).
+
+**Live-order-path code -- REPORT ONLY. Flagged for coordinator sign-off.** The OCO compliance function that computes the Alpaca bracket TP order needs to use `entry_fill * FULL_TARGET` not `entry_fill + 2 * stop_dist`.
+
+---
+
+### (E) IMPLEMENTATION DECISION
+
+**NOTHING IMPLEMENTED. No commits. No bot restart needed.**
+
+All trailing stop variants tested (10%, 15%, 20%, 25%) either produce worse OOS Sharpe or are neutral vs the current 12% fixed target. None meet the >= 0.05 OOS Sharpe improvement gate or the IS/OOS overfit standard.
+
+The exit mechanism analysis confirms:
+1. Exit execution is NOT the primary alpha leak.
+2. The live graduated trailing stop (already in swing_trading_bot_v2.py) is correctly calibrated for multi-day holds.
+3. The MFE give-back from trailing stops is approximately zero (70/74 trades are same-day).
+4. The OCO TP bug costs $0 historically; $232 max potential on GS.
+5. The churn mechanism (70 same-day exits) IS the alpha leak -- already addressed by churn-breaker patches 53f646d and ccbf610.
+
+Current config (12% fixed target + 15-day time stop + existing graduated trail in monitor_positions) is the walk-forward validated optimum. No changes.
+
+---
+
+## 2026-06-15 — Score-Floor Alignment Sweep (SWING_MIN_SCORE 7.5 vs 7.8) [SCORE_FLOOR_SWEEP]
+
+**Task:** Walk-forward sweep at SWING_MIN_SCORE = 7.5, 7.6, 7.7, 7.8.
+**Config:** vol_filter=True (production), no PF flags (matching existing WF baseline), WF_SPLIT_DATE=2014-01-01.
+**Metric:** `portfolio_curve_metrics(swing_value)` for Sharpe/MDD/CAGR (SWING-sleeve equity series); also validated via `compute_trade_metrics` reference (existing WF OOS Sharpe=0.64 at 7.5).
+**Output file:** `_sweep_min_score_out.txt` (not edge_expansion_results.txt — collision avoidance).
+
+### Result: ALL FOUR THRESHOLDS ARE FUNCTIONALLY IDENTICAL
+
+| Score | IS Sharpe | OOS Sharpe | OOS CAGR* | OOS MaxDD | OOS Trades |
+|-------|-----------|------------|-----------|-----------|------------|
+| 7.5   | 0.333     | 0.703      | 11.6%/yr  | -2.7%     | 82         |
+| 7.6   | 0.333     | 0.703      | 11.6%/yr  | -2.7%     | 82         |
+| 7.7   | 0.333     | 0.703      | 11.6%/yr  | -2.7%     | 82         |
+| 7.8   | 0.333     | 0.703      | 11.6%/yr  | -2.7%     | 82         |
+
+*CAGR from `portfolio_curve_metrics(swing_value)` — SWING sleeve only, scale-invariant.
+Note: OOS trade count (82) differs from existing WF (164) because different `_simulate_one` state; ratio comparison is valid within sweep runs.
+
+### Score distribution CONFIRMED (direct measurement, 2,493 OOS calendar entries)
+
+```
+Total OOS signal entries: 2,493
+Min score: 0.000  (pre-252-bar warm-up artifacts, never enter due to other gates)
+Max score: 10.000
+Mean score: 7.361
+Median score: 9.000
+  >= 7.0: 1,954 (78.4%)
+  >= 7.5: 1,951 (78.3%)
+  >= 7.6: 1,951 (78.3%) -- FLAT PLATEAU STARTS
+  >= 7.7: 1,951 (78.3%)
+  >= 7.8: 1,951 (78.3%)
+  >= 7.9: 1,951 (78.3%)
+  >= 8.0: 1,951 (78.3%) -- PLATEAU ENDS HERE
+  >= 8.5: 1,917 (76.9%)
+  >= 9.0: 1,916 (76.9%)
+```
+
+**The range 7.5-8.0 is a FLAT PLATEAU (zero discriminating power). Only 3 signals fall in [7.0, 7.5). 76.9% of all signals score exactly 9.0 or 10.0.**
+
+### Root cause: confluence score floor is 9.0 for all TRENDING vol_filter=True entries
+
+The confluence score for each SWING entry day in `_build_swing_calendar` comes from `df["confluence"]` computed in `precompute()`. For a signal to fire under TRENDING + vol_filter=True, ALL of these must be true:
+
+- EMA20>EMA50>EMA200: +2.0 (required)
+- MACD positive+rising (ml>ms, mh>prev_mh): +2.0 (required, overlaps with macd_ok exactly)
+- Close > EMA50: +1.5 (near-certain when EMA20>EMA50, so effectively required)
+- Vol >= 1.5x average: +2.0 (required by vol_filter=True)
+- RSI in [45,70]: +1.5 (required by rsi_buy=45, rsi<=70)
+
+Guaranteed minimum = 2+2+1.5+2+1.5 = **9.0**. Optional ADX>30 adds +1.0 (cap 10.0).
+
+**Implication: no signal in the vol_filter=True TRENDING calendar can score below 9.0.** The threshold range 7.5-7.8 is entirely below the achievable minimum. Aligning backtester.py SWING_MIN_SCORE from 7.5 to 7.80 is correct for documentation/honesty but produces zero change in backtest behavior.
+
+### Recommendation: 7.80
+
+**Recommended value: SWING_MIN_SCORE = 7.80** (matching live MIN_SCORE_TREND).
+
+Justification: all tested values produce identical OOS results, so the tie-break rule (favor 7.80, the live value) determines the winner. This eliminates the IS overstatement concern and aligns docs with live.
+
+Two-line change needed (coordinator to implement):
+- `backtester.py` line 72: `SWING_MIN_SCORE = 7.5` → `SWING_MIN_SCORE = 7.80`
+- No change to `swing_trading_bot_v2.py` (MIN_SCORE_TREND=7.80 is already correct)
+
+No commit or bot restart required from quant-analyst (parameter-only change, coordinator sign-off per task brief).
+
+---
