@@ -800,6 +800,10 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
     # N-016/N-017: SPY realized-vol entry gates (flags override module constants).
     spy_rvol_gate     = flags.get("spy_rvol_gate",     SPY_RVOL_GATE)
     spy_rvol_pct_gate = flags.get("spy_rvol_pct_gate", SPY_RVOL_PCT_GATE)
+    # N-016b: SPY relative-VOLUME (participation) gate — only enter SWING when SPY
+    # VolRatio (today vol / 20d-MA) exceeds the threshold. Off by default.
+    spy_vol_gate      = flags.get("spy_vol_gate", None)
+    spy_volratio_map  = prep.get("spy_volratio_map", {})
     # SWING take-profit levels (fractions of entry). Defaults preserve the
     # live-bot +6% partial / +12% full structure; sweepable for Sharpe research.
     swing_partial_pct = flags.get("swing_partial_pct", 0.06)
@@ -1192,6 +1196,9 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
             _rvol_ok = False
         if spy_rvol_pct_gate is not None and spy_rvol_rank_map.get(ts, 0.5) >= spy_rvol_pct_gate:
             _rvol_ok = False
+        # N-016b: SPY participation gate — block when SPY relative volume below threshold.
+        if spy_vol_gate is not None and spy_volratio_map.get(ts, 1.0) <= spy_vol_gate:
+            _rvol_ok = False
         if swing_open < SWING_MAX and spy_bull and _rvol_ok:
             hold_moon_alloc = sum(
                 t.position_dollar for t in open_trades.values()
@@ -1404,6 +1411,11 @@ def _build_swing_calendar(
                                      # [40,75] (vs [rsi_buy,70]); SELL to [25,60] (vs [30,rsi_sell]).
     spy_rvol_map: Optional[Dict] = None,   # ts → SPY 20d annualized realized vol
     rvol_high_threshold: float = 0.22,     # rvol above this = "high-vol regime"
+    # N-017b 2026-06-15 — per-symbol relative-VOLUME percentile filter (volume variant)
+    rvol_pctile_gate: Optional[float] = None,  # require symbol VolRatio in top X% of its own
+                                               # trailing 60d distribution (e.g. 0.70).
+    # N-018b 2026-06-15 — ADX-conditional RSI band (strong trend → wider RSI)
+    adx_cond_rsi: bool = False,      # ADX>35 → RSI[30,70]; 25<ADX<=35 → [40,65]; ADX<25 → [45,60]
 ) -> Dict[pd.Timestamp, List[Tuple[str, str, float, float, float]]]:
     """
     SWING entry signals matching swing_trading_bot_v2.py score_trending() logic.
@@ -1479,6 +1491,21 @@ def _build_swing_calendar(
             rsi_bear_hi = rsi.notna() & (rsi >= 25) & (rsi <= 60)
             rsi_bull_ok = (_hi & rsi_bull_hi) | (~_hi & rsi_bull_ok)
             rsi_bear_ok = (_hi & rsi_bear_hi) | (~_hi & rsi_bear_ok)
+        # N-018b: ADX-conditional RSI band — strong trend admits more extreme RSI.
+        # ADX>35 → [30,70]; 25<ADX<=35 → [40,65]; ADX<25 → [45,60] (weak branch is
+        # moot under the ADX>25 trending gate but kept for completeness). Bear mirrors.
+        if adx_cond_rsi:
+            _strong = adx.notna() & (adx > 35)
+            _weak   = adx.notna() & (adx < 25)
+            _mid    = adx.notna() & ~_strong & ~_weak
+            rsi_bull_ok = rsi.notna() & (
+                (_strong & (rsi >= 30) & (rsi <= 70)) |
+                (_mid    & (rsi >= 40) & (rsi <= 65)) |
+                (_weak   & (rsi >= 45) & (rsi <= 60)))
+            rsi_bear_ok = rsi.notna() & (
+                (_strong & (rsi >= 30) & (rsi <= 70)) |
+                (_mid    & (rsi >= 35) & (rsi <= 60)) |
+                (_weak   & (rsi >= 40) & (rsi <= 55)))
 
         # ── Volume: 1.5x average for equities (forex exempt) ─────────────────
         # vol_filter gates whether the equity volume-confirmation requirement
@@ -1491,8 +1518,16 @@ def _build_swing_calendar(
         else:
             vol_ok = pd.Series(True, index=df.index)
 
-        buy_sig  = bull_ema & macd_bull & trending & rsi_bull_ok & vol_ok
-        sell_sig = bear_ema & macd_bear & trending & rsi_bear_ok & vol_ok
+        # N-017b: per-symbol relative-volume percentile gate — only take signals when
+        # the name's VolRatio is in the top X% of its own trailing 60d distribution.
+        if rvol_pctile_gate is not None and sym not in FOREX_SYMBOLS:
+            _vr_pctile = df["VolRatio"].rolling(60, min_periods=30).rank(pct=True)
+            rvol_pct_ok = _vr_pctile.notna() & (_vr_pctile >= rvol_pctile_gate)
+        else:
+            rvol_pct_ok = pd.Series(True, index=df.index)
+
+        buy_sig  = bull_ema & macd_bull & trending & rsi_bull_ok & vol_ok & rvol_pct_ok
+        sell_sig = bear_ema & macd_bear & trending & rsi_bear_ok & vol_ok & rvol_pct_ok
 
         # Require 252+ bars of history before signalling
         buy_sig.iloc[:252]  = False

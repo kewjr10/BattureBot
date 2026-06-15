@@ -2382,7 +2382,7 @@ class SwingTradingBot:
         "SPY", "QQQ", "IWM",
     ]
 
-    MAX_POSITIONS = 3
+    MAX_POSITIONS = 6   # DEAD constant (ctor default max_positions wins); kept aligned to 6 to avoid confusion — N-039
     CAPITAL_PER_TRADE = 750.0  # Default; overridden by account balance check
 
     def __init__(
@@ -2391,7 +2391,12 @@ class SwingTradingBot:
         client_secret: str,
         account_id: str,
         watchlist: Optional[List[str]] = None,
-        max_positions: int = 5,
+        # N-039 (2026-06-15): account-Sharpe sweep — SWING_MAX=6 dominates the
+        # prior 5 on ALL axes (acct Sharpe 0.58->0.89, acct MDD -36.2%->-30.8%,
+        # CAGR 6.3%->11.5%) and unblocks high-conviction entries (QQQ/LUV/SMH/DAL).
+        # 8/10/12 do NOT improve further (response is non-monotonic). See
+        # agents/agent_quant_log.md NIGHT_REVIEW_MAXPOS. Restart required to apply.
+        max_positions: int = 6,
         capital_per_trade: float = 750.0,
     ):
         self.api = SchwabAPI(client_id, client_secret, account_id)
@@ -7648,23 +7653,39 @@ def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate _
 
         time.sleep(30)
 
-        # Auto-exit after 4:30 PM ET (no open positions) or 5:00 PM ET (hard stop)
-        try:
-            from zoneinfo import ZoneInfo
-            _et = datetime.now(ZoneInfo("America/New_York"))
-        except Exception:
-            _et = datetime.now()
-        _total = _et.hour * 60 + _et.minute
-        _hard_stop = 17 * 60          # 5:00 PM ET — always exit
-        _soft_stop = 16 * 60 + 30     # 4:30 PM ET — exit if no open positions
-        if _total >= _hard_stop or (_total >= _soft_stop and not bot.open_positions):
-            logger.info(
-                f"Market closed — auto-exit at {_et.strftime('%H:%M')} ET "
-                f"({'hard stop' if _total >= _hard_stop else 'soft stop, no open positions'})"
-            )
+        # Auto-exit decision uses the SAME clock as the `schedule` library
+        # (naive datetime.now()) so the hard stop never pre-empts the last
+        # scheduled job — see _auto_exit_decision for the full rationale.
+        _exit, _reason = _auto_exit_decision(datetime.now(), bool(bot.open_positions))
+        if _exit:
+            logger.info(f"Market closed — auto-exit ({_reason})")
             break
 
     sys.exit(0)
+
+
+def _auto_exit_decision(now: datetime, has_open_positions: bool) -> tuple[bool, str]:
+    """Decide whether the main loop should auto-exit for the day.
+
+    ``now`` MUST be naive host-local time (``datetime.now()``) — the same clock
+    the ``schedule`` library uses to fire jobs. A previous version computed this
+    with ``ZoneInfo("America/New_York")``; on a host whose clock is not set to NY
+    wall time (e.g. a fixed -0500 offset that ignores DST) that ran ~1 hour ahead
+    of the scheduler, so the hard stop fired before the 16:15 daily_status
+    (equity_log) and 17:00 daily_review jobs — they never ran and equity_log went
+    stale. Keeping this on the scheduler's clock guarantees those jobs run first.
+
+    Returns (should_exit, reason). Hard stop 17:05 (after the last 17:00 job);
+    soft stop 16:30 when flat.
+    """
+    total = now.hour * 60 + now.minute
+    hard_stop = 17 * 60 + 5      # 5:05 PM — after the last scheduled (17:00) job
+    soft_stop = 16 * 60 + 30     # 4:30 PM — exit early only if no open positions
+    if total >= hard_stop:
+        return True, f"hard stop {now.strftime('%H:%M')}"
+    if total >= soft_stop and not has_open_positions:
+        return True, f"soft stop {now.strftime('%H:%M')}, no open positions"
+    return False, ""
 
 
 if __name__ == "__main__":  # Fix 2: single entry point — main() is defined above

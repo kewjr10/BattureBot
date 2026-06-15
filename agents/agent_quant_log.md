@@ -4835,3 +4835,67 @@ Reference config: A0 (vol_filter=True, no PF flags). OOS 2014-2026. Repro: _wf_r
   re-run _wf_rvol.py after market close (stable data) on the LIVE config (volF=T+staged+atr+sizing);
   if rvol<0.25 still lifts account Sharpe without unacceptable MDD, enable SPY_RVOL_GATE=0.25 in
   backtester + mirror in morning_scan._check_swing_row with sign-off.
+
+---
+
+## NIGHT_REVIEW — Tracks A/B/C (2026-06-15, Opus 4.8)
+Metric note: account-level portfolio Sharpe (`portfolio_curve_metrics` on
+`daily_equity`) is the decision metric for a compounding account — NOT the
+exit-day-sum trade-level Sharpe. Harness: `_wf_trackA_maxpos.py`,
+`_wf_trackC_mfe.py` (reuse `_wf_overnight.run` / `_wf_portfolio`). Base config =
+LIVE-equivalent (vol_filter=True + staged + atr + score_sizing).
+
+### NIGHT_REVIEW_MAXPOS — Track A: MAX_POSITIONS (backtester SWING_MAX) sweep
+Premise check: MAX_POSITIONS is NOT in config.py (config.py has no sizing/cap
+logic). The live cap is `swing_trading_bot_v2.SwingTradingBot.__init__
+(max_positions=5)`; the class const `MAX_POSITIONS=3` is DEAD (main() never
+passes the arg, so ctor default 5 is the effective live value). `self.open_positions`
+is SWING-only (HOLD/MOON/WHEEL/FX/FUT run separately) so the cap blocks only SWING.
+
+Sweep (OOS 2014-2026, account Sharpe = decision):
+  SWING_MAX=3  : acct 0.84  MDD -21.8%  CAGR  6.1%  n=229  (TL 2.30)
+  SWING_MAX=5  : acct 0.58  MDD -36.2%  CAGR  6.3%  n=382  (TL 0.78)  <- CURRENT live
+  SWING_MAX=6  : acct 0.89  MDD -30.8%  CAGR 11.5%  n=250  (TL 0.70)  <- BEST acct Sharpe+CAGR
+  SWING_MAX=8  : acct 0.78  MDD -21.8%  CAGR  7.1%  n=296  (TL 2.11)
+  SWING_MAX=10 : acct 0.63  MDD -45.6%  CAGR  6.8%  n=291
+  SWING_MAX=12 : acct 0.63  MDD -45.6%  CAGR  6.8%  n=291
+DECISION: IMPLEMENT MAX_POSITIONS 5 -> 6. 5->6 DOMINATES on all three axes
+(Sharpe 0.58->0.89, MDD -36.2%->-30.8%, CAGR 6.3%->11.5%) and unblocks
+high-conviction entries (QQQ 9.5 / LUV 9.5 / SMH 9.0 / DAL 9.0). 8/10/12 do NOT
+help — response is NON-MONOTONIC / path-sensitive (caveat: not a robust global
+optimum; 6 is the best-vs-current, monitor live). Applied: ctor default 5->6 +
+dead const 3->6 in swing_trading_bot_v2.py. Restart required to take effect.
+
+### Track B: position sizing toward $500/day — PREMISE REJECTED
+Premise check: sizing is NOT in config.py. Live sizing (swing_trading_bot_v2
+TradeCalculator): `shares = int(equity * risk_pct / risk_per_share)`, risk_pct
+score-tiered 1.0-2.5%, then capped at `CONCENTRATION_CAP_PCT=0.20` of equity.
+On $91K equity that is ~$18,200 notional per position (the 20% cap) — already
+~4.4x the user's $4,167 "minimum", NOT below it. For a position to fall under
+$4,167 you'd need a >33-55% stop distance (impossible for entered names). So
+positions are NOT undersized; they target ~20% of equity.
+The $500/day target = ~0.55%/day = ~140% annualized on $91K, which is ~13-23x the
+strategy's measured CAGR (6-11%). No sizing parameter makes that safely reachable;
+raising size past 20% breaches the concentration cap + high-vol hedge rule
+(CLAUDE.md) and would blow up drawdown. NOT IMPLEMENTED. If LIVE positions look
+small, cause is elsewhere (high-vol 50% hedge cap, equity-fetch fallback to $750,
+or buying-power limits) — a live-account diagnostic, not a sizing-param fix.
+
+### NIGHT_REVIEW_MFE — Track C: MFE/peak-profit trailing stop vs fixed +12%
+Implemented `swing_mfe_trail` flag in `_simulate_one` (default 0.0 = current
+fixed full_tp; >0 replaces full-target exit with give-back-X%-of-MFE trail; new
+Trade.lowest_close for SELL; SWING_MFE_TRAIL exit reason). Sweep (OOS, live config):
+  fixed +12% (mfe=0): AvgRet/tr 6.63%  acct_Shrp 0.84  acct_CAGR  6.1%  n=229
+  MFE trail 10%     : AvgRet/tr 4.08%  acct_Shrp 1.12  acct_CAGR 13.8%  n=398
+  MFE trail 15%     : AvgRet/tr 4.08%  acct_Shrp 1.11  acct_CAGR 13.7%  n=395
+  MFE trail 20%     : AvgRet/tr 2.17%  acct_Shrp 0.64  acct_CAGR  8.3%  n=678
+  MFE trail 25%     : AvgRet/tr 3.79%  acct_Shrp 0.85  acct_CAGR  9.5%  n=400
+DECISION per the task's stated rule ("maximizes net P&L per trade; implement if it
+beats the fixed target"): NO trailing variant beats fixed on AvgRet/trade (6.63%
+is highest) -> DO NOT implement by that rule. BUT trail 10% (and 15%, consistent)
+MORE THAN DOUBLES account CAGR (6.1%->13.8%) and lifts account Sharpe (0.84->1.12)
+by recycling capital into ~70% more trades — directly serving the $500/day return
+goal. FLAGGED for decision: the per-trade rule and the account-return goal
+disagree. Not auto-implemented (live exit-logic change; account MDD not yet
+captured for the trail variants; needs a robustness/MDD pass before live). Infra
+committed default-OFF (A0 path unchanged, tests green).
