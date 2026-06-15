@@ -4291,6 +4291,34 @@ and the AutoImplementer records the override in `kaizen_patches.py`.
 ---
 
 <!-- STANDING | 2026-06-15 -->
+## N-037: DAILY TRADING PLAN — Thesis, watchlist, entries, exits before market open (STANDING)
+
+**Status:** STANDING — run every night, complete by 09:00 ET. Output written to `plans/trading_plan_YYYY-MM-DD.md` (create `plans/` dir if needed).
+**Owner:** quant-analyst + codebase agent
+**Priority:** P0 — no trading day starts without this document
+
+**Tasks (run in order):**
+
+1. **Macro/geo thesis.** Read data/geo_status.json, logs/geo_monitor.log (last 24h), and any GEO_ALERT entries from logs/alerts.log. Synthesize the overnight macro picture: risk-on or risk-off, key catalysts for the session, sector rotation expectations. Write 3-5 sentences. Flag any binary events scheduled for the day (Fed speakers, earnings, geopolitical triggers).
+
+2. **Watchlist with scores.** Read DataJSON signals array from BattureData.inc. List all symbols with score >= 7.80 and state == "armed". For each: symbol, score, entry thesis (1 line), key risk. Order by score descending. This is the trade candidate list for the open.
+
+3. **Planned entries.** From the armed signals list, identify which will be entered at market open (considering current position count, buying power, sector concentration). For each planned entry: symbol, estimated size, entry type (market/limit), and the specific trigger condition if not market-open (e.g., "enter LUV only if opens above 43.50").
+
+4. **Planned exits.** Read current /v2/positions. For each open position, document: current stop level, target level, and any time-based or event-based exit conditions for the session. Flag any position where the stop needs adjustment based on overnight price action.
+
+5. **Risk snapshot.** Total long exposure ($), total hedge coverage ($), net delta, buying power remaining. Flag if any single position exceeds 12% of equity. Flag if total long exposure exceeds 85% of equity with no index hedge.
+
+6. **OANDA plan.** State the overnight USD_JPY position and thesis. Confirm it's still correct given overnight macro. If flip is warranted, note the action for N-036 to execute.
+
+7. **Write plan.** Output the full plan to `plans/trading_plan_YYYY-MM-DD.md` (date = next trading day). Also write a 3-line summary to logs/daily_plan.log tagged PLAN_READY.
+
+**Output:** `plans/trading_plan_YYYY-MM-DD.md` written and logged by 09:00 ET.
+**Tag:** NIGHT_DAILY_PLAN
+
+---
+
+<!-- STANDING | 2026-06-15 -->
 ## N-036: PRE-MARKET POSITION CLEANUP — Close worthless hedges, enter armed signals (STANDING)
 
 **Status:** STANDING — run every night before market open (target: complete by 09:00 ET). All actions self-apply.
