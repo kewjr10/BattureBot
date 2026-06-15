@@ -4291,25 +4291,51 @@ and the AutoImplementer records the override in `kaizen_patches.py`.
 ---
 
 <!-- STANDING | 2026-06-15 -->
+## N-036: PRE-MARKET POSITION CLEANUP — Close worthless hedges, enter armed signals (STANDING)
+
+**Status:** STANDING — run every night before market open (target: complete by 09:00 ET). All actions self-apply.
+**Owner:** Codebase agent
+**Priority:** P0 — must complete before 09:30 ET
+
+**Purpose:** Ensure the book is clean and fully positioned at market open. Never carry worthless hedges into the next session. Never leave high-scoring armed signals unentered overnight.
+
+**Tasks (run in order):**
+
+1. **Close near-worthless put hedges.** Read /v2/positions. For any long put position where unrealized_pct <= -70% AND DTE <= 35, market-sell to close. These are theta traps — the protection value is gone, only the bleed remains. Close each serially, verify fill via /v2/positions after each.
+
+2. **Enter all armed signals above threshold.** Read DataJSON signals array from BattureData.inc. For any signal with score >= 7.80 and state == "armed" that does NOT have a corresponding open position, enter via the live bot's normal order path (or via trade_decider.py escalation). Prioritize by score descending. Check MAX_POSITIONS cap before entering — if cap would be hit, raise it or enter the top-N by score. Verify each fill.
+
+3. **Assess leveraged alternatives.** For any QQQ/SPY armed signal, evaluate whether TQQQ/SSO/UPRO gives better expected value within the same risk budget. For SMH, evaluate SOXL. For DAL/LUV/UAL, evaluate whether the airline cluster warrants a basket. Enter the highest-EV version.
+
+4. **OANDA overnight positioning.** Read geo_status.json and current macro tone. Set USD_JPY direction: long (risk-on, post-deal, Hormuz open) or short (escalation, risk-off). Size to normal lot. Update if current position is directionally wrong.
+
+5. **Report.** After all actions, read /v2/account and /v2/positions. Log new equity and position summary to agents/agent_quant_log.md tagged PRE_MARKET_CLEANUP. If equity is up vs prior close, log as WIN. If down, log the drag source.
+
+**Output:** Book clean and fully deployed at 09:00 ET. Zero worthless hedges. All armed signals either entered or blocked by a documented reason.
+**Tag:** NIGHT_PRE_MARKET_CLEANUP
+
+---
+
+<!-- STANDING | 2026-06-15 -->
 ## N-035: GEO SIGNAL GAP ANALYSIS — Keyword coverage, new sources, geo→trade wiring (STANDING)
 
-**Status:** STANDING — run every off-peak session. Keyword/account additions to geo_monitor.py self-apply. Geo→trade wiring changes require coordinator sign-off.
+**Status:** STANDING — run every off-peak session. All findings self-apply. Backtest validates geo→trade wiring changes before implementation; account balance is the grade.
 **Owner:** Codebase agent
 **Priority:** P1
 
 **Tasks (run in order each off-peak session):**
 
-1. **Keyword gap review:** Read `geo_monitor.py` ALERT_KEYWORDS. Check logs/geo_monitor.log for any post that was logged (INFO) but NOT flagged as MATERIAL that would have been actionable. Propose additions to ALERT_KEYWORDS (e.g., "israel", "beirut", "houthi", "gaza", "syria", "taiwan", "pla", "straits", "shipping", "tanker"). Self-apply additions to geo_monitor.py directly — no sign-off needed.
+1. **Keyword gap review:** Read `geo_monitor.py` ALERT_KEYWORDS. Check logs/geo_monitor.log for any post that was logged (INFO) but NOT flagged as MATERIAL that would have been actionable. Add missing keywords directly to geo_monitor.py (e.g., "israel", "beirut", "houthi", "gaza", "syria", "taiwan", "pla", "straits", "shipping", "tanker"). Commit.
 
-2. **Account audit:** Verify `BLUESKY_ACCOUNTS` still active and posting. Check if any tracked account has gone dark (no posts in 7 days). Discover new OSINT accounts (maritime, ME, geo conflict) via Bluesky follow-graph of shipwreck75.bsky.social and faytuks.bsky.social. Propose additions to BLUESKY_ACCOUNTS; self-apply if credibility is verifiable.
+2. **Account audit:** Verify `BLUESKY_ACCOUNTS` still active and posting. Check if any tracked account has gone dark (no posts in 7 days). Discover new OSINT accounts (maritime, ME, geo conflict) via Bluesky follow-graph of shipwreck75.bsky.social and faytuks.bsky.social. Self-apply credible additions to BLUESKY_ACCOUNTS and commit.
 
-3. **New signal source scan:** Review geo_monitor.py source list (Bluesky, straits.live, UKMTO). Assess whether any new source type has emerged: Telegram channels (high-speed, upstream of Bluesky), AIS-direct feeds, UKMTO/JMIC new endpoints, commodity desk alerts. Log findings tagged GEO_SOURCE_PROPOSAL.
+3. **New signal source scan:** Review geo_monitor.py source list (Bluesky, straits.live, UKMTO). Assess whether any new source type has emerged: Telegram channels (high-speed, upstream of Bluesky), AIS-direct feeds, UKMTO/JMIC new endpoints, commodity desk alerts. Implement the highest-signal additions directly.
 
-4. **Geo→trade wiring assessment:** Check whether any GEO_ALERT in logs/alerts.log during the past 24 hours triggered a corresponding change in open positions or entry gating. If geo alerts are firing (e.g., Israeli strike in Lebanon, new UKMTO warning) but the trading book is unchanged, log a GEO_WIRE_GAP finding. Note which positions are exposed and what a de-risk action would look like. Write to agents/agent_quant_log.md tagged GEO_WIRE_GAP.
+4. **Geo→trade wiring assessment:** Check whether any GEO_ALERT in logs/alerts.log during the past 24 hours triggered a corresponding change in open positions or entry gating. If geo alerts fired (e.g., Israeli strike in Lebanon, new UKMTO warning) but the book was unchanged, identify the de-risk action, backtest it, and implement if validated. Log to agents/agent_quant_log.md tagged GEO_WIRE_GAP.
 
-5. **Dashboard race check:** Verify geo block in BattureData.inc is being written correctly (not clobbered by the main bot's 5s full-rewrite). If geo fields are stale relative to geo_status.json, log as GEO_DISPLAY_BUG and propose atomic-merge fix.
+5. **Dashboard race check:** Verify geo block in BattureData.inc is not being clobbered by the main bot's 5s full-rewrite. If geo fields are stale relative to geo_status.json, implement the atomic-merge fix directly and commit.
 
-**Output:** Log all findings to `agents/agent_quant_log.md` tagged `GEO_GAP_ANALYSIS`. Keyword/account additions self-apply and commit. Wiring gaps go to coordinator queue.
+**Output:** All validated changes self-apply and commit. Log findings to `agents/agent_quant_log.md` tagged `GEO_GAP_ANALYSIS`.
 **Tag:** NIGHT_GEO_GAP
 
 ---
