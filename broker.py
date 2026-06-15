@@ -924,13 +924,16 @@ class SchwabBroker:
         Return recently filled orders (last ~7 days).
         Compatible with AlpacaBroker.get_filled_orders.
         """
-        from datetime import timezone
+        from datetime import timezone, timedelta
         from datetime import datetime as _dt
         try:
             now = _dt.now(timezone.utc)
-            # Clamp to same month to avoid crossing month boundaries with naive day math
-            from_day = max(1, now.day - 7)
-            from_time = now.replace(day=from_day).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            # Use real date arithmetic. The old `now.replace(day=max(1, now.day-7))`
+            # clamped the start to day 1 of the current month, so during the first
+            # 7 days of every month the window collapsed to a few days (or zero on
+            # the 1st) — under-reporting recent fills. Schwab accepts cross-month
+            # ISO timestamps, so subtracting a timedelta is both correct and safe.
+            from_time = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
             to_time   = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
             resp = requests.get(
                 f"{self.TRADER_URL}/accounts/{self._account_hash}/orders",

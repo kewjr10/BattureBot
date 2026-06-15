@@ -231,7 +231,10 @@ def _window_correct(t: ContrarianThesis, days: int) -> Optional[bool]:
 
 def analyst_accuracy(analyst: str, as_of: date) -> float:
     """Time-weighted accuracy rate over rolling 3-year window. 0.5 = no data."""
-    cutoff = date(as_of.year - 3, as_of.month, as_of.day)
+    # timedelta (not date(year-3, ...)) — the latter raises ValueError when
+    # as_of is Feb 29 (year-3 is not a leap year), crashing the live
+    # contrarian_threshold_bump path once every 4 years. Matches get_active().
+    cutoff = as_of - timedelta(days=365 * 3)
     tw = cw = 0.0
     for t in _theses:
         if t.analyst != analyst:
@@ -255,7 +258,8 @@ def _outlier_stats(analyst: str, as_of: date) -> Tuple[int, int]:
     Outlier call = stock was within 10% of 52wk-high at publish (bullish consensus)
     AND proved correct with >20% underperformance vs SPY at 365 days.
     """
-    cutoff = date(as_of.year - 3, as_of.month, as_of.day)
+    # timedelta (not date(year-3, ...)) — leap-day safe; see analyst_accuracy.
+    cutoff = as_of - timedelta(days=365 * 3)
     total = outlier_correct = 0
     for t in _theses:
         if t.analyst != analyst:
