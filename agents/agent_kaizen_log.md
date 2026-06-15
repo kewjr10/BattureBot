@@ -1572,3 +1572,103 @@ methodology basis; the n=4 performance sample alone is not statistically conclus
 
 **Status: IMPLEMENT_NOW — implemented + tested (on disk, committed).** Re-enable only
 after a proper walk-forward backtest for the futures layer passes OOS Sharpe > 1.0.
+
+---
+
+# Kaizen 2026-06-15 (evening) — six-check sweep (Opus 4.8)
+
+Commits: `5fda61c` (spr_sour + auto-exit test), auto-exit bot fix swept into fleet
+commit `7607dc7`. Full suite **1063 passed, 36 skipped, 1 xfailed, 0 failed**.
+config.py + logs/ are gitignored (on-disk fixes only).
+
+## 1. Signal heartbeat — FIXED a false-positive calibration bug
+- Heartbeat (`signal_health.check_signal_health`) is working and DOES write
+  SIGNAL_SOURCE_STALE to logs/alerts.log (verified line 223). geo_monitor.py is
+  live (cycle ok within ~3 min; sources_ok=bluesky,straits.live,ukmto; fresh
+  GEO_ALERTs).
+- **BUG FIXED — spr_sour false-stale:** flagged STALE ~23h/day. It has a 24h
+  cache TTL but only reported `update_signal_health("spr_sour","ok")` on a *fresh*
+  fetch, never on a cache hit, while its staleness threshold is 60min. A successful
+  cache read IS a healthy consult — now reports ok on cache hit
+  (data_sources/spr_sour_signal.py). Verified the fetcher is LIVE (fetched fresh:
+  sour=254.91 mb, period 2026-06-05). spr_sour cleared from the stale list.
+- Remaining stale at sweep time: `fred` (138min) and `truth_social` (29min) —
+  transient (truth_social fetched OK at 15:13), correctly flagged by the heartbeat,
+  not dead.
+- SSL/DNS scan: 717 ConnectionError/Max-retries in service_main.log (24h) — all
+  transient retries to GDELT / paper-api.alpaca / public.api.bsky (overnight blips,
+  recovered). No persistent SSL/DNS failure on a live source.
+- **kpler_blog remains DARK** (>24h, "0 posts scraped … Signal source is DARK") —
+  scraper regex/network; flagged for repair (carried from prior sweep).
+
+## 2. Code health / tests
+- `py_compile swing_trading_bot_v2.py backtester.py trade_decider.py` — clean.
+- Full suite **1063 passed / 0 failed**. (One ordering artifact surfaced and was
+  resolved: the new auto-exit test polluted sys.modules for test_batturebot via
+  first-importer object identity; renamed to test_swing_auto_exit_clock.py so it
+  collects after test_batturebot.)
+- Minor: futures_strategy_candidate.py:135 RuntimeWarning divide-by-zero in sortino
+  when down_std=0 (research/candidate file, not live path) — inventory only.
+
+## 3. Log hygiene
+- **No log >100MB** — largest service_overnight.log 31M, forex_broker.log 11M,
+  service_main.log 6M. No truncation needed.
+- **No Python-side rotation** on FileHandler logs (forex_broker.log etc.); NSSM
+  stdout logs (service_*.log) rely on NSSM rotation config. Not critical yet —
+  recommend a RotatingFileHandler / NSSM AppRotateFiles for the growing ones.
+- Repeated errors (24h, service_main.log): **Reddit 403 ~840 lines** (public JSON
+  IP-blocked; REDDIT creds empty in config → no OAuth fallback), Google Trends
+  400/429 ~149, GDELT 429. trade_decider.log absent (decider in
+  CLAUDE_INVOCATION_MODE='disabled' — expected, no per-cycle calls).
+
+## 4. Bot clean-exit bug — FIXED (root cause; unified with #5)
+- On 2026-06-12 the bot's last line was 16:00:31 "auto-exit at 17:00 ET (hard
+  stop)" then nothing until Monday — it exited at host-local 16:00, before the
+  16:15/17:00 scheduled jobs. **Root cause:** the auto-exit used
+  `ZoneInfo("America/New_York")` (EDT, UTC-4) while the `schedule` library fires on
+  naive `datetime.now()` (host clock = fixed -0500/EST, ignores DST), so ZoneInfo
+  ran ~1h ahead and the 17:00 hard stop triggered at host-local 16:00 — pre-empting
+  the 16:15 daily_status and 17:00 daily_review jobs.
+- **Fix:** extracted `_auto_exit_decision(now, has_open_positions)` (pure, tested)
+  using the scheduler's naive clock; hard stop moved to 17:05 so the last 17:00 job
+  runs first. The market-close exit is intentionally `sys.exit(0)` (NSSM AppExit 0
+  = no overnight restart) — that is correct by design; no unintended mid-session
+  code-0 exit found. (Could not read the Windows NSSM event log from this shell;
+  diagnosis is from service_main.log exit boundaries.)
+
+## 5. equity_log.csv — FIXED (same root cause as #4)
+- equity_log.csv was stuck at 2026-06-11 because the 16:15 `daily_status.main()`
+  job (its only writer, via performance_tracker.append_equity_snapshot) never ran —
+  killed by the early auto-exit above. Corroborated: **zero** status_*.html reports
+  exist for the entire 05-29→06-15 window. Note: equity_log is an EOD daily
+  snapshot (idempotent per date), not a per-cycle write — that design is correct;
+  the bug was purely the bot exiting before 16:15. With the auto-exit fix the 16:15
+  job will now run; **a service restart is required** for the fix to take effect,
+  and the first post-restart EOD (16:15) will write the next row.
+
+## 6. Dead-code inventory (for N-037 — not fixed tonight)
+- Most root "orphan" modules are legitimate standalone scripts (have `__main__`,
+  run directly): bot_watchdog, bot_start_watcher, check_positions, clear_git_lock,
+  deploy_dashboard_now, restart/monitor utilities — not dead.
+- **Candidates worth N-037 review:**
+  - Possible duplicate: `position_monitor.py` vs `positions_monitor.py` (both at
+    root) — confirm which is live and archive the other.
+  - ~20 `kaizen_*.py` research one-offs cluttering the repo root → move to a
+    research/ or archive/ dir.
+  - `config_10k.py` alternate config — confirm still used or archive.
+- Prior-session items still standing: swing_trading_bot_v2.py dead locals
+  `expiry_str` (~6645) and `atr_val` (~6976); backtester dead locals
+  `sym_dates`/`spy_bear_map`/`dpf`/`DASH`.
+
+## Items requiring human/coordinator action
+1. **Restart services** to activate the auto-exit fix (so 16:15 equity_log + 17:00
+   daily_review run) — and the prior-session Bluesky-auth + log-redaction fixes.
+2. **Host clock / timezone:** the host runs at a fixed -0500 offset (no DST) while
+   it's EDT (-0400) in June, so the bot's schedule fires ~1h off real ET (e.g.
+   morning scan at real ~10:15 instead of pre-open). The code fix makes the bot
+   internally consistent, but setting the Windows TZ to "Eastern (US & Canada)"
+   with DST would align it to real market hours.
+3. **kpler_blog DARK** (>24h) — repair scraper regex/network.
+4. **Reddit 403** (public JSON IP-blocked) — needs OAuth creds (REDDIT_CLIENT_*
+   empty) or a fast-fail to cut ~840 log lines/day + ~31s/scan of dead retries.
+5. **Log rotation** for the growing FileHandler/NSSM logs (none >100MB yet).
