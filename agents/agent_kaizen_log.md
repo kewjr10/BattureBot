@@ -1446,3 +1446,109 @@ Added `restart_bot.py` and `poison_pill.py` to Key files section.
 | `CLAUDE.md` restart instructions | ✅ Added to Hard rules and Key files |
 | Full test suite (246 tests, excl. forex) | ✅ 246 passed, 0 failed |
 | Pre-existing stale `.pyc` causing 1 spurious failure | ✅ Fixed (touched test_batturebot.py mtime) |
+
+---
+
+# Five-Cycle Kaizen Pass — 2026-06-14 (Opus 4.8)
+
+Autonomous five-cycle audit→fix→test→commit pass. Constraints honored: never placed
+broker orders (code-only); all git via `tools/git_lock.py` serialize lock + scoped
+`git commit --only -- <paths>`; `WF_SPLIT_DATE` untouched; backtester walk-forward run
+before/after the one strategy-adjacent change.
+
+**Baselines (start):** test suite `960 passed, 36 skipped, 1 xfailed`; backtester
+walk-forward **OOS Sharpe 0.64 / MDD 11.0% / WR 75.6%** (S-006 gated production).
+**End:** `987 passed` (+27 new tests), backtester OOS Sharpe **0.64** (unchanged —
+no strategy regression; the only strategy-adjacent change was aligning the *live scan*
+to the already-validated backtester, which does not touch backtester logic).
+
+## Cycle 1 — backtester entry point + datetime hygiene  (commits b5ae13d, 5bd8041, + macro fix in fleet 969570a)
+- **`backtester.py` had NO `__main__` block** — the canonical validation command in
+  CLAUDE.md, `python backtester.py --walkforward`, was a silent no-op (exit 0, no output).
+  Added argparse dispatch (`--walkforward` / `--profit-factor` / `--full`). This restored
+  the verification workflow the rest of this task depends on.
+- **`macro_sentinel.py` real bug:** Reddit conflict scanner cutoff used
+  `datetime.utcnow().timestamp()` — a *naive* datetime whose `.timestamp()` is interpreted
+  as LOCAL time, so on a non-UTC host the 2-hour cutoff landed in the *future* and the
+  reverse-chronological loop broke on the first post → **flagged zero conflict posts**.
+  Fixed to `datetime.now(timezone.utc)`. (+3 isoformat deprecations in same file.)
+- `datetime.utcnow()` deprecation cleanup (removal-scheduled API) in scalp_layer,
+  reddit_signals, cost_tracker, spr_sour_signal — using `.replace(tzinfo=None)` to preserve
+  the exact naive-UTC string format.
+- Removed dead imports (trade_decider: macro_sentinel/List/SlackAlerter; morning_scan: timedelta).
+
+## Cycle 2 — phantom positions + crash bugs  (commits 990ff4e, 29ec9e3)
+- **ForexLayer/FuturesLayer.check_entries discarded the broker order result** — a
+  rejected/errored/canceled order was still appended to `self.positions` and logged as a
+  successful ENTRY (phantom position). Added an order-acceptance guard. +4 tests.
+- **`reddit_signal._aggregate_posts` NameError** — user-profile loop referenced
+  `live_universe` (a caller-only var); raised whenever a monitored user returned a recent
+  post (intermittent live crash). Fixed to use the function param. +regression test.
+- **`broker.SchwabBroker.get_filled_orders`** — `from_day=max(1, now.day-7)` clamped the
+  7-day window to the current month, under-reporting fills the first week of every month
+  (zero on the 1st). Fixed to `now - timedelta(days=7)`.
+- **`contrarian_monitor` leap-day crash** — `date(as_of.year-3, ...)` raised ValueError on
+  a Feb-29 `as_of`, crashing the live threshold-bump path every 4 years. Fixed to a
+  timedelta cutoff. +regression test.
+
+## Cycle 3 — signal-quality + fail-open blind spots  (commits 17cd327, db16e0a)
+- **`reddit_signals.trend_scan` bare-ticker matcher had no stop-word filter** — common
+  words that collide with real tickers (ALL=Allstate, ON, DD, CEO, ETF…) inflated mention
+  counts. Added a stop-word set (mirrors the canonical one), exempted the `$cashtag` form,
+  required ≥2 chars bare. A regression test exposed that **"ALL" was missing from BOTH
+  stop-word sets** — added to both files.
+- `symbol_scan`/`trend_scan` now skip stickied/pinned posts before the chronological
+  early-break, so an old pinned post no longer aborts the scan. +3 tests.
+- **`bluesky_sentinel` dark-source blind spot** — a total outage with a cold/missing cache
+  returned `[]` silently (reads downstream as "no geo signals"). Now writes
+  SIGNAL_SOURCE_STALE to logs/alerts.log + logs an error (CLAUDE.md observability rule). +tests.
+- **`concentration_guard` fail-open risk gate** — an earnings-lookup failure (yfinance
+  blocked) silently became "no catalyst" → the looser 20% threshold, letting a possibly
+  pre-earnings concentrated position pass. Now distinguishes "no catalyst" from "couldn't
+  check" and fails SAFE to the 10% threshold on a data gap (adds `data_gap` key); also
+  anchors catalyst day-counts to ET. +4 tests.
+
+## Cycle 4 — live-vs-backtest alignment + BP ledger  (commit 86998a8)
+- **`morning_scan._check_swing_row` omitted the SPY market-regime gate** that the
+  backtester (`_build_swing_calendar`) applies: BUY only in a SPY bull regime, SELL only in
+  bear. The live scan therefore surfaced setups the validated strategy would never trade.
+  Added `_spy_regime()` (mirrors `compute_spy_regime`) and wired it through `run_morning_scan`.
+  Also fixed a warm-up off-by-one (`len > MIN_BARS` to match `buy_sig.iloc[:252]=False`).
+  Walk-forward re-run confirmed backtester OOS Sharpe **unchanged at 0.64**. +7 tests.
+- **`margin_ledger`** — `encumber` dedup and `symbol_encumbered` now compare
+  case-insensitively (as `reconcile_safe` already did), so an in-flight reservation made
+  with one casing is found with another — closes a duplicate-entry-guard gap. Stored casing
+  left verbatim (preserves existing reconcile contract/test). +2 tests.
+
+## Cycle 5 — observability + cleanups  (commit 3892954)
+- **`reddit_signal` outage-vs-quiet conflation** — `_aggregate_posts` now returns
+  `(result, any_success)`. `get_reddit_signals` distinguishes a true total outage (no source
+  responded → write SIGNAL_SOURCE_STALE + stale-cache fallback) from a legitimately quiet
+  result (sources responded, no watchlist mention → cache `{}`, no alert). Previously a quiet
+  night could fall back to stale cache and a real outage raised no alert. +3 tests.
+- **`position_monitor` SCORE_DEGRADING gap made observable** — a restored/externally-opened
+  position has no trade_log entry score, so `score_delta` was forced to 0 and the
+  decay→hedge path silently no-opped. Now annotated in the result reason + debug-logged
+  (hard SIGNAL_EXIT/flip/stack protections were and remain active). Chose observability over
+  a guessed proxy to avoid introducing false exits/hedges on live positions.
+- `kpler_blog_signal` headline fallback switched from a dict-default (always evaluated,
+  never fired on empty title) to `or`.
+- `bot_watchdog` stray f-prefix on a placeholder-less log string.
+
+## Remaining items needing attention
+1. **SWING score-floor discrepancy (needs a backtest decision):** backtester
+   `SWING_MIN_SCORE = 7.5` but live `MIN_SCORE_TREND = 7.80` (the backtester comment claims
+   they "match"). The live scan applies no explicit confluence floor (it ranks + top-N).
+   Reconciling these is a *scoring* change — re-run `backtester.py --walkforward` at 7.80 to
+   confirm OOS Sharpe doesn't drop below 0.64 before changing either constant.
+2. **`swing_trading_bot_v2.py:6956` dead `atr_val`** — computed every monitoring cycle per
+   position but never used (strategy moved to percentage trails). Safe to delete; left
+   untouched this pass to avoid an Edit collision with the live-bot file (heavy concurrent
+   fleet activity). Minor perf only.
+3. **`contrarian_monitor` import-time yfinance fan-out** — `load()` runs at import and
+   `_auto_populate` hits yfinance per thesis (+ full SPY-since-1993 on first `_spy_ret`); a
+   slow/blocked yfinance can stall import. Design smell; deferred (behavior-changing).
+4. **Remaining `datetime.utcnow()` deprecations** in a few peripheral/tool files
+   (qc_master_loop bare `except`, tools/*). Low priority hygiene.
+
+**Test command:** `pytest tests/`  ·  **Backtester:** `python backtester.py --walkforward`
