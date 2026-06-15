@@ -298,3 +298,37 @@ Better stack found (all opt-in, default-off flags; backtest only, NOT yet wired 
 
 No live changes made. All new sim flags default-off; A0/C1 reproduce exactly. Repro: _wf_portfolio.py,
 _wf_overnight.py, _wf_final.py.
+
+---
+## N-036 pre-market prep — 2026-06-15 16:10 ET (for 2026-06-16 open) — INTENT, awaiting sign-off
+
+Three coordinator-gated items surfaced during pre-market audit (no orders placed/cancelled; full detail in plans/trading_plan_2026-06-16.md + logs/premarket_2026-06-16.log):
+
+1. **[ORDER PATH] Compressed take-profits on 5 open positions.** JPM/BAC/SBUX/GS/SSO have OCO TPs BELOW entry×1.12 (old 2R targets that cap winners early). e.g. GS 1182.28 vs correct 1211.28; JPM 333.01 vs 357.27. Root cause: swing_trading_bot_v2.py:4842-4860 — compliance preserves existing TP limits and only applies entry×FULL_TARGET(0.12) when NO TP exists, so already-open positions never get corrected. **Requesting approval for EITHER** (a) one-time re-OCO of the 5 at TP=entry×1.12 (stops unchanged), or (b) code patch at :4848 to correct existing TPs on mismatch (preferred, self-heals). New entries already correct (scanner F target=14.93×1.12 ✓).
+
+2. **[ORDER PATH] Armed signal F (Ford) @ score 9.00 blocked by SWING cap.** Scanner armed F BUY (≥7.80) but SWING is 5/5 (max_positions=5). Entering F requires rotating one out. Recommend rotating **GS** (weakest financial — also relieves the financials breach in #3), then LLY (−3.05%, worst P/L). Requesting approval to rotate + enter (or to hold F). Note: scanner's 2nd pick XAG_USD SELL is NOT tradable — OANDA acct is FX-majors-only (metals 404, coord #7).
+
+3. **[RISK] Financials concentration 54.1% > 40% cap.** JPM+BAC+GS = $27,082 of $50,082 long book. Recommend trimming/rotating one financial (GS) — satisfies #2 simultaneously.
+
+Awaiting explicit sign-off before any live action.
+
+---
+## 2026-06-15 — N-016/17/18 SPY-RVOL gates: backtested, live-enablement GATED (Opus 4.8)
+
+Ran the three PENDING_BACKTEST volatility-gate proposals on the corrected metrics (full results +
+phantom-baseline correction in agent_quant_log.md, tags R001/R002/R003). Outcome:
+- N-018 (RSI widening): worse on all metrics — REJECTED, do not enable.
+- N-017 (percentile gate): headline sleeve jump (pct<0.60 -> 2.10) is a variance-minimization
+  artifact; account metric barely moves; 2022 percentile-adaptivity NOT confirmed — REJECTED as a win.
+- N-016 (hard rvol gate): rvol<0.25 is the only real ACCOUNT improvement (0.77 -> 0.97) but MDD
+  worsens (-24.8% -> -31.8%) on small samples — promising, NOT robust.
+Backtester now has SPY_RVOL_GATE / SPY_RVOL_PCT_GATE constants (DEFAULT None=OFF) + N-018 opt-in;
+all default-off, full suite 1056 passed, A0 path unchanged.
+
+**GATED — needs coordinator action before any live change:** the run was MID-SESSION (15:05 ET) so
+Stooq data updated intraday and cross-run reproducibility broke (baseline n 164->82 vs the 06:00 run).
+DO NOT flip a live SWING entry gate off a non-reproducible backtest. REQUEST: (1) approve an
+after-close stable re-run of _wf_rvol.py on the LIVE config (volF=T+staged+atr+sizing); (2) if
+rvol<0.25 still lifts account Sharpe without unacceptable MDD, sign off on SPY_RVOL_GATE=0.25 +
+mirroring the gate in morning_scan._check_swing_row. The user requested immediate live impl; declined
+tonight per the live-order-path / strategy-threshold sign-off rule + the reproducibility caveat.
