@@ -8264,6 +8264,17 @@ def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate _
     # Daily trade review at 5:00 PM ET
     schedule.every().day.at("17:00").do(_run_daily_review_job)
 
+    # Daily performance report + dashboard regeneration at 5:15 PM ET
+    def _run_daily_report_job():
+        try:
+            from tools.daily_report import generate_daily_report
+            generate_daily_report()
+            logger.info("Daily performance report generated.")
+        except Exception as e:
+            logger.error(f"Daily report job failed: {e}")
+
+    schedule.every().day.at("17:15").do(_run_daily_report_job)
+
     logger.info("Scheduler running. Press Ctrl+C to stop.")
     logger.info("First scan will run within 5 minutes (or immediately if during market hours).")
 

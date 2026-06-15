@@ -38,8 +38,9 @@ _RETRY_MAX_ATTEMPTS = 3
 _RETRY_BASE_DELAY = 1.0
 
 
-def _alpaca_request(method: str, url: str, headers: dict,
-                    action: str = "", **kwargs) -> requests.Response:
+def _retry_request(method: str, url: str, headers: dict,
+                   action: str = "", broker_label: str = "Alpaca",
+                   **kwargs) -> requests.Response:
     """HTTP request with exponential backoff on transient failures (429/5xx)."""
     for attempt in range(1, _RETRY_MAX_ATTEMPTS + 1):
         try:
@@ -49,7 +50,7 @@ def _alpaca_request(method: str, url: str, headers: dict,
                 raise
             delay = _RETRY_BASE_DELAY * (2 ** (attempt - 1))
             logger.warning(
-                f"Alpaca {action} attempt {attempt}/{_RETRY_MAX_ATTEMPTS} "
+                f"{broker_label} {action} attempt {attempt}/{_RETRY_MAX_ATTEMPTS} "
                 f"connection error: {exc} — retrying in {delay:.1f}s"
             )
             time.sleep(delay)
@@ -71,12 +72,19 @@ def _alpaca_request(method: str, url: str, headers: dict,
             delay = _RETRY_BASE_DELAY * (2 ** (attempt - 1))
 
         logger.warning(
-            f"Alpaca {action} attempt {attempt}/{_RETRY_MAX_ATTEMPTS} "
+            f"{broker_label} {action} attempt {attempt}/{_RETRY_MAX_ATTEMPTS} "
             f"returned {resp.status_code} — retrying in {delay:.1f}s"
         )
         time.sleep(delay)
 
     return resp
+
+
+def _alpaca_request(method: str, url: str, headers: dict,
+                    action: str = "", **kwargs) -> requests.Response:
+    """Alpaca-specific retry wrapper (backward compat)."""
+    return _retry_request(method, url, headers, action=action,
+                          broker_label="Alpaca", **kwargs)
 
 
 # ── Mode constants ────────────────────────────────────────────────────────────
@@ -145,6 +153,7 @@ class AlpacaBroker:
         self._positions_cache_ts = 0.0
         self._account_cache = None
         self._account_cache_ts = 0.0
+        self._tradable_cache: dict = {}
         self.connected = False
         self.equity = 0.0          # Set on successful connect; 0 means not yet synced
         try:
@@ -172,6 +181,8 @@ class AlpacaBroker:
             json=payload, timeout=10,
         )
         _raise_alpaca(resp, f"submit order {payload.get('symbol')} {payload.get('type')}")
+        self.invalidate_position_cache()
+        self.invalidate_account_cache()
         data = resp.json()
         return {
             "id":               data.get("id", ""),
@@ -199,6 +210,8 @@ class AlpacaBroker:
             json=payload, timeout=10,
         )
         _raise_alpaca(resp, f"place_bracket_order {symbol}")
+        self.invalidate_position_cache()
+        self.invalidate_account_cache()
         data = resp.json()
         logger.info(
             f"Alpaca bracket order submitted: {side} {qty} {symbol} "
@@ -405,9 +418,10 @@ class AlpacaBroker:
         deadline = time.monotonic() + max_wait
         while time.monotonic() < deadline:
             try:
-                resp = requests.get(
-                    f"{self.BASE_URL}/v2/positions/{symbol}",
+                resp = _alpaca_request(
+                    "GET", f"{self.BASE_URL}/v2/positions/{symbol}",
                     headers=self._headers,
+                    action=f"wait_qty_avail {symbol}",
                     timeout=10,
                 )
                 if resp.status_code == 404:
@@ -438,11 +452,11 @@ class AlpacaBroker:
             "status":               "active",
             "limit":                limit,
         }
-        resp = requests.get(
-            f"{self.BASE_URL}/v2/options/contracts",
+        resp = _alpaca_request(
+            "GET", f"{self.BASE_URL}/v2/options/contracts",
             headers=self._headers,
-            params=params,
-            timeout=10,
+            action=f"get_option_contracts {underlying}",
+            params=params, timeout=10,
         )
         _raise_alpaca(resp, f"get_option_contracts {underlying}")
         return resp.json().get("option_contracts", []) or []
@@ -465,11 +479,11 @@ class AlpacaBroker:
                     "submit_options_order: limit_price required when order_type='limit'"
                 )
             payload["limit_price"] = str(round(float(limit_price), 2))
-        resp = requests.post(
-            f"{self.BASE_URL}/v2/orders",
+        resp = _alpaca_request(
+            "POST", f"{self.BASE_URL}/v2/orders",
             headers=self._headers,
-            json=payload,
-            timeout=10,
+            action=f"submit_options_order {occ_symbol}",
+            json=payload, timeout=10,
         )
         _raise_alpaca(resp, f"submit_options_order {occ_symbol}")
         data = resp.json()
@@ -479,6 +493,33 @@ class AlpacaBroker:
             "filled_qty":       int(data.get("filled_qty") or 0),
             "filled_avg_price": float(data.get("filled_avg_price") or 0.0),
         }
+
+    def is_tradable(self, symbol: str) -> bool:
+        """Check if a symbol is tradable on Alpaca (not delisted/halted).
+        Cached for 1 hour since tradability rarely changes intraday."""
+        now = time.monotonic()
+        cached = self._tradable_cache.get(symbol)
+        if cached is not None and now - cached[1] < 3600:
+            return cached[0]
+        try:
+            resp = _alpaca_request(
+                "GET", f"{self.BASE_URL}/v2/assets/{symbol}",
+                headers=self._headers,
+                action=f"is_tradable {symbol}",
+                timeout=5,
+            )
+            if not resp.ok:
+                result = False
+            else:
+                asset = resp.json()
+                result = (
+                    asset.get("tradable", False)
+                    and asset.get("status", "") == "active"
+                )
+        except Exception:
+            result = True
+        self._tradable_cache[symbol] = (result, now)
+        return result
 
 
 # ── SchwabBroker — Schwab trading (live and paperMoney) ──────────────────────
@@ -551,6 +592,12 @@ class SchwabBroker:
         mode_str = "paperMoney" if practice else "LIVE"
         logger.info(f"SchwabBroker: initialising in {mode_str} mode.")
 
+        self._CACHE_TTL = 30.0
+        self._positions_cache = None
+        self._positions_cache_ts = 0.0
+        self._account_cache = None
+        self._account_cache_ts = 0.0
+
         self.connected = False
         self.equity = 0.0
         try:
@@ -568,6 +615,27 @@ class SchwabBroker:
         if not token:
             raise RuntimeError("No valid Schwab access token. Run: python schwab_auth.py")
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+    def _schwab_get(self, url: str, action: str = "", **kwargs) -> requests.Response:
+        """GET with retry/backoff (matches AlpacaBroker resilience)."""
+        return _retry_request("GET", url, self._get_headers(),
+                              action=action, broker_label="Schwab", **kwargs)
+
+    def _schwab_post(self, url: str, action: str = "", **kwargs) -> requests.Response:
+        """POST with retry/backoff."""
+        return _retry_request("POST", url, self._get_headers(),
+                              action=action, broker_label="Schwab", **kwargs)
+
+    def _schwab_delete(self, url: str, action: str = "", **kwargs) -> requests.Response:
+        """DELETE with retry/backoff."""
+        return _retry_request("DELETE", url, self._get_headers(),
+                              action=action, broker_label="Schwab", **kwargs)
+
+    def invalidate_position_cache(self) -> None:
+        self._positions_cache = None
+
+    def invalidate_account_cache(self) -> None:
+        self._account_cache = None
 
     @staticmethod
     def _raise_schwab(resp: requests.Response, action: str) -> None:
@@ -619,9 +687,9 @@ class SchwabBroker:
     def _fetch_account_number(self) -> str:
         """Fetch the plain account number (used only for suffix validation)."""
         try:
-            resp = requests.get(
-                f"{self.TRADER_URL}/accounts",
-                headers=self._get_headers(),
+            resp = self._schwab_get(
+                f"{self.TRADER_URL}/accounts/accountNumbers",
+                action="fetch_account_number",
                 timeout=10,
             )
             resp.raise_for_status()
@@ -636,20 +704,27 @@ class SchwabBroker:
 
     def get_account(self) -> dict:
         """Return {equity, cash, buying_power}."""
-        resp = requests.get(
+        now = time.monotonic()
+        if (self._account_cache is not None
+                and now - self._account_cache_ts < self._CACHE_TTL):
+            return self._account_cache
+        resp = self._schwab_get(
             f"{self.TRADER_URL}/accounts/{self._account_hash}",
-            headers=self._get_headers(),
+            action="get_account",
             timeout=10,
         )
         self._raise_schwab(resp, "get_account")
         bal = (resp.json()
                .get("securitiesAccount", {})
                .get("currentBalances", {}))
-        return {
+        result = {
             "equity":       float(bal.get("equity", 0.0)),
             "cash":         float(bal.get("cashBalance", 0.0)),
             "buying_power": float(bal.get("buyingPower", 0.0)),
         }
+        self._account_cache = result
+        self._account_cache_ts = now
+        return result
 
     def get_positions(self) -> list:
         """
@@ -657,9 +732,13 @@ class SchwabBroker:
           {symbol, qty, side, unrealized_pl, avg_entry_price, asset_type}
         qty is positive for long, negative for short.
         """
-        resp = requests.get(
+        now = time.monotonic()
+        if (self._positions_cache is not None
+                and now - self._positions_cache_ts < self._CACHE_TTL):
+            return self._positions_cache
+        resp = self._schwab_get(
             f"{self.TRADER_URL}/accounts/{self._account_hash}",
-            headers=self._get_headers(),
+            action="get_positions",
             params={"fields": "positions"},
             timeout=10,
         )
@@ -682,13 +761,15 @@ class SchwabBroker:
                 "avg_entry_price": float(pos.get("averagePrice", 0.0)),
                 "asset_type":      instr.get("assetType", "EQUITY"),
             })
+        self._positions_cache = result
+        self._positions_cache_ts = now
         return result
 
     def get_open_orders(self) -> list:
         """Return all currently working orders for the account."""
-        resp = requests.get(
+        resp = self._schwab_get(
             f"{self.TRADER_URL}/accounts/{self._account_hash}/orders",
-            headers=self._get_headers(),
+            action="get_open_orders",
             params={"status": "WORKING"},
             timeout=10,
         )
@@ -699,13 +780,15 @@ class SchwabBroker:
 
     def _submit_order(self, order_body: dict) -> dict:
         """POST an order; raise on error; return normalised response dict."""
-        resp = requests.post(
+        resp = self._schwab_post(
             f"{self.TRADER_URL}/accounts/{self._account_hash}/orders",
-            headers=self._get_headers(),
+            action=f"submit_order({order_body.get('orderType', '?')})",
             json=order_body,
             timeout=10,
         )
         self._raise_schwab(resp, f"submit_order({order_body.get('orderType', '?')})")
+        self.invalidate_position_cache()
+        self.invalidate_account_cache()
         return self._order_stub(resp)
 
     def place_order(self, symbol: str, qty: int, side: str,
@@ -825,12 +908,14 @@ class SchwabBroker:
 
     def cancel_order(self, order_id: str) -> dict:
         """Cancel a single order by its Schwab order ID. Returns {} on success."""
-        resp = requests.delete(
+        resp = self._schwab_delete(
             f"{self.TRADER_URL}/accounts/{self._account_hash}/orders/{order_id}",
-            headers=self._get_headers(),
+            action=f"cancel_order({order_id})",
             timeout=10,
         )
         self._raise_schwab(resp, f"cancel_order({order_id})")
+        self.invalidate_position_cache()
+        self.invalidate_account_cache()
         logger.info(f"Schwab: cancelled order {order_id}")
         return {}
 
@@ -921,9 +1006,9 @@ class SchwabBroker:
         Return {symbol: {bid, ask, last, volume}} for each requested symbol.
         Uses GET /marketdata/v1/quotes?symbols=SYM1,SYM2,...
         """
-        resp = requests.get(
+        resp = self._schwab_get(
             f"{self.MARKETDATA_URL}/quotes",
-            headers=self._get_headers(),
+            action=f"get_quotes({symbols})",
             params={"symbols": ",".join(symbols), "fields": "quote"},
             timeout=10,
         )
@@ -962,9 +1047,9 @@ class SchwabBroker:
         """
         import pandas as pd
 
-        resp = requests.get(
+        resp = self._schwab_get(
             f"{self.MARKETDATA_URL}/pricehistory",
-            headers=self._get_headers(),
+            action=f"get_candles({instrument})",
             params={
                 "symbol":        instrument,
                 "periodType":    period_type,
@@ -1019,9 +1104,9 @@ class SchwabBroker:
             "orderStrategyType":    "OCO",
             "childOrderStrategies": [sl_leg, tp_leg],
         }
-        resp = requests.post(
+        resp = self._schwab_post(
             f"{self.TRADER_URL}/accounts/{self._account_hash}/orders",
-            headers=self._get_headers(),
+            action=f"submit_oco_order {symbol}",
             json=body,
             timeout=10,
         )
@@ -1113,9 +1198,9 @@ class SchwabBroker:
             "fromDate":     min_expiry,
             "toDate":       max_expiry,
         }
-        resp = requests.get(
+        resp = self._schwab_get(
             f"{self.MARKETDATA_URL}/chains",
-            headers=self._get_headers(),
+            action=f"get_option_contracts {underlying}",
             params=params,
             timeout=15,
         )
@@ -1331,9 +1416,9 @@ class SchwabBroker:
             # ISO timestamps, so subtracting a timedelta is both correct and safe.
             from_time = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
             to_time   = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-            resp = requests.get(
+            resp = self._schwab_get(
                 f"{self.TRADER_URL}/accounts/{self._account_hash}/orders",
-                headers=self._get_headers(),
+                action="get_filled_orders",
                 params={
                     "status":          "FILLED",
                     "fromEnteredTime": from_time,
