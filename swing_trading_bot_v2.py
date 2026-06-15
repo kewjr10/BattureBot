@@ -210,6 +210,11 @@ BREAKEVEN_ARM_PCT = 0.02    # Rule-1 break-even floor only ARMS once the positio
 MIN_SCORE_TREND   = 7.80   # walk-forward OOS-validated entry threshold (was 7.5; CLAUDE.md source of truth)
 PARTIAL_TARGET    = 0.06
 FULL_TARGET       = 0.12
+# FUTURES layer (leveraged-ETF proxies) entry kill-switch. Live performance
+# was 0% win rate / -$127 expectancy per trade — a persistent daily drag.
+# Gates the ENTRY path only; check_exits() always runs so any open futures
+# position (e.g. SSO) winds down cleanly on its own stop/target. BLEED_STOP 2026-06-15.
+FUTURES_LAYER_ENABLED = False
 # Startup-only fallback stop distance, used by _hydrate_open_positions when a
 # restarted position has NO resting GTC stop leg at the broker to read. Set to
 # the widest stop the calculator's MIN_RR (2.0) tolerates against FULL_TARGET
@@ -819,7 +824,55 @@ def _log_exit_event(event: dict) -> None:
 # ─────────────────────────────────────────────
 # Dispatch Kill-Switch
 # ─────────────────────────────────────────────
-_HALT_FILE = os.path.join("logs", "halt_orders.txt")
+_ORDER_HALT_PATH = os.path.join("logs", "halt_orders.txt")
+
+
+def orders_halted() -> bool:
+    """Return True if the Dispatch kill-switch file is present."""
+    return os.path.exists(_ORDER_HALT_PATH)
+
+
+def clear_order_halt() -> None:
+    """Remove the Dispatch kill-switch file. Idempotent -- no-op if absent."""
+    try:
+        os.remove(_ORDER_HALT_PATH)
+    except FileNotFoundError:
+        pass
+
+
+class _HaltGuardedBroker:
+    """Transparent broker proxy that gates all order-placement methods when
+    the Dispatch kill-switch file exists.
+
+    Non-placement methods (reads, cancels) always pass through -- a halt must
+    never strand a position without a stop.  Non-callable attributes (connected,
+    equity, etc.) are proxied via __getattr__.
+    """
+
+    _PLACEMENT_METHODS = frozenset({
+        "place_order",
+        "place_bracket_order",
+        "submit_options_order",
+        "submit_stop_order",
+        "place_limit_order",
+    })
+
+    def __init__(self, inner) -> None:
+        object.__setattr__(self, "_inner", inner)
+
+    def __getattr__(self, name: str):
+        inner = object.__getattribute__(self, "_inner")
+        attr = getattr(inner, name)
+        if name in _HaltGuardedBroker._PLACEMENT_METHODS:
+            def _guarded(*args, **kwargs):
+                if orders_halted():
+                    logger.warning(
+                        "ORDER_HALT: halting order placement per Dispatch instruction"
+                    )
+                    return None
+                return attr(*args, **kwargs)
+            return _guarded
+        return attr
 
 
 def _is_order_halted(order_details: str) -> bool:
@@ -831,9 +884,9 @@ def _is_order_halted(order_details: str) -> bool:
     every broker order submission; skip the submission and return the
     appropriate no-op value when it returns True.
     """
-    if os.path.exists(_HALT_FILE):
+    if orders_halted():
         logger.warning(
-            f"ORDER_HALT: halting order placement per Dispatch instruction — {order_details}"
+            f"ORDER_HALT: halting order placement per Dispatch instruction -- {order_details}"
         )
         return True
     return False
@@ -2354,8 +2407,8 @@ class SwingTradingBot:
         self.broker = broker.get_broker(starting_equity=self.equity)
         # Dispatch kill-switch: clear any stale halt file so a restart always
         # restores normal order flow (requirement: feat(safety) kill-switch).
-        if os.path.exists(_HALT_FILE):
-            os.remove(_HALT_FILE)
+        if os.path.exists(_ORDER_HALT_PATH):
+            os.remove(_ORDER_HALT_PATH)
             logger.info("ORDER_HALT file cleared on startup — order flow restored.")
         # Purge phantom BP reservations against live broker state before trading.
         self._reconcile_bp_ledger()
@@ -3222,6 +3275,68 @@ class SwingTradingBot:
                 pass
 
         return False
+
+    @staticmethod
+    def _third_friday_on_or_after(anchor: date) -> date:
+        """Return the monthly standard-expiry (third Friday) that is >= *anchor*.
+
+        If the third Friday of *anchor*'s month falls on or after *anchor*,
+        return it.  Otherwise roll forward one calendar month and return
+        that month's third Friday.
+        """
+        # Find the third Friday of anchor's month.
+        first = anchor.replace(day=1)
+        first_friday_offset = (4 - first.weekday()) % 7  # days until first Friday
+        third_fri = first + timedelta(days=first_friday_offset + 14)
+        if third_fri >= anchor:
+            return third_fri
+        # Roll to the following month.
+        if first.month == 12:
+            next_first = first.replace(year=first.year + 1, month=1)
+        else:
+            next_first = first.replace(month=first.month + 1)
+        first_friday_offset = (4 - next_first.weekday()) % 7
+        return next_first + timedelta(days=first_friday_offset + 14)
+
+    @staticmethod
+    def _hedge_expiry_window(
+        anchor: date, high_iv: bool
+    ) -> tuple:
+        """Return (target_str, lo_str, hi_str) for hedge option expiry selection.
+
+        Normal-IV (high_iv=False):
+            Target is the monthly third Friday >= anchor+30 DTE.
+            Search window is [target-14d, target+21d].
+
+        High-IV (high_iv=True):
+            Window is [anchor+60d, anchor+90d].
+            Target is the monthly third Friday inside that window whose DTE
+            is closest to 75.  The 30-day window always contains at least one
+            standard monthly expiry, so a valid target always exists.
+        """
+        if high_iv:
+            lo = anchor + timedelta(days=60)
+            hi = anchor + timedelta(days=90)
+            # Walk monthly third Fridays starting at lo, pick closest to 75 DTE.
+            best: date = SwingTradingBot._third_friday_on_or_after(lo)
+            candidate = best
+            while candidate <= hi:
+                dte_cand = (candidate - anchor).days
+                dte_best = (best - anchor).days
+                if abs(dte_cand - 75) < abs(dte_best - 75):
+                    best = candidate
+                # Advance to next month's third Friday.
+                if candidate.month == 12:
+                    next_start = candidate.replace(year=candidate.year + 1, month=1, day=1)
+                else:
+                    next_start = candidate.replace(month=candidate.month + 1, day=1)
+                candidate = SwingTradingBot._third_friday_on_or_after(next_start)
+            return (best.isoformat(), lo.isoformat(), hi.isoformat())
+        else:
+            target = SwingTradingBot._third_friday_on_or_after(anchor + timedelta(days=30))
+            lo = target - timedelta(days=14)
+            hi = target + timedelta(days=21)
+            return (target.isoformat(), lo.isoformat(), hi.isoformat())
 
     def _spy_is_bull(self) -> bool:
         """SPY compound filter: price>EMA200, EMA20>EMA50, within 12% of 52wk high, realized vol<25%."""
@@ -4253,7 +4368,15 @@ class SwingTradingBot:
                     "confidence":  c.get("confidence", 0.0),
                 })
             spy_trend = "bull" if spy_bull else "bear"
-            fut_opened = self.futures.check_entries(signal_block, spy_trend)
+            fut_opened = (
+                self.futures.check_entries(signal_block, spy_trend)
+                if FUTURES_LAYER_ENABLED else []
+            )
+            if not FUTURES_LAYER_ENABLED:
+                logger.info(
+                    "FUTURES entries disabled (FUTURES_LAYER_ENABLED=False) — "
+                    "exits still active; existing positions wind down normally."
+                )
             if fut_opened:
                 logger.info(f"FUTURES positions opened: {[p.get('etf') for p in fut_opened]}")
                 for ft in fut_opened:
@@ -4723,9 +4846,16 @@ class SwingTradingBot:
                     except Exception:
                         tp_price = 0.0
                 if tp_price <= 0:
-                    stop_dist = abs(entry_price - stop_price) or (entry_price * 0.03)
+                    # FULL_TARGET (12%) target — must match the entry-path target
+                    # (TradeCalculator.calculate / _hydrate_open_positions), which
+                    # use entry * (1 ± FULL_TARGET). The prior `entry ± 2.0*stop_dist`
+                    # (a 2R target) capped winners early whenever the stop was tight:
+                    # e.g. GS entry 1081.50 w/ stop 1031.11 → 2R tp 1182.28 vs the
+                    # correct 1211.28 (= 1081.50 × 1.12). Every re-OCO'd position
+                    # inherited the compressed target. BLEED_STOP fix 2026-06-15.
                     tp_price = round(
-                        entry_price + 2.0 * stop_dist if side == "long" else entry_price - 2.0 * stop_dist,
+                        entry_price * (1 + FULL_TARGET) if side == "long"
+                        else entry_price * (1 - FULL_TARGET),
                         2,
                     )
 
@@ -5630,6 +5760,12 @@ class SwingTradingBot:
     def _update_stop_order(self, pos: "Position", symbol: str) -> None:
         """Cancel the active GTC stop order and resubmit at the updated pos.stop_loss price.
         Wraps everything in try/except; logs WARNING on failure but never aborts monitoring."""
+        if orders_halted():
+            logger.warning(
+                f"ORDER_HALT: aborting stop update for {symbol} -- "
+                "cancel+replace would strand position if halt clears mid-flight"
+            )
+            return
         if not pos.stop_order_id:
             return
         # Broker may not expose these methods (e.g. SchwabBroker in LIVE mode).

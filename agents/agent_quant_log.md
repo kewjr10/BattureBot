@@ -4021,3 +4021,63 @@ Current price as of ~13:35 ET: 1078.69. HWM was 1086.98 (+0.51% from entry). Cur
 ### Secondary Finding: Compliance OCO Bug (Coordinator Sign-Off Required)
 
 When the compliance monitor re-issues an OCO for a position whose bracket legs have gone stale, it sets: `tp_price = entry_price + 2.0 * stop_dist` (swing_trading_bot_v2.py ~line 4838). For GS: 2*50.39 = 100.78 -> TP=1182.28 instead of the correct FULL_TARGET=12% -> TP=1211.28. This systematically under-targets by the gap between 2*R and FULL_TARGET*entry whenever stop_dist < FULL_TARGET/2 * entry (which is common: ATR-based stop is typically 3-7%, FULL_TARGET/2=6%). Fix: replace `2.0 * stop_dist` with `entry_price * FULL_TARGET` in the compliance path. **Flagged to coordinator** -- live order path, requires sign-off.
+
+
+---
+
+## BLEED_STOP — 2026-06-15 (tag: BLEED_STOP / ALPHA_PUSH_2026-06-15)
+
+Drawdown-stop work, all changes on disk + tested. Account ~$91,784, -$723 on the day
+(mark-to-market drift on held positions — NOT fired stops or missed exits).
+
+### 1. Put hedges closed (primary realized-damage source)
+Closed all three bleeding long puts serially (read-before/verify-after each):
+XOVR $19P x20 @0.25, BAC $51P x7 @0.14, TQQQ $73P x1 @2.60 — ~$858 salvage recovered,
+theta bleed stopped. These hedges were the primary realized-damage source
+(~ -$9,030 cumulative per drawdown analysis); that bleed source is now gone.
+
+### 2. OCO take-profit bug FIXED (compliance re-OCO target)
+`_portfolio_compliance_scan` (swing_trading_bot_v2.py ~line 4835) computed the
+re-OCO take-profit as `entry +/- 2.0*stop_dist` (a 2R target) instead of the
+canonical `entry * (1 +/- FULL_TARGET)` (12%) used at entry. With a tight stop this
+capped winners early — e.g. GS entry 1081.50 / stop 1031.11 -> tp 1182.28 vs the
+correct 1211.28. Every re-OCO'd position inherited the compressed target.
+FIX: target now `entry * (1 +/- FULL_TARGET)`, matching TradeCalculator.calculate
+and _hydrate_open_positions. Regression test added
+(tests/test_batturebot.py::TestComplianceTakeProfitTarget). NOTE: only re-applies
+to NEW/unprotected positions — existing OCOs (e.g. GS 1182.28) are NOT rewritten by
+the compliance scan (it only recomputes a leg when one is missing), so the live
+GS target is unchanged; fix is forward-looking.
+
+### 3. FUTURES layer entries DISABLED
+`FUTURES_LAYER_ENABLED = False` added; gates the ENTRY path only
+(self.futures.check_entries), exits (check_exits) always run so open positions
+(SSO, GLD) wind down cleanly on their own stop/target. Guard test added
+(tests/test_batturebot.py::TestFuturesLayerDisabled).
+
+FUTURES Sharpe-contribution analysis (quant-analyst, trade_log.jsonl, 2026-05-27..06-15):
+- 4 closed round-trips: GLD -2.65%, GLD -4.13%, SPXS -4.14%, TQQQ +8.98%.
+- Win rate 25% (1/4); avg losing trade -$127.09 (confirms the -$127/trade claim);
+  net realized +$33.04 (only because TQQQ +$414 closed today); profit factor 1.087;
+  per-trade Sharpe proxy -0.076 (NEGATIVE).
+- "0% win rate" was accurate at time of assertion (pre-TQQQ close).
+- backtester.py does NOT model the FUTURES/leveraged-ETF layer at all -> no OOS Sharpe
+  with/without comparison is possible (not fabricated).
+- VERDICT: disable justified. Primary grounds = ZERO walk-forward validation on a
+  ~10% equity allocation (violates "never implement an untested approach"); negative
+  per-trade Sharpe proxy meets the disable gate. Re-enable only after a walk-forward
+  backtest passes OOS Sharpe > 1.0. -> IMPLEMENT_NOW logged to agent_kaizen_log.md.
+
+### 4. LLY / GS stops — left to the bot (per "let the stops work")
+Discretionary tightenings made earlier (LLY 1118, GS 1072, SSO 67.50 gain-lock) were
+all REVERTED by the bot's per-cycle stop logic within one scan. Live bot-managed stops:
+LLY 1084.93 (-3.9%), GS 1007 (-6.8%), SSO 62.66. Per the don't-exit directive, left as-is.
+
+### 5. Restart status (honest)
+Poison pill armed but consumed by a SIBLING NSSM service (shared .restart_requested
+race) — BattureBot-Main did NOT recycle (last startup banner 09:23 CT this morning);
+nssm/schtasks start is access-denied on the non-admin session, so Main cannot be
+deterministically recycled tonight. Main is also past its scan window (no more scans
+today), so old-vs-new code is behaviorally identical until tomorrow's open. The two
+code changes are on disk + committed + tested and will load on tomorrow's cold-start
+(daily ~09:23 CT / before 09:30 ET). No functional gap.

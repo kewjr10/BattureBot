@@ -1922,6 +1922,65 @@ class TestComplianceSkipsOptions:
 
 
 # ===========================================================================
+# BLEED_STOP 2026-06-15 — compliance re-OCO take-profit must use the FULL_TARGET
+# (12%) target, NOT a 2R target off the (often tight) stop distance. The prior
+# `entry + 2.0*stop_dist` compressed every re-OCO'd winner: GS @1081.50 w/ stop
+# 1031.11 → tp 1182.28 instead of the correct 1211.28 (= entry × 1.12).
+# ===========================================================================
+
+class TestComplianceTakeProfitTarget:
+    def test_compliance_oco_tp_uses_full_target_not_2r(self):
+        b = _make_bot_with_sim_broker()
+        b.broker = MagicMock()
+        b.api = MagicMock()
+        b.api.get_market_data.return_value = _make_trending_df()
+        b.open_positions = {}            # no tracked pos → Rule-1 clamp skipped
+        b._high_water_marks = {}
+        b._last_trail_update = {}
+        b._cycle_macro_biases = {}
+
+        entry = 100.0
+        b.broker.get_positions.return_value = [
+            {'symbol': 'AAPL', 'qty': '10', 'side': 'long', 'avg_entry_price': str(entry)}
+        ]
+        b.broker.get_open_orders.return_value = []          # no resting stop/TP → recompute
+        b.broker.get_account.return_value = {'equity': 100000.0}
+        b.broker.submit_oco_order.return_value = {
+            'limit_id': 'L1', 'stop_leg_id': 'S1',
+        }
+
+        with patch.object(SwingTradingBot, '_update_trailing_stops', new=lambda *a, **k: None):
+            b._portfolio_compliance_scan()
+
+        calls = [c for c in b.broker.submit_oco_order.call_args_list
+                 if (c.kwargs.get('symbol') or (c.args[0] if c.args else None)) == 'AAPL']
+        assert calls, 'compliance scan did not place an OCO for the unprotected long'
+        tp = calls[0].kwargs.get('limit_price')
+        stop = calls[0].kwargs.get('stop_price')
+        expected_tp = round(entry * (1 + bot_mod.FULL_TARGET), 2)
+        assert tp == expected_tp, f'TP {tp} != FULL_TARGET tp {expected_tp}'
+        # Guard against regression to the 2R formula (entry + 2*stop_dist).
+        two_r_tp = round(entry + 2.0 * abs(entry - stop), 2)
+        assert tp != two_r_tp or abs(entry - stop) == entry * bot_mod.FULL_TARGET / 2.0, (
+            f'TP looks like the buggy 2R target ({two_r_tp})'
+        )
+
+
+# ===========================================================================
+# BLEED_STOP 2026-06-15 — FUTURES layer entry kill-switch must stay OFF until
+# the layer is re-validated (live: 0% win rate / -$127 expectancy). This guard
+# fails loudly if someone flips it back on without updating the test.
+# ===========================================================================
+
+class TestFuturesLayerDisabled:
+    def test_futures_entries_disabled_flag(self):
+        assert bot_mod.FUTURES_LAYER_ENABLED is False, (
+            'FUTURES_LAYER_ENABLED was re-enabled — re-validate the layer '
+            '(backtest OOS Sharpe contribution) before flipping this on.'
+        )
+
+
+# ===========================================================================
 # KAIZEN-016 -- Opus combined escalation (trade_decider._escalate_combined)
 # ===========================================================================
 

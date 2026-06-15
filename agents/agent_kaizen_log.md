@@ -1552,3 +1552,23 @@ to the already-validated backtester, which does not touch backtester logic).
    (qc_master_loop bare `except`, tools/*). Low priority hygiene.
 
 **Test command:** `pytest tests/`  ·  **Backtester:** `python backtester.py --walkforward`
+
+
+---
+
+## IMPLEMENT_NOW — FUTURES layer entry disable (2026-06-15, BLEED_STOP)
+
+**Change:** `FUTURES_LAYER_ENABLED = False` in swing_trading_bot_v2.py — gates the
+FUTURES (leveraged-ETF proxy) ENTRY path only; exits remain active so open positions
+wind down cleanly. Guard test: tests/test_batturebot.py::TestFuturesLayerDisabled.
+
+**Evidence / gate:** Live trade_log (n=4 closed): 25% win rate, avg loss -$127.09,
+net realized +$33.04 (TQQQ +$414 today the only win), profit factor 1.087, per-trade
+Sharpe proxy -0.076 (NEGATIVE -> meets disable gate). backtester.py does NOT model
+the futures layer, so no OOS Sharpe with/without comparison exists — the layer was
+deployed with ZERO walk-forward validation on a ~10% equity allocation, violating the
+"never implement an untested approach" rule. Disable is justified primarily on that
+methodology basis; the n=4 performance sample alone is not statistically conclusive.
+
+**Status: IMPLEMENT_NOW — implemented + tested (on disk, committed).** Re-enable only
+after a proper walk-forward backtest for the futures layer passes OOS Sharpe > 1.0.
