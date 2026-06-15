@@ -13,16 +13,20 @@ Subreddits and weights
 
 Monitored user profiles
 -----------------------
-  u/Themarketanalyst  submitted  weight 0.5
-  u/THEOPERATOR_01    submitted  weight 0.5   (trading / market-intel source)
+  u/Themarketanalyst  submitted  weight 0.5  (equity; feeds ticker aggregation)
+  u/THEOPERATOR_01    submitted  forex account (currency pairs, OANDA format)
     Endpoint: https://www.reddit.com/user/{username}/submitted.json
     Gracefully handles 404 (private/banned/deleted user) without crashing.
 
-  New posts from monitored users are additionally logged to
-  logs/reddit_signals.log (title, body[:500], subreddit, timestamp, ticker
-  mentions), deduplicated against data/reddit_user_seen.json so each post is
-  recorded once.  This per-post capture is independent of the ticker-mention
-  aggregation below and runs on every scan cycle via _aggregate_posts.
+  New posts from monitored users are logged per post, deduplicated against
+  data/reddit_user_seen.json so each post is recorded once.  Routing by
+  asset_class:
+    - equity users -> logs/reddit_signals.log (title, body[:500], subreddit,
+      timestamp, equity ticker mentions) AND feed the ticker aggregation below.
+    - forex users  -> logs/forex_reddit_signals.log (title, body[:500],
+      subreddit, timestamp, currency pairs mapped to OANDA notation e.g.
+      EUR_USD / XAU_USD). Forex users do NOT feed the equity aggregation.
+  This per-post capture runs on every scan cycle via _aggregate_posts.
 
 Flair multipliers (applied to per-post signal contribution)
 -----------------------------------------------------------
@@ -109,6 +113,9 @@ _ALERTS_LOG  = os.path.join(_REPO_ROOT, "logs",    "alerts.log")
 # Per-post capture for monitored user profiles
 _USER_SEEN_PATH = os.path.join(_REPO_ROOT, "data", "reddit_user_seen.json")
 _USER_POST_LOG  = os.path.join(_REPO_ROOT, "logs", "reddit_signals.log")
+# Forex/OANDA monitored-user posts route here (parallel to the equity reddit log,
+# inside the forex log namespace) rather than polluting the bot's forex_bot.log.
+_FOREX_REDDIT_LOG = os.path.join(_REPO_ROOT, "logs", "forex_reddit_signals.log")
 _USER_SEEN_MAX  = 500   # per-user ring of recently-logged post ids (bounds growth)
 _USER_BODY_CHARS = 500  # max chars of post body captured per spec
 
@@ -133,9 +140,14 @@ _SUBREDDITS: Dict[str, Dict] = {
 # Endpoint: https://www.reddit.com/user/{username}/submitted.json
 # weight mirrors the "investing" subreddit weight (0.5).
 # 404 responses are silently skipped — the user may be private or banned.
+# Monitored Reddit user profiles: username -> config.
+#   asset_class "equity" (default) -> feeds the equity ticker aggregation and
+#       logs to logs/reddit_signals.log (requires weight + source_key).
+#   asset_class "forex"            -> currency-pair extraction in OANDA format,
+#       logged to logs/forex_reddit_signals.log. Does NOT feed equity signals.
 _USER_PROFILES: Dict[str, Dict] = {
     "Themarketanalyst": {"weight": 0.5, "source_key": "user_themarketanalyst"},
-    "THEOPERATOR_01":   {"weight": 0.5, "source_key": "user_theoperator_01"},
+    "THEOPERATOR_01":   {"asset_class": "forex"},
 }
 
 # Flair -> score multiplier (partial, case-insensitive substring match)
@@ -537,13 +549,100 @@ def _update_health(status: str, error: Optional[str] = None) -> None:
 # ---------------------------------------------------------------------------
 def _new_sources_template() -> Dict[str, int]:
     """Per-ticker source-count template covering every configured subreddit and
-    monitored user profile.  Built dynamically from _SUBREDDITS and
-    _USER_PROFILES so adding a subreddit or a user profile automatically gets
-    its own source counter -- no hardcoded keys to fall out of sync."""
+    every EQUITY monitored user profile.  Built dynamically from _SUBREDDITS and
+    _USER_PROFILES so adding a subreddit or an equity user profile automatically
+    gets its own source counter -- no hardcoded keys to fall out of sync.
+    Forex users do not feed the equity aggregation, so they are excluded."""
     tmpl: Dict[str, int] = {sub: 0 for sub in _SUBREDDITS}
     for _cfg in _USER_PROFILES.values():
+        if _cfg.get("asset_class", "equity") == "forex":
+            continue
         tmpl[_cfg["source_key"]] = 0
     return tmpl
+
+
+# ---------------------------------------------------------------------------
+# Forex currency-pair extraction (OANDA notation)
+# ---------------------------------------------------------------------------
+# Currency / metal codes recognised in posts. Pair detection requires BOTH
+# halves to be in this set, which keeps false positives near zero (a bare
+# 3-letter uppercase token never emits a pair on its own).
+_FX_CCY = frozenset({
+    "USD", "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD",   # majors
+    "XAU", "XAG",                                             # precious metals
+    "CNH", "CNY", "HKD", "SGD", "SEK", "NOK", "DKK", "MXN",   # common crosses
+    "ZAR", "TRY", "PLN", "HUF", "CZK", "INR", "KRW", "THB",
+})
+
+# Instruments actually tradable on our live OANDA account. Mirrors
+# forex_bot.INSTRUMENTS (majors + metals). Used to normalise a detected pair to
+# its canonical OANDA direction (e.g. USD/EUR -> EUR_USD). Kept as a local copy
+# to avoid importing forex_bot (which pulls in the broker); a drift test asserts
+# the two stay in sync.
+_OANDA_TRADABLE = frozenset({
+    "XAU_USD", "EUR_USD", "GBP_USD", "USD_JPY", "AUD_USD",
+    "USD_CAD", "USD_CHF", "NZD_USD", "XAG_USD",
+})
+
+# Separator form on an uppercased copy: EUR/USD, eur-usd, XAU_USD, GBP / JPY.
+_FX_SEP_RE    = re.compile(r"\b([A-Z]{3})\s*[/\-_]\s*([A-Z]{3})\b")
+# Concatenated 6-letter form on the original text (uppercase only): EURUSD.
+_FX_CONCAT_RE = re.compile(r"\b([A-Z]{3})([A-Z]{3})\b")
+# Metal aliases / lone metal codes -> USD-quoted metal instruments.
+_GOLD_RE   = re.compile(r"\bGOLD\b", re.IGNORECASE)
+_SILVER_RE = re.compile(r"\bSILVER\b", re.IGNORECASE)
+_XAU_RE    = re.compile(r"\bXAU\b")
+_XAG_RE    = re.compile(r"\bXAG\b")
+
+
+def _normalize_oanda(base: str, quote: str) -> Optional[str]:
+    """Map a detected (base, quote) pair to OANDA notation, normalising to the
+    tradable direction when the inverse is the listed instrument. Returns None
+    if either leg is not a recognised currency/metal code or the pair is
+    degenerate (same code both sides)."""
+    base, quote = base.upper(), quote.upper()
+    if base == quote or base not in _FX_CCY or quote not in _FX_CCY:
+        return None
+    inst = f"{base}_{quote}"
+    if inst in _OANDA_TRADABLE:
+        return inst
+    inverse = f"{quote}_{base}"
+    if inverse in _OANDA_TRADABLE:
+        return inverse           # normalise USD/EUR -> EUR_USD
+    return inst                  # valid pair, just not on our account
+
+
+def _extract_forex_pairs(title: str, selftext: str) -> List[str]:
+    """Extract currency pairs from a post and return them in OANDA notation
+    (e.g. ['EUR_USD', 'GBP_JPY', 'XAU_USD']), deduplicated and sorted.
+
+    Recognises EUR/USD, eur-usd, XAU_USD, EURUSD, lone XAU/XAG, and the words
+    gold/silver. Bare lone currency codes (e.g. a stray "USD") do not emit a
+    pair on their own."""
+    text  = f"{title} {selftext}"
+    upper = text.upper()
+    found: set = set()
+
+    # Separator form (case-insensitive via the uppercased copy).
+    for base, quote in _FX_SEP_RE.findall(upper):
+        inst = _normalize_oanda(base, quote)
+        if inst:
+            found.add(inst)
+
+    # Concatenated 6-letter form -- run on the ORIGINAL text so only deliberate
+    # uppercase cashtag-style tokens (EURUSD) match, not lowercased prose.
+    for base, quote in _FX_CONCAT_RE.findall(text):
+        inst = _normalize_oanda(base, quote)
+        if inst:
+            found.add(inst)
+
+    # Metals: words and lone metal codes both map to the USD-quoted instrument.
+    if _GOLD_RE.search(text) or _XAU_RE.search(upper):
+        found.add("XAU_USD")
+    if _SILVER_RE.search(text) or _XAG_RE.search(upper):
+        found.add("XAG_USD")
+
+    return sorted(found)
 
 
 # ---------------------------------------------------------------------------
@@ -576,14 +675,17 @@ def _write_user_post_log(
     username: str,
     subreddit: str,
     created_utc: float,
-    tickers: List[str],
+    symbols: List[str],
     title: str,
     body: str,
+    log_path: str,
+    label: str = "symbols",
 ) -> None:
     """Append one human-readable, greppable line per new monitored-user post to
-    logs/reddit_signals.log.  Never raises."""
+    `log_path`.  `label` names the symbol field ("tickers" for equity, "pairs"
+    for forex).  Never raises."""
     try:
-        os.makedirs(os.path.dirname(_USER_POST_LOG), exist_ok=True)
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
         ts = datetime.now(timezone.utc).isoformat()
         try:
             created_iso = datetime.fromtimestamp(
@@ -591,15 +693,15 @@ def _write_user_post_log(
             ).isoformat() if created_utc else "?"
         except (OverflowError, OSError, ValueError):
             created_iso = "?"
-        tk = ",".join(tickers) if tickers else "-"
+        syms = ",".join(symbols) if symbols else "-"
         clean_title = " ".join(title.split())[:200]
         clean_body  = " ".join(body.split())[:_USER_BODY_CHARS]
         line = (
             f"{ts} [reddit-user] u/{username} r/{subreddit} "
-            f"posted={created_iso} tickers=[{tk}] "
+            f"posted={created_iso} {label}=[{syms}] "
             f'title="{clean_title}" body="{clean_body}"\n'
         )
-        with open(_USER_POST_LOG, "a", encoding="utf-8") as fh:
+        with open(log_path, "a", encoding="utf-8") as fh:
             fh.write(line)
     except OSError as exc:
         logger.warning("reddit_signal: user-post log write failed: %s", exc)
@@ -608,15 +710,18 @@ def _write_user_post_log(
 def _log_new_user_posts(
     username: str,
     posts: List[dict],
-    universe: frozenset,
+    extract_fn,
     seen: Dict[str, List[str]],
+    log_path: str = _USER_POST_LOG,
+    label: str = "symbols",
 ) -> int:
     """Log monitored-user posts not previously recorded.
 
     For each not-yet-seen post within the _MAX_POST_AGE_HOURS window, write a
-    line to logs/reddit_signals.log capturing title, body[:500], subreddit,
-    timestamp, and ticker mentions.  Mutates `seen[username]` so each post is
-    recorded once (bounded to the most-recent _USER_SEEN_MAX ids).
+    line to `log_path` capturing title, body[:500], subreddit, timestamp, and
+    the symbols returned by ``extract_fn(title, selftext)`` (equity tickers or
+    OANDA forex pairs).  Mutates `seen[username]` so each post is recorded once
+    (bounded to the most-recent _USER_SEEN_MAX ids).
 
     Returns the number of post ids newly added to the seen cache (0 means
     nothing changed and the caller can skip persisting the cache).  Posts older
@@ -636,8 +741,11 @@ def _log_new_user_posts(
             title     = str(post.get("title", "") or "")
             selftext  = str(post.get("selftext", "") or "")
             subreddit = str(post.get("subreddit", "") or "")
-            tickers   = _extract_tickers(title, selftext, universe)
-            _write_user_post_log(username, subreddit, created_utc, tickers, title, selftext)
+            symbols   = extract_fn(title, selftext)
+            _write_user_post_log(
+                username, subreddit, created_utc, symbols, title, selftext,
+                log_path, label,
+            )
         user_seen.add(pid)
         newly.append(pid)
     if newly:
@@ -721,8 +829,7 @@ def _aggregate_posts(universe: frozenset) -> Tuple[dict, bool]:
     # User-profile sources
     # ------------------------------------------------------------------
     for username, user_cfg in _USER_PROFILES.items():
-        user_weight  = user_cfg["weight"]
-        source_key   = user_cfg["source_key"]
+        asset_class = user_cfg.get("asset_class", "equity")
         posts = _fetch_user_submitted(username)
         if posts is None:
             logger.warning(
@@ -733,15 +840,36 @@ def _aggregate_posts(universe: frozenset) -> Tuple[dict, bool]:
 
         any_success = True
         logger.info(
-            "reddit_signal: u/%s/submitted returned %d posts",
-            username, len(posts),
+            "reddit_signal: u/%s/submitted returned %d posts (%s)",
+            username, len(posts), asset_class,
         )
 
-        # Capture new posts from this monitored user to logs/reddit_signals.log
-        # (title, body[:500], subreddit, timestamp, ticker mentions), deduped
-        # against data/reddit_user_seen.json. Independent of ticker aggregation.
+        # --- Forex account: currency-pair capture only --------------------
+        # Extract pairs in OANDA notation and log to the forex signal path.
+        # Forex users do NOT feed the equity ticker aggregation.
+        if asset_class == "forex":
+            try:
+                user_seen_dirty += _log_new_user_posts(
+                    username, posts, _extract_forex_pairs, seen,
+                    log_path=user_cfg.get("log_path", _FOREX_REDDIT_LOG),
+                    label="pairs",
+                )
+            except Exception as exc:
+                logger.debug(
+                    "reddit_signal: forex user-post logging failed for u/%s: %s",
+                    username, exc,
+                )
+            continue
+
+        # --- Equity account: log to reddit_signals.log + feed aggregation -
+        user_weight = user_cfg["weight"]
+        source_key  = user_cfg["source_key"]
         try:
-            user_seen_dirty += _log_new_user_posts(username, posts, universe, seen)
+            user_seen_dirty += _log_new_user_posts(
+                username, posts,
+                lambda t, b: _extract_tickers(t, b, universe), seen,
+                log_path=_USER_POST_LOG, label="tickers",
+            )
         except Exception as exc:
             logger.debug(
                 "reddit_signal: user-post logging failed for u/%s: %s", username, exc
@@ -772,12 +900,7 @@ def _aggregate_posts(universe: frozenset) -> Tuple[dict, bool]:
                         "_sentiment_count": 0,
                         "top_post_score":   0,
                         "has_dd":           False,
-                        "sources": {
-                            "wallstreetbets":        0,
-                            "investing":             0,
-                            "stocks":                0,
-                            "user_themarketanalyst": 0,
-                        },
+                        "sources":          _new_sources_template(),
                     }
 
                 entry = accum[ticker]
@@ -934,8 +1057,7 @@ if __name__ == "__main__":
             f"wsb={srcs.get('wallstreetbets', 0)} "
             f"inv={srcs.get('investing', 0)} "
             f"stk={srcs.get('stocks', 0)} "
-            f"tma={srcs.get('user_themarketanalyst', 0)} "
-            f"op={srcs.get('user_theoperator_01', 0)}"
+            f"tma={srcs.get('user_themarketanalyst', 0)}"
         )
         dd_flag = "Y" if sig["has_dd"] else " "
         print(
