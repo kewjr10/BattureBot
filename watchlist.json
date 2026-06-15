@@ -87,7 +87,8 @@
     "ORCL",
     "FSLR",
     "NEE",
-    "PWR"
+    "PWR",
+    "TDG"
   ],
   "_additions": [
     {
@@ -626,6 +627,21 @@
       "added": "2026-06-10",
       "reason": "coordinator directive"
     }
+  ],
+  "_additions_2026_06_14": [
+    {
+      "symbol": "TDG",
+      "added": "2026-06-14",
+      "layer": "SWING",
+      "exchange": "NYSE",
+      "asset_class": "us_equity",
+      "reason": "TransDigm Group — aerospace/defense components supplier (proprietary, sole-source parts with high aftermarket margins). NYSE listed, large-cap, ADV >> 500K, price >> $5. Not leveraged/inverse ETF. Added to watchlist."
+    }
+  ],
+  "_additions_2026_06_12_gold": [
+    "GLD",
+    "GDX",
+    "GDXJ"
   ],
   "_additions_2026_06_10_solar_regime": {
     "_theme": "Solar regime shift — US solar overtook coal in electricity generation (May 2026, Ember report), 4+ years ahead of EIA AEO2021 projections. Consensus models underestimate pace; forward estimates for sector likely still too conservative. Structural re-rating catalyst.",
