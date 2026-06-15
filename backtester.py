@@ -69,7 +69,7 @@ SWING_DIV_ALLOC  = 0.08          # dividend-capture position size
 SWING_VOL_FILTER = True          # require VolRatio >= 1.0 on SWING entries (validated)
 SWING_RSI_BUY    = 45            # lower RSI bound for SWING buy signals (rsi >= this)  # C-P-031: was 40 (wrong)
 SWING_RSI_SELL   = 55            # upper RSI bound for SWING sell signals (rsi <= this)  # C-P-031: was 60 (wrong)
-SWING_MIN_SCORE  = 7.5           # minimum conf_score for SWING entry gate  # KAIZEN C-P-044 / C-021 — matches live MIN_SCORE_TREND
+SWING_MIN_SCORE  = 7.80           # minimum conf_score for SWING entry gate  # KAIZEN C-P-044 / C-021 — matches live MIN_SCORE_TREND
 # N-016/N-017 2026-06-15 — SPY realized-vol gate on SWING entries (NIGHT_REVIEW_R001/R002).
 # DEFAULT OFF (None) — opt-in only; flipping these changes live entries (coordinator-gated).
 # SPY_RVOL_GATE: block new SWING longs on days SPY 20d annualized rvol >= this (e.g. 0.25).
