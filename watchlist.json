@@ -15,7 +15,6 @@
     "GOOGL",
     "AMZN",
     "META",
-    "TSLA",
     "JPM",
     "GS",
     "BAC",
@@ -619,55 +618,6 @@
     },
     "_routed_to_monitor_only": {
       "SAABF": "OTC \u2014 Saab foreign-ordinary (Vantor ISR partnership). Alpaca verified tradable=False, status=inactive 2026-06-05 \u2014 cannot be traded. Listed in data/monitor_only.json. (Note: sponsored ADR SAABY was moved to data/monitor_only.json per coordinator cleanup 2026-06-05; both Saab symbols are now monitor-only.)"
-    }
-  },
-  "_additions_2026_06_10": [
-    {
-      "ticker": "ORCL",
-      "added": "2026-06-10",
-      "reason": "coordinator directive"
-    }
-  ],
-  "_additions_2026_06_14": [
-    {
-      "symbol": "TDG",
-      "added": "2026-06-14",
-      "layer": "SWING",
-      "exchange": "NYSE",
-      "asset_class": "us_equity",
-      "reason": "TransDigm Group — aerospace/defense components supplier (proprietary, sole-source parts with high aftermarket margins). NYSE listed, large-cap, ADV >> 500K, price >> $5. Not leveraged/inverse ETF. Added to watchlist."
-    }
-  ],
-  "_additions_2026_06_12_gold": [
-    "GLD",
-    "GDX",
-    "GDXJ"
-  ],
-  "_additions_2026_06_10_solar_regime": {
-    "_theme": "Solar regime shift — US solar overtook coal in electricity generation (May 2026, Ember report), 4+ years ahead of EIA AEO2021 projections. Consensus models underestimate pace; forward estimates for sector likely still too conservative. Structural re-rating catalyst.",
-    "FSLR": {
-      "added": "2026-06-10",
-      "layer": "SWING",
-      "exchange": "NASDAQ",
-      "asset_class": "us_equity",
-      "thesis": "First Solar — US manufacturer of thin-film CdTe panels. IRA domestic content credit advantage: qualifies for full 40% ITC adder under domestic content rules, giving FSLR a structural cost/margin edge over Asian panel importers. Direct beneficiary of accelerating US solar deployment that is outpacing EIA projections by 4+ years. Sell-side estimates anchored to 2021-era EIA trajectories — likely underestimating installation volume and margin expansion.",
-      "reason": "Coordinator-added 2026-06-10 per solar regime thesis. Solar overtook coal May 2026 (Ember), renewable milestones hitting 4yr ahead of AEO2021 schedule."
-    },
-    "NEE": {
-      "added": "2026-06-10",
-      "layer": "SWING",
-      "exchange": "NYSE",
-      "asset_class": "us_equity",
-      "thesis": "NextEra Energy — largest US utility by solar and wind capacity (~72 GW). Vertically integrated: FPL regulated utility + NextEra Energy Resources unregulated renewables arm. Rate-sensitive: Fed rate trajectory matters (utility debt costs). Primary pure-play utility expression of the solar buildout regime. Backlog of PPAs with hyperscalers (MSFT, GOOGL, AMZN) for renewable power — data center AI capex creating incremental demand beyond existing load projections.",
-      "reason": "Coordinator-added 2026-06-10 per solar regime thesis. Solar overtook coal May 2026 (Ember), renewable milestones hitting 4yr ahead of AEO2021 schedule."
-    },
-    "PWR": {
-      "added": "2026-06-10",
-      "layer": "SWING",
-      "exchange": "NYSE",
-      "asset_class": "us_equity",
-      "thesis": "Quanta Services — largest US specialty contractor for electric power, renewable energy, and communications infrastructure. Grid enabler: transmission lines, substations, and solar/wind interconnection work required for every GW of new renewable capacity. Less policy-sensitive than panel manufacturers (picks-and-shovels play). Benefits from the same solar buildout secular tailwind without direct IRA/tariff exposure. Backlog visibility typically 12-18 months.",
-      "reason": "Coordinator-added 2026-06-10 per solar regime thesis. Grid infrastructure enabler — required for every incremental GW of solar deployment."
     }
   }
 }
