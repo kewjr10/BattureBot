@@ -8864,6 +8864,40 @@ FUTURES_LAYER_ENABLED=False and state what edge/data would be required.
 
 ---
 
+<!-- N-043 | 2026-06-15 -->
+## N-043: GARCH regime detection + dynamic position sizing (IMPLEMENTED)
+
+**Status:** IMPLEMENTED — backtesting in progress, pending results review.
+**Owner:** quant-analyst
+**Priority:** P2
+**Created:** 2026-06-15
+
+**What was built:**
+1. `tools/regime_detector.py` — GARCH(1,1) conditional volatility → regime labels
+   (LOW/NORMAL/HIGH/CRISIS) with VIX and realized-vol fallbacks. Expanding-window
+   refit every 63 days to avoid look-ahead bias.
+2. `backtester.py` — two new flags: `regime_gate` (block CRISIS entries) and
+   `regime_sizing` (scale lot by regime multiplier: LOW=1.5x, NORMAL=1.0x,
+   HIGH=0.7x, CRISIS=0.0x). Applied to both base-alloc and score-sizing paths.
+3. `morning_scan.py` — regime detection wired in (step 2c); CRISIS blocks new
+   SWING candidates; regime label + sizing mult shown in report header.
+4. `tools/garch_backtest.py` — 7-experiment walk-forward comparison: baseline,
+   GARCH gate only, GARCH sizing only, GARCH gate+sizing, VIX gate+sizing,
+   realized-vol gate+sizing, N-038 vol_target_sizing.
+
+**Backtest results:** See `garch_regime_results.txt` (pending completion).
+
+**Next steps (off-peak):**
+- Review OOS Sharpe ranking from garch_regime_results.txt
+- If GARCH-adaptive improves OOS Sharpe: enable `regime_gate` + `regime_sizing`
+  as defaults in PROD_FLAGS. Wire regime_mult into live bot TradeCalculator.
+- If marginal: keep gate-only (CRISIS block) as a safety net, leave sizing flat.
+- Either way, the regime detector is live in morning_scan for visibility.
+
+**Tag:** NIGHT_REVIEW_N043_GARCH
+
+---
+
 ---
 
 # KAIZEN_2026-06-15
@@ -9015,3 +9049,56 @@ compounding down. Not a win on the decision (account) metric.
 **VERDICT: no clear winner. None beat the real A0 baseline on the account metric; none approach the
 phantom 2.99. NO live implementation.** Opt-in mechanics added to backtester.py (all DEFAULT-OFF, A0
 path unchanged, full suite green): spy_vol_gate (N-016), rvol_pctile_gate (N-017), adx_cond_rsi (N-018).
+
+
+## N-040: Futures Layer Research -- TESTED / NO IMPLEMENTATION
+
+**Date:** 2026-06-15
+**Context:** Schwab live account has futures access (GC, CL, ES, 6J, 6S). Researched and backtested
+four candidate futures strategies via daily ETF proxies with walk-forward validation (WF_SPLIT_DATE 2014-01-01).
+
+**Strategies tested:**
+1. CL_TREND (crude oil via XOM proxy): EMA20/50 crossover + MACD hist + ADX>25, trailing 1.5x ATR, VIX<30 geo gate
+2. GC_SAFEHAVEN (gold via GLD proxy): EMA trend + VIX>20 risk-off regime, trailing 1x ATR
+3. ES_MEANREV (S&P via SPY proxy): BB(20,2) bounce + RSI<35 + VolRatio>1.2, bull regime (>200 EMA), BB midline exit
+4. 6J_CARRY (JPY via inverted USDJPY proxy): EMA20>50>200 stack + MACD + ADX>25, trailing 1x ATR
+
+**Parameter sweep:** 225 individual variants tested across ADX thresholds (20/25/30), trailing stop
+multipliers (0.75-2.5x ATR), allocation sizes (15-25%), time stops (15-60d), RSI bands, VIX gates.
+
+**Portfolio combinations tested:** 11 combos including single-instrument, GC+ES, GC+ES+CL, all-four,
+safe-haven+mean-reversion, and high-conviction variants with score gating (min score 5.0-6.0).
+
+**Best OOS results (ranked by account Sharpe):**
+
+| Combo            | Acct Sharpe | Trade Sharpe | MDD     | CAGR  | WR    | Trades |
+|------------------|-------------|--------------|---------|-------|-------|--------|
+| GC+ES portfolio  | 0.50        | 0.79         | -5.5%   | 1.0%  | 52.6% | 135    |
+| ES_MEANREV solo  | 0.46        | 0.54         | -1.2%   | 0.3%  | 54.3% | 46     |
+| GC_TREND solo    | 0.36        | 0.62         | -5.5%   | 0.7%  | 51.7% | 89     |
+
+**VERDICT: ALL REJECTED.** No strategy or combination cleared OOS Sharpe > 2.0 (trade-level or account).
+The edge is real and positive OOS across GC, ES, and their combinations but modest (best 0.79 trade-Sharpe).
+The 6J carry strategy was negative IS and marginally positive OOS (0.34) -- no edge.
+CL via XOM proxy was near-zero (0.10) -- energy equity is an imperfect crude proxy.
+
+**Root cause analysis:**
+- Simple daily EMA/MACD/BB on a SINGLE instrument cannot produce Sharpe > 2.0 -- literature consensus is
+  0.3-0.8 for trend-following on individual assets. The SWING layer achieves higher Sharpe because it
+  trades across ~500 stocks simultaneously (diversification multiplier).
+- ETF proxies add tracking error vs actual futures (especially USO vs CL due to contango drag).
+- Daily timeframe limits trade frequency, capping annualization factor.
+- These signals are widely traded and well-arbitraged at the daily level.
+
+**To reach 2.0+ (future research directions):**
+1. **Actual continuous futures data** -- eliminate proxy tracking error; Stooq has /d/gc.f and /d/cl.f
+2. **Intraday bars (1H/4H)** -- more trades = higher annualized Sharpe if per-trade edge holds
+3. **Multi-asset cross-correlations** -- gold/bonds/VIX regime signals as entry filters
+4. **Integration with existing macro infra** -- macro_sentinel, geo_monitor, GDELT as regime overlay
+5. **Spread/pairs strategies** -- GC/SI ratio, CL calendar spreads (requires multi-leg futures)
+
+**Code committed:** `futures_backtester.py` (single-instrument sweep), `futures_portfolio_backtest.py`
+(portfolio combos), results in `futures_backtest_results.txt`.
+
+**Status:** RESEARCH COMPLETE. No implementation (threshold not met). Queue for re-evaluation when
+continuous futures data is sourced or intraday infra is available.

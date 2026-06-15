@@ -1,0 +1,330 @@
+================================================================================
+  N-040 FUTURES LAYER -- PORTFOLIO WALK-FORWARD BACKTEST
+  Run date : 2026-06-15 18:32:51
+  Train    : 2000-01-01 to 2014-01-01
+  Test     : 2014-01-01 to present
+  Capital  : $100,000
+  Accept   : OOS Sharpe > 2.0 (trade-level or account-level)
+================================================================================
+
+--------------------------------------------------------------------------------
+  SINGLE_GC_TREND  (GC_TREND)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.29    Trade Sharpe :    -0.54
+    Max Drawdown   :   -10.78%
+    CAGR           :    -0.76%
+    Ann. Return    :    -0.74%   Ann. Vol    :     2.50%
+    Trades         :       73    Trades/yr   :      9.1
+    Win Rate       :     28.8%   PF          :     0.60
+    Expectancy     :   -0.580%
+    Avg Win        :    3.680%   Avg Loss    :   -2.300%
+    Total P&L      : $ -7,318.62
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.36    Trade Sharpe :     0.62
+    Max Drawdown   :    -5.52%
+    CAGR           :     0.71%
+    Ann. Return    :     0.73%   Ann. Vol    :     2.02%
+    Trades         :       89    Trades/yr   :      7.2
+    Win Rate       :     51.7%   PF          :     1.68
+    Expectancy     :    0.820%
+    Avg Win        :    3.429%   Avg Loss    :   -1.972%
+    Total P&L      : $  9,094.22
+
+  >>> REJECTED -- Best OOS Sharpe 0.62 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  SINGLE_ES_MEANREV  (ES_MEANREV)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.08    Trade Sharpe :    -0.05
+    Max Drawdown   :    -2.11%
+    CAGR           :    -0.05%
+    Ann. Return    :    -0.04%   Ann. Vol    :     0.55%
+    Trades         :       26    Trades/yr   :      2.6
+    Win Rate       :     46.2%   PF          :     0.83
+    Expectancy     :   -0.062%
+    Avg Win        :    1.870%   Avg Loss    :   -1.718%
+    Total P&L      : $   -641.33
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.46    Trade Sharpe :     0.54
+    Max Drawdown   :    -1.24%
+    CAGR           :     0.33%
+    Ann. Return    :     0.33%   Ann. Vol    :     0.72%
+    Trades         :       46    Trades/yr   :      3.8
+    Win Rate       :     54.3%   PF          :     1.74
+    Expectancy     :    0.695%
+    Avg Win        :    2.657%   Avg Loss    :   -1.640%
+    Total P&L      : $  4,131.93
+
+  >>> REJECTED -- Best OOS Sharpe 0.54 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  SINGLE_GC_TREND_HI  (GC_TREND_HI)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.28    Trade Sharpe :    -2.06
+    Max Drawdown   :    -1.80%
+    CAGR           :    -0.13%
+    Ann. Return    :    -0.13%   Ann. Vol    :     0.47%
+    Trades         :        3    Trades/yr   :      0.9
+    Win Rate       :      0.0%   PF          :     0.00
+    Expectancy     :   -1.924%
+    Avg Win        :    0.000%   Avg Loss    :   -1.924%
+    Total P&L      : $ -1,210.02
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.34    Trade Sharpe :     0.32
+    Max Drawdown   :    -1.86%
+    CAGR           :     0.27%
+    Ann. Return    :     0.27%   Ann. Vol    :     0.80%
+    Trades         :       11    Trades/yr   :      1.1
+    Win Rate       :     45.5%   PF          :     2.48
+    Expectancy     :    1.652%
+    Avg Win        :    5.745%   Avg Loss    :   -1.759%
+    Total P&L      : $  3,363.85
+
+  >>> REJECTED -- Best OOS Sharpe 0.34 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  SINGLE_ES_MEANREV_HI  (ES_MEANREV_HI)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :     0.02    Trade Sharpe :     0.16
+    Max Drawdown   :    -0.71%
+    CAGR           :     0.01%
+    Ann. Return    :     0.01%   Ann. Vol    :     0.35%
+    Trades         :        3    Trades/yr   :      0.9
+    Win Rate       :     33.3%   PF          :     1.37
+    Expectancy     :    0.278%
+    Avg Win        :    2.073%   Avg Loss    :   -0.619%
+    Total P&L      : $    105.90
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.29    Trade Sharpe :     0.30
+    Max Drawdown   :    -1.18%
+    CAGR           :     0.12%
+    Ann. Return    :     0.12%   Ann. Vol    :     0.42%
+    Trades         :        9    Trades/yr   :      0.9
+    Win Rate       :     44.4%   PF          :     2.14
+    Expectancy     :    0.932%
+    Avg Win        :    3.588%   Avg Loss    :   -1.192%
+    Total P&L      : $  1,496.23
+
+  >>> REJECTED -- Best OOS Sharpe 0.30 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  SINGLE_GC_SAFE  (GC_SAFE)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.03    Trade Sharpe :     0.02
+    Max Drawdown   :    -1.98%
+    CAGR           :    -0.03%
+    Ann. Return    :    -0.02%   Ann. Vol    :     0.74%
+    Trades         :       19    Trades/yr   :      5.0
+    Win Rate       :     42.1%   PF          :     0.91
+    Expectancy     :    0.022%
+    Avg Win        :    2.115%   Avg Loss    :   -1.501%
+    Total P&L      : $   -236.15
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.13    Trade Sharpe :     0.20
+    Max Drawdown   :    -1.24%
+    CAGR           :     0.08%
+    Ann. Return    :     0.09%   Ann. Vol    :     0.68%
+    Trades         :       26    Trades/yr   :      2.6
+    Win Rate       :     46.2%   PF          :     1.26
+    Expectancy     :    0.375%
+    Avg Win        :    2.951%   Avg Loss    :   -1.833%
+    Total P&L      : $  1,048.57
+
+  >>> REJECTED -- Best OOS Sharpe 0.20 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  PORTFOLIO_GC_ES  (GC_TREND, ES_MEANREV)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.25    Trade Sharpe :    -0.46
+    Max Drawdown   :   -11.68%
+    CAGR           :    -0.54%
+    Ann. Return    :    -0.52%   Ann. Vol    :     2.10%
+    Trades         :       99    Trades/yr   :      9.5
+    Win Rate       :     33.3%   PF          :     0.64
+    Expectancy     :   -0.444%
+    Avg Win        :    3.022%   Avg Loss    :   -2.177%
+    Total P&L      : $ -7,914.44
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.50    Trade Sharpe :     0.79
+    Max Drawdown   :    -5.54%
+    CAGR           :     1.04%
+    Ann. Return    :     1.06%   Ann. Vol    :     2.14%
+    Trades         :      135    Trades/yr   :     10.9
+    Win Rate       :     52.6%   PF          :     1.69
+    Expectancy     :    0.777%
+    Avg Win        :    3.157%   Avg Loss    :   -1.863%
+    Total P&L      : $ 13,241.18
+
+  >>> REJECTED -- Best OOS Sharpe 0.79 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  PORTFOLIO_GC_ES_HI  (GC_TREND_HI, ES_MEANREV_HI)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.15    Trade Sharpe :    -0.54
+    Max Drawdown   :    -1.44%
+    CAGR           :    -0.08%
+    Ann. Return    :    -0.08%   Ann. Vol    :     0.52%
+    Trades         :        6    Trades/yr   :      1.2
+    Win Rate       :     16.7%   PF          :     0.26
+    Expectancy     :   -0.823%
+    Avg Win        :    2.073%   Avg Loss    :   -1.402%
+    Total P&L      : $ -1,105.40
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.44    Trade Sharpe :     0.39
+    Max Drawdown   :    -1.86%
+    CAGR           :     0.39%
+    Ann. Return    :     0.39%   Ann. Vol    :     0.89%
+    Trades         :       20    Trades/yr   :      1.7
+    Win Rate       :     45.0%   PF          :     2.36
+    Expectancy     :    1.328%
+    Avg Win        :    4.786%   Avg Loss    :   -1.501%
+    Total P&L      : $  4,896.20
+
+  >>> REJECTED -- Best OOS Sharpe 0.44 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  PORTFOLIO_GC_ES_CL  (GC_TREND, ES_MEANREV, CL_TREND)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.47    Trade Sharpe :    -0.75
+    Max Drawdown   :   -18.56%
+    CAGR           :    -1.28%
+    Ann. Return    :    -1.25%   Ann. Vol    :     2.66%
+    Trades         :      154    Trades/yr   :     11.9
+    Win Rate       :     29.2%   PF          :     0.55
+    Expectancy     :   -0.692%
+    Avg Win        :    3.403%   Avg Loss    :   -2.382%
+    Total P&L      : $-16,955.46
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.28    Trade Sharpe :     0.51
+    Max Drawdown   :    -5.12%
+    CAGR           :     0.81%
+    Ann. Return    :     0.85%   Ann. Vol    :     3.00%
+    Trades         :      191    Trades/yr   :     15.5
+    Win Rate       :     47.6%   PF          :     1.30
+    Expectancy     :    0.496%
+    Avg Win        :    3.546%   Avg Loss    :   -2.281%
+    Total P&L      : $  9,268.70
+
+  >>> REJECTED -- Best OOS Sharpe 0.51 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  PORTFOLIO_ALL  (GC_TREND, ES_MEANREV, CL_TREND, 6J_CARRY)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.44    Trade Sharpe :    -0.84
+    Max Drawdown   :   -21.74%
+    CAGR           :    -1.54%
+    Ann. Return    :    -1.44%   Ann. Vol    :     3.27%
+    Trades         :      221    Trades/yr   :     17.0
+    Win Rate       :     30.8%   PF          :     0.54
+    Expectancy     :   -0.568%
+    Avg Win        :    2.720%   Avg Loss    :   -2.028%
+    Total P&L      : $-20,084.31
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.26    Trade Sharpe :     0.57
+    Max Drawdown   :    -5.30%
+    CAGR           :     0.92%
+    Ann. Return    :     0.95%   Ann. Vol    :     3.66%
+    Trades         :      240    Trades/yr   :     19.4
+    Win Rate       :     47.9%   PF          :     1.30
+    Expectancy     :    0.457%
+    Avg Win        :    3.135%   Avg Loss    :   -2.008%
+    Total P&L      : $ 10,237.64
+
+  >>> REJECTED -- Best OOS Sharpe 0.57 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  PORTFOLIO_SAFE_MR  (GC_SAFE, ES_MEANREV)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.07    Trade Sharpe :    -0.02
+    Max Drawdown   :    -2.34%
+    CAGR           :    -0.06%
+    Ann. Return    :    -0.06%   Ann. Vol    :     0.82%
+    Trades         :       45    Trades/yr   :      4.4
+    Win Rate       :     44.4%   PF          :     0.86
+    Expectancy     :   -0.027%
+    Avg Win        :    1.968%   Avg Loss    :   -1.623%
+    Total P&L      : $   -874.84
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.42    Trade Sharpe :     0.52
+    Max Drawdown   :    -1.59%
+    CAGR           :     0.41%
+    Ann. Return    :     0.42%   Ann. Vol    :     0.99%
+    Trades         :       72    Trades/yr   :      5.9
+    Win Rate       :     51.4%   PF          :     1.53
+    Expectancy     :    0.580%
+    Avg Win        :    2.752%   Avg Loss    :   -1.717%
+    Total P&L      : $  5,206.11
+
+  >>> REJECTED -- Best OOS Sharpe 0.52 < 2.0 <<<
+
+--------------------------------------------------------------------------------
+  PORTFOLIO_SAFE_MR_HI  (GC_SAFE, ES_MEANREV_HI)
+--------------------------------------------------------------------------------
+  TRAIN (IS):
+    Acct Sharpe    :    -0.01    Trade Sharpe :     0.05
+    Max Drawdown   :    -2.10%
+    CAGR           :    -0.01%
+    Ann. Return    :    -0.01%   Ann. Vol    :     0.69%
+    Trades         :       22    Trades/yr   :      5.0
+    Win Rate       :     40.9%   PF          :     0.96
+    Expectancy     :    0.057%
+    Avg Win        :    2.110%   Avg Loss    :   -1.365%
+    Total P&L      : $   -130.61
+
+  TEST  (OOS):
+    Acct Sharpe    :     0.26    Trade Sharpe :     0.30
+    Max Drawdown   :    -2.09%
+    CAGR           :     0.20%
+    Ann. Return    :     0.21%   Ann. Vol    :     0.80%
+    Trades         :       35    Trades/yr   :      2.9
+    Win Rate       :     45.7%   PF          :     1.47
+    Expectancy     :    0.518%
+    Avg Win        :    3.110%   Avg Loss    :   -1.664%
+    Total P&L      : $  2,558.31
+
+  >>> REJECTED -- Best OOS Sharpe 0.30 < 2.0 <<<
+
+================================================================================
+  SUMMARY -- RANKED BY OOS ACCOUNT SHARPE
+================================================================================
+  PORTFOLIO_GC_ES              AcctSh  0.50  TrdSh  0.79  MDD   -5.5%  CAGR   1.0%  WR 52.6%  N  135  REJECT
+  SINGLE_ES_MEANREV            AcctSh  0.46  TrdSh  0.54  MDD   -1.2%  CAGR   0.3%  WR 54.3%  N   46  REJECT
+  PORTFOLIO_GC_ES_HI           AcctSh  0.44  TrdSh  0.39  MDD   -1.9%  CAGR   0.4%  WR 45.0%  N   20  REJECT
+  PORTFOLIO_SAFE_MR            AcctSh  0.42  TrdSh  0.52  MDD   -1.6%  CAGR   0.4%  WR 51.4%  N   72  REJECT
+  SINGLE_GC_TREND              AcctSh  0.36  TrdSh  0.62  MDD   -5.5%  CAGR   0.7%  WR 51.7%  N   89  REJECT
+  SINGLE_GC_TREND_HI           AcctSh  0.34  TrdSh  0.32  MDD   -1.9%  CAGR   0.3%  WR 45.5%  N   11  REJECT
+  SINGLE_ES_MEANREV_HI         AcctSh  0.29  TrdSh  0.30  MDD   -1.2%  CAGR   0.1%  WR 44.4%  N    9  REJECT
+  PORTFOLIO_GC_ES_CL           AcctSh  0.28  TrdSh  0.51  MDD   -5.1%  CAGR   0.8%  WR 47.6%  N  191  REJECT
+  PORTFOLIO_ALL                AcctSh  0.26  TrdSh  0.57  MDD   -5.3%  CAGR   0.9%  WR 47.9%  N  240  REJECT
+  PORTFOLIO_SAFE_MR_HI         AcctSh  0.26  TrdSh  0.30  MDD   -2.1%  CAGR   0.2%  WR 45.7%  N   35  REJECT
+  SINGLE_GC_SAFE               AcctSh  0.13  TrdSh  0.20  MDD   -1.2%  CAGR   0.1%  WR 46.2%  N   26  REJECT
+
+  No combo cleared OOS Sharpe > 2.0.
+
+  Recommendation: the edge in these trend/mean-reversion strategies is
+  real but modest (OOS trade-Sharpe 0.3-0.6 range). To reach 2.0+:
+  1. Use actual continuous futures data (not ETF proxies)
+  2. Add intraday timeframes (4H/1H bars)
+  3. Score-gate entries more aggressively (min confluence > 7.0)
+  4. Combine with macro/sentiment overlay from existing infra
+  5. Volume profile / market microstructure signals
