@@ -8974,3 +8974,44 @@ to avoid an edit collision during this sweep.
 3. **spr_sour stale >4h** (already escalated) and the Google-Trends-dead / GDELT-cooldown
    retry waste — macro agent to add circuit-breakers.
 4. **keyring migration** for config.py plaintext credentials (pending).
+
+---
+<!-- NIGHT_REVIEW | 2026-06-15 N-016/N-017/N-018 (volume+ADX variants) — Opus 4.8 -->
+## N-016 / N-017 / N-018 — VOLUME-participation + ADX-RSI variants (re-issue)
+
+NOTE: these are DIFFERENT mechanics from the realized-vol gates committed earlier today (952175f).
+Run AFTER market close (16:35 ET, stable data — resolves the prior intraday-drift caveat). The cited
+"2.99 baseline / A-trend" is the KNOWN PHANTOM (real trade-level OOS Sharpe ~0.64; see
+[[swing_sharpe_phantom_and_c1]]). Measured on the corrected metrics vs the reproducible A0 baseline.
+Repro: _wf_rvol2.py. All three implemented as opt-in, DEFAULT-OFF backtester params.
+
+| Config                  | TL_Shrp | WR%   | AvgHold | Slv_Shrp | Acct_Shrp | Acct_MDD | n   |
+|-------------------------|---------|-------|---------|----------|-----------|----------|-----|
+| BASELINE A0 (volF=T)    | 0.67    | 73.2% | 8.4d    | 0.75     | 0.77      | -24.8%   | 82  |
+| N-016 SPY vol>0.20      | 0.67    | 73.2% | 8.4d    | 0.75     | 0.77      | -24.8%   | 82  |
+| N-016 SPY vol>0.25      | 0.67    | 73.2% | 8.4d    | 0.75     | 0.77      | -24.8%   | 82  |
+| N-016 SPY vol>0.30      | 0.67    | 73.2% | 8.4d    | 0.75     | 0.77      | -24.8%   | 82  |
+| N-017 sym volpct>=0.60  | 0.67    | 73.2% | 8.4d    | 0.75     | 0.77      | -24.8%   | 82  |
+| N-017 sym volpct>=0.70  | 0.67    | 73.2% | 8.4d    | 0.75     | 0.77      | -24.8%   | 82  |
+| N-017 sym volpct>=0.80  | 0.67    | 73.2% | 8.4d    | 0.75     | 0.77      | -24.8%   | 82  |
+| N-018 ADX-cond RSI      | 0.74    | 89.4% | 5.7d    | 0.80     | 0.66      | -31.4%   | 104 |
+
+**N-016 (SPY relative-volume gate) — NO-OP / REJECTED.** Identical to baseline at every threshold.
+Verified (not a bug): SPY VolRatio median=0.95; days with VolRatio<=0.30 are only 1.4% (<=0.20: 0.57%),
+and none are the concurrency-bound trades. The 0.20-0.30 thresholds sit far below SPY's ~0.95 median, so
+the gate effectively never fires. Would only bind near a ~1.0 (above-average-participation) threshold.
+
+**N-017 (per-symbol 60d volume-percentile) — NO-OP / REJECTED.** Identical to baseline at 0.60/0.70/0.80.
+Verified: among the bars the existing SWING vol_filter already keeps (VolRatio>=1.5), only 0.8% sit below
+the 0.80 percentile — the percentile gate is SUBSUMED by the existing >=1.5 absolute volume filter (and
+SWING entries are concurrency-bound at SWING_MAX=3, so pruning surplus signals doesn't change fills).
+
+**N-018 (ADX-conditional RSI: ADX>35 -> RSI[30,70], mid -> [40,65], <25 -> [45,60]) — REJECTED on account.**
+Improves trade-level (0.67->0.74), sleeve (0.75->0.80), WR (73->89%) and adds trades (82->104, shorter
+5.7d holds) — but HURTS the full-account portfolio Sharpe (0.77->0.66) and MDD (-24.8%->-31.4%). Same
+variance-minimization-vs-compounding tradeoff seen across this mission: per-trade quality up, account
+compounding down. Not a win on the decision (account) metric.
+
+**VERDICT: no clear winner. None beat the real A0 baseline on the account metric; none approach the
+phantom 2.99. NO live implementation.** Opt-in mechanics added to backtester.py (all DEFAULT-OFF, A0
+path unchanged, full suite green): spy_vol_gate (N-016), rvol_pctile_gate (N-017), adx_cond_rsi (N-018).
