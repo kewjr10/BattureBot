@@ -303,6 +303,18 @@ class PositionMonitor:
             adx=adx,
         )
 
+        # Observability for a known gap: a restored/externally-opened position has
+        # no entry row in trade_log, so entry_score is None and score_delta is
+        # forced to 0 — the gradual SCORE_DEGRADING -> hedge path can never fire
+        # for it (hard SIGNAL_EXIT protections still apply). Surface this instead
+        # of letting the decay check silently no-op.
+        if entry_score is None and action == "NOMINAL":
+            reason = f"{reason} (entry score unknown — decay-hedge check inactive)"
+            logger.debug(
+                "%s: no entry score in trade_log — SCORE_DEGRADING check inactive",
+                symbol,
+            )
+
         return CheckResult(
             symbol=symbol, side=side, qty=qty,
             entry_score=entry_score, current_score=float(score),
@@ -501,9 +513,17 @@ class PositionMonitor:
             )
             logger.info(f"{symbol}: {cr.fill_status} id={cr.order_id}")
         else:
-            cr.fill_status = f"HEDGE_FAILED ({res.get('status','unknown')})"
-            self._escalate_hedge_failed(symbol, position, cr, res)
-            logger.warning(f"{symbol}: {cr.fill_status}")
+            _status = res.get("status", "unknown")
+            if _status == "sub_contract":
+                # Position too small for a standard option contract — not a failure,
+                # just not hedgeable at this size. Log and continue without escalating.
+                # (C-P-052 / C-025)
+                cr.fill_status = "HEDGE_NOT_APPLICABLE (sub-contract position)"
+                logger.info(f"{symbol}: {cr.fill_status} — {res.get('error', '')}")
+            else:
+                cr.fill_status = f"HEDGE_FAILED ({_status})"
+                self._escalate_hedge_failed(symbol, position, cr, res)
+                logger.warning(f"{symbol}: {cr.fill_status}")
 
     # ── Alpaca helpers ───────────────────────────────────────────────────────
 

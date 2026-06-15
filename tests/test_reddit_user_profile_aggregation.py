@@ -37,7 +37,42 @@ def test_aggregate_posts_user_profile_no_nameerror(monkeypatch):
     universe = frozenset({"AAPL"})
 
     # Before the fix this raised NameError: name 'live_universe' is not defined.
-    result = rs._aggregate_posts(universe)
+    # _aggregate_posts returns (result, any_success).
+    result, any_success = rs._aggregate_posts(universe)
 
     assert "AAPL" in result, "user-profile ticker should be aggregated"
     assert result["AAPL"]["raw_mentions"] >= 1
+    assert any_success is True
+
+
+def test_total_outage_writes_stale_alert(monkeypatch, tmp_path):
+    # No source responds (fetch returns None) -> any_success False -> outage path
+    # writes SIGNAL_SOURCE_STALE and falls back to stale cache, NOT a silent {}.
+    monkeypatch.setattr(rs, "_fetch_reddit_json", lambda *a, **k: None)
+    monkeypatch.setattr(rs, "_fetch_user_submitted", lambda username: None)
+    monkeypatch.setattr(rs, "_load_cache", lambda *a, **k: None)
+    monkeypatch.setattr(rs, "_load_stale_cache", lambda: None)
+
+    alerts = []
+    monkeypatch.setattr(rs, "_write_stale_alert", lambda src, reason: alerts.append((src, reason)))
+
+    out = rs.get_reddit_signals(force_refresh=True)
+    assert out == {}
+    assert alerts and alerts[0][0] == "reddit_wsb"
+
+
+def test_quiet_result_does_not_alert(monkeypatch, tmp_path):
+    # Sources respond but mention no watchlist ticker -> valid quiet result,
+    # no stale alert, no stale-cache fallback.
+    monkeypatch.setattr(rs, "_fetch_reddit_json", lambda *a, **k: [])  # responded, empty
+    monkeypatch.setattr(rs, "_fetch_user_submitted", lambda username: [])
+    monkeypatch.setattr(rs, "_load_cache", lambda *a, **k: None)
+    monkeypatch.setattr(rs, "_save_cache", lambda *a, **k: None)
+
+    alerts = []
+    monkeypatch.setattr(rs, "_write_stale_alert", lambda src, reason: alerts.append((src, reason)))
+    monkeypatch.setattr(rs, "_load_stale_cache", lambda: {"SHOULD_NOT": "be returned"})
+
+    out = rs.get_reddit_signals(force_refresh=True)
+    assert out == {}, "quiet result must be empty, not stale cache"
+    assert alerts == [], "a quiet (successful) cycle must not raise a stale alert"

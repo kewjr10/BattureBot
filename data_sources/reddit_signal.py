@@ -522,7 +522,7 @@ def _update_health(status: str, error: Optional[str] = None) -> None:
 # ---------------------------------------------------------------------------
 # Core aggregation
 # ---------------------------------------------------------------------------
-def _aggregate_posts(universe: frozenset) -> dict:
+def _aggregate_posts(universe: frozenset) -> Tuple[dict, bool]:
     """
     Fetch and aggregate posts from all configured subreddits.
     Returns the completed ticker_signals dict (unsorted).
@@ -673,7 +673,11 @@ def _aggregate_posts(universe: frozenset) -> dict:
             "sources":         entry["sources"],
         }
 
-    return result
+    # Return any_success so the caller can distinguish a genuine total outage
+    # (no source responded) from a legitimately quiet result (sources responded
+    # but no watchlist ticker was mentioned). Conflating the two made a quiet
+    # night fall back to stale cache and suppressed the outage alert.
+    return result, any_success
 
 
 # ---------------------------------------------------------------------------
@@ -715,13 +719,23 @@ def get_reddit_signals(
             return cached
 
     live_universe = universe if universe is not None else _UNIVERSE
-    raw = _aggregate_posts(live_universe)
+    raw, any_success = _aggregate_posts(live_universe)
 
-    if not raw:
-        logger.warning("reddit_signal: all subreddit fetches failed -- returning stale cache")
+    if not any_success:
+        # Genuine total outage: no source responded. Surface it and fall back to
+        # the last known result rather than masquerading as "no signals".
+        logger.warning("reddit_signal: all subreddit/user fetches failed -- returning stale cache")
+        _write_stale_alert("reddit_wsb", "all sources failed (no successful fetch)")
         stale = _load_stale_cache()
         if stale:
             return stale
+        return {}
+
+    if not raw:
+        # Sources responded but no watchlist ticker was mentioned — a valid quiet
+        # result, NOT a failure. Cache it so the heartbeat stays fresh.
+        logger.info("reddit_signal: fetch ok, no watchlist mentions this cycle")
+        _save_cache({})
         return {}
 
     sorted_result = dict(
