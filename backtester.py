@@ -2402,3 +2402,43 @@ def _append_scenario_detail(r: dict, lines: List[str], years: float) -> None:
     for sym, cnt, wpct, tot, aw, al, lyr in sym_stats[:15]:
         w(f"  {sym:<8} {cnt:>7} {wpct:>6.1f}% ${tot:>15,.2f} "
           f"${aw:>11,.2f} ${al:>11,.2f} {lyr}")
+
+
+# ── CLI entry point ──────────────────────────────────────────────────────────────
+def main(argv: Optional[List[str]] = None) -> int:
+    """
+    Command-line dispatch for the backtester.
+
+      python backtester.py --walkforward     -> run_walkforward_comparison()  (edge_expansion_results.txt)
+      python backtester.py --profit-factor   -> run_profit_factor_walkforward() (profit_factor_improvements.txt)
+      python backtester.py [--full]          -> run_backtest()                (backtest_results.txt)
+
+    The walk-forward comparison is the source-of-truth validation referenced in
+    CLAUDE.md; running it with no entry point (the prior state of this file) was a
+    silent no-op.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="BattureBot three-layer compounding backtester.",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--walkforward", action="store_true",
+                      help="SWING walk-forward comparison -> edge_expansion_results.txt")
+    mode.add_argument("--profit-factor", action="store_true",
+                      help="Profit-factor walk-forward -> profit_factor_improvements.txt")
+    mode.add_argument("--full", action="store_true",
+                      help="Full multi-scenario backtest -> backtest_results.txt (default)")
+    args = parser.parse_args(argv)
+
+    if args.walkforward:
+        run_walkforward_comparison()
+    elif args.profit_factor:
+        run_profit_factor_walkforward()
+    else:
+        run_backtest()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -30,7 +30,7 @@ agents/agent_kaizen_log.md).  Live-data script:
 import json
 import logging
 import os
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from math import floor
 from typing import Optional
 
@@ -80,7 +80,7 @@ def _now_et() -> datetime:
     if _ET is not None:
         return datetime.now(_ET)
     # Fallback: assume UTC−5 (crude, ignores DST)
-    return datetime.utcnow() - timedelta(hours=5)
+    return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=5)
 
 
 # ── Persistence helpers ───────────────────────────────────────────────────────
