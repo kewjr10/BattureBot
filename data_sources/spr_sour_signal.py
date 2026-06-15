@@ -257,6 +257,18 @@ def fetch_spr_data() -> dict:
     cached = _load_cache()
     if cached is not None:
         logger.debug("SPR sour cache hit")
+        # A successful cache read IS a healthy state. The cache TTL is 24h but the
+        # signal_health staleness threshold is 60min, so without this the source
+        # was false-flagged SIGNAL_SOURCE_STALE for ~23 of every 24 hours even
+        # when perfectly healthy. Report "ok" so the heartbeat reflects
+        # reachability (last successful consult), not last fresh network fetch.
+        try:
+            import sys as _sys
+            _sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            import signal_health as _sh
+            _sh.update_signal_health("spr_sour", "ok")
+        except Exception:
+            pass
         return cached
 
     result: dict = {
