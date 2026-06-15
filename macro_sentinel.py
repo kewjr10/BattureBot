@@ -20,11 +20,12 @@ import json
 import os
 import re
 import concurrent.futures
+import threading
 import xml.etree.ElementTree as ET
 import yfinance as yf
 
 from collections import defaultdict
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, timezone
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
 import pandas as pd
@@ -842,6 +843,45 @@ def _classify_region(lat: float, lon: float) -> str:
 # ─────────────────────────────────────────────
 _MILITARY_PREFIXES = ("RCH", "REACH", "VENUS", "IRON", "JAKE", "TOPAZ", "DOOM", "GHOST")
 
+# Shared raw ADS-B military feed (dedup). Three consumers — fetch_adsb_anomalies,
+# fetch_gps_jamming, fetch_military_departure_surges — previously each made their
+# own GET to adsb.lol/v2/mil every scan, so the same payload was pulled up to 3x
+# per cycle. They now share one cached raw fetch.
+_ADSB_MIL_RAW_CACHE = "data/adsb_mil_raw_cache.json"
+_ADSB_MIL_LOCK = threading.Lock()
+
+
+def _fetch_adsb_mil_raw():
+    """Fetch adsb.lol's military aircraft feed once and share it across all
+    consumers. Returns the raw ``ac`` aircraft list on success (possibly empty),
+    or ``None`` if the feed could not be reached.
+
+    Cache: data/adsb_mil_raw_cache.json, 300s TTL. Only successful responses are
+    cached — a failed fetch never writes, so a dark feed can never masquerade as
+    'zero military aircraft' (fail-open guard). A double-checked lock collapses
+    the concurrent ThreadPoolExecutor callers in get_signal_block to a single GET
+    and prevents concurrent (non-atomic) cache writes.
+    """
+    cached = _load_cache(_ADSB_MIL_RAW_CACHE, 300)
+    if cached is not None:
+        return cached
+    with _ADSB_MIL_LOCK:
+        # Re-check inside the lock: a sibling thread may have populated it.
+        cached = _load_cache(_ADSB_MIL_RAW_CACHE, 300)
+        if cached is not None:
+            return cached
+        try:
+            resp = requests.get("https://api.adsb.lol/v2/mil", timeout=15)
+            if resp.status_code != 200:
+                logger.warning(f"adsb.lol/v2/mil returned {resp.status_code}")
+                return None
+            ac = resp.json().get("ac", [])
+        except Exception as e:
+            logger.warning(f"adsb.lol/v2/mil fetch failed: {e}")
+            return None
+        _save_cache(_ADSB_MIL_RAW_CACHE, ac)
+        return ac
+
 
 def fetch_adsb_anomalies() -> list:
     """
@@ -856,37 +896,35 @@ def fetch_adsb_anomalies() -> list:
 
     flagged = []
 
-    # adsb.lol — military aircraft endpoint (no key required)
-    try:
-        resp = requests.get("https://api.adsb.lol/v2/mil", timeout=15)
-        if resp.status_code == 200:
-            for ac in resp.json().get("ac", []):
-                callsign = (ac.get("flight") or "").strip()
-                lat, lon  = ac.get("lat"), ac.get("lon")
-                if not (lat and lon):
-                    continue
-                anomaly = (
-                    "high_value_transport"
-                    if any(callsign.upper().startswith(p) for p in _MILITARY_PREFIXES)
-                    else "military_tracked"
-                )
-                flagged.append({
-                    "callsign": callsign,
-                    "lat": lat,
-                    "lon": lon,
-                    "altitude": ac.get("alt_baro"),
-                    "speed": ac.get("gs"),
-                    "region": _classify_region(lat, lon),
-                    "anomaly_type": anomaly,
-                    "source": "adsb.lol",
-                })
-    except Exception as e:
-        logger.warning(f"adsb.lol fetch failed: {e}")
+    # adsb.lol — military aircraft endpoint (shared raw fetch, no key required)
+    ac_list = _fetch_adsb_mil_raw()
+    if ac_list is None:
         try:
             import signal_health as _sh
-            _sh.update_signal_health("adsb", "error", f"adsb.lol: {e}")
+            _sh.update_signal_health("adsb", "error", "adsb.lol/v2/mil unavailable")
         except Exception:
             pass
+    else:
+        for ac in ac_list:
+            callsign = (ac.get("flight") or "").strip()
+            lat, lon  = ac.get("lat"), ac.get("lon")
+            if not (lat and lon):
+                continue
+            anomaly = (
+                "high_value_transport"
+                if any(callsign.upper().startswith(p) for p in _MILITARY_PREFIXES)
+                else "military_tracked"
+            )
+            flagged.append({
+                "callsign": callsign,
+                "lat": lat,
+                "lon": lon,
+                "altitude": ac.get("alt_baro"),
+                "speed": ac.get("gs"),
+                "region": _classify_region(lat, lon),
+                "anomaly_type": anomaly,
+                "source": "adsb.lol",
+            })
 
     # OpenSky Network — cross-check with military callsigns
     try:
@@ -951,10 +989,8 @@ def fetch_gps_jamming() -> list:
     low_nacp_count: int = 0
 
     try:
-        resp = requests.get("https://api.adsb.lol/v2/mil", timeout=15)
-        if resp.status_code == 200:
-            aircraft = resp.json().get("ac", [])
-
+        aircraft = _fetch_adsb_mil_raw()  # shared raw feed (dedup)
+        if aircraft is not None:
             # Filter for aircraft with low NACp (NACp < 7 = poor GPS accuracy)
             low_nacp = []
             for ac in aircraft:
@@ -994,7 +1030,7 @@ def fetch_gps_jamming() -> list:
                         "avg_nacp":       round(sum(nacps) / len(nacps), 2),
                     })
         else:
-            logger.warning(f"GPS jamming fetch: adsb.lol returned {resp.status_code}")
+            logger.warning("GPS jamming fetch: adsb.lol/v2/mil unavailable")
 
     except Exception as e:
         logger.warning(f"GPS jamming fetch failed: {e}")
@@ -1097,15 +1133,10 @@ def fetch_military_departure_surges() -> list:
     if not bases:
         return []
 
-    # Pull live military aircraft
-    try:
-        resp = requests.get("https://api.adsb.lol/v2/mil", timeout=15)
-        if resp.status_code != 200:
-            logger.warning(f"MAC-ADSB: adsb.lol returned {resp.status_code}")
-            return []
-        aircraft = resp.json().get("ac", [])
-    except Exception as e:
-        logger.warning(f"MAC-ADSB: adsb.lol fetch failed: {e}")
+    # Pull live military aircraft (shared raw feed, dedup)
+    aircraft = _fetch_adsb_mil_raw()
+    if aircraft is None:
+        logger.warning("MAC-ADSB: adsb.lol/v2/mil unavailable")
         return []
 
     # Filter to military-prefix aircraft with valid positions
@@ -1131,7 +1162,7 @@ def fetch_military_departure_surges() -> list:
     except Exception:
         baseline_data = {}
 
-    now_ts = datetime.utcnow().isoformat()
+    now_ts = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
     surges = []
 
     for base in bases:
@@ -1392,7 +1423,7 @@ def fetch_ais_anomalies() -> list:
         logger.warning(f"AIS: failed to write vessel type cache: {e}")
 
     # ── Update tanker baseline and check for avoidance events ─────────────────
-    now_ts = datetime.utcnow().isoformat()
+    now_ts = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
     diversion_count = 0
     for cp, count in tanker_counts.items():
         history: list = tanker_bl.get(cp, [])
@@ -2429,7 +2460,12 @@ def fetch_reddit_conflict_signals() -> list:
     if cached is not None:
         return cached
 
-    cutoff_ts = (datetime.utcnow() - timedelta(hours=2)).timestamp()
+    # NOTE: must be timezone-aware. datetime.utcnow() returns a *naive* datetime;
+    # calling .timestamp() on it interprets the value as LOCAL time, which on any
+    # non-UTC host shifts the cutoff by the UTC offset. Reddit's created_utc is a
+    # true UTC epoch, so a naive cutoff lands in the future and the loop breaks on
+    # the first (newest) post — flagging zero conflict posts. Use an aware UTC now.
+    cutoff_ts = (datetime.now(timezone.utc) - timedelta(hours=2)).timestamp()
     flagged: list = []
 
     for sub_name in _CONFLICT_SUBS:
@@ -4256,7 +4292,7 @@ def get_signal_block(symbols: list) -> dict:
         f"({'active' if ci.get('insider_signals') or ci.get('market_movers') or ci.get('top_edge_wallets') else 'standby'})"
     )
     signal_block = {
-        "timestamp":                datetime.utcnow().isoformat() + "Z",
+        "timestamp":                datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
         "risk_score":               risk_score,
         "symbols":                  symbols,
         "geopolitical_events":      all_events,
