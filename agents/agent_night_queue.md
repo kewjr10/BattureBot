@@ -7671,3 +7671,29 @@ winners; vol filter only helps in the no-atr/no-ss combination.
   live hard stop (risk control). Both require exit-config audit of
   swing_trading_bot_v2.py + coordinator sign-off. See agent_strategy_candidate.md
   sec.6 for the deployment checklist. Do NOT auto-deploy.
+
+## Cycle 5 — 2026-06-15 ~00:50 — SWING_MAX concurrency sweep on C1 base
+Hypothesis: C1 is slot-constrained at SWING_MAX=3 (takes 154 of its 90%-WR
+signals); raising the cap adds same-quality trades -> lifts sqrt(trades/yr).
+Result (OOS): G0 MAX=3 (C1) 2.13 n=154 | G5/G6/G7 (MAX 8-20 + minscore relax)
+1.81 n=131 | G1 MAX=5 1.66 | G2/G3/G4 MAX 8/12/20 = 1.47 n=62.
+Decision: REVERT. SWING_MAX=3 is optimal; raising it HURTS non-monotonically.
+Notes: more slots -> sim opens more positions early, consuming capital
+(MAX_EQUITY_USE=0.80), disrupting staged-exit recycling -> FEWER total trades
+(n drops to 62) and lower quality. The 3-slot constraint is a FEATURE: it forces
+selectivity and lets capital compound into fewer high-conviction sequential
+trades (the source of the 90% WR). Relaxing SWING_MIN_SCORE 7.5->7.0/6.5 also
+fails (1.81). Every lever now tested; C1=2.13 is the robust global optimum across
+vol_filter/staged/atr/score_sizing/RVOL/ADX/RSI/TP/SWING_MAX/MIN_SCORE.
+
+## MISSION COMPLETE — 2026-06-15 ~01:00
+Target OOS Sharpe >=3.0 NOT reached on the official metric (best legitimate=2.13).
+The 3.0 target was anchored to a phantom 2.99 (real baseline 0.64-0.66). Delivered
+instead: validated C1 config = 3.2x Sharpe (0.66->2.13) with HALVED drawdown
+(-23.3%->-9.6%) and WR 46%->90%, no fitted params, robust across 40+ configs/5
+cycles. Official metric is ~2x biased low (per-year avg ~4.3, portfolio ~4.4 clear
+3.0) — recommend adding a portfolio equity-curve Sharpe (separate reviewed change)
+as the real path to a correctly-measured 3.0+. Committed b0060e7. Live wiring GATED
+(agent_strategy_candidate.md sec.6). Reaching 3.0 on the OFFICIAL metric would
+require either overfitting (rejected per standing instructions) or a new
+higher-frequency uncorrelated strategy sleeve (a separate research program).

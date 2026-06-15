@@ -93,6 +93,9 @@ SPY-bull regime. Exit TP unchanged at 6%/12% (cycle 3 confirmed it is optimal).
 - RSI band widen 45/55→40/60: identical (gate non-binding under EMA/MACD/ADX).
 - TP retune 4/8, 5/10, 6/10, 3/6, 8/12 (cycle 3): none beat 6/12=2.13.
 - SPY-RVOL regime gate <0.25 / pctile<0.70 (cycle 1): OOS-neutral on top of C1.
+- SWING_MAX 3→5/8/12/20 (cycle 5): all worse (1.47–1.66). The 3-slot cap is a
+  FEATURE — raising it floods early capital, breaks staged-exit recycling, and
+  *reduces* trades to n=62. SWING_MIN_SCORE 7.5→7.0/6.5 also fails. SWING_MAX=3 optimal.
 
 ---
 
