@@ -4231,3 +4231,333 @@ The TREND entry switch: not a factor. The same TRENDING signals have been runnin
 **Confidence:** High on inflection date (June 3, confirmed by log readings), high on June 1 switch being a non-event (trade log proves TRENDING was live May 29), high on cascade mechanism (log shows 37 AAPL hedge/orphan cycles), medium on exact unrealized-loss attribution (open position marks require live broker query not available in this session).
 
 ---
+
+## NIGHT_REVIEW_FUTURES_REBUILD — 2026-06-15
+
+**Tag:** `NIGHT_REVIEW_FUTURES_REBUILD`
+**Agent run time:** 2026-06-15 (off-peak)
+**Status:** RESEARCH COMPLETE — no live files, no config, no orders touched.
+**Artifacts produced:**
+  - `futures_strategy_candidate.py` — standalone backtest (all four candidates)
+  - `tests/test_futures_strategy_candidate.py` — 27 unit tests, all pass
+  - `data/VIX.csv`, `data/QQQ.csv`, `data/GLD.csv` — downloaded via yfinance for this run
+
+### 0. True baseline anchor
+
+SWING OOS Sharpe used as reference: **~0.64-0.66** (honest walk-forward, per project memory
+and prior quant log entries). The phantom "2.99" figure in the task originating spec is
+RETRACTED and is not cited anywhere in this analysis.
+
+Acceptance gate (deploy criteria):
+  OOS Sharpe > 2.0 | Win rate > 55% | Max DD < -20% | >= 50 OOS trades
+
+Given that the true SWING OOS Sharpe is 0.64-0.66, the 2.0 gate is aggressive (3x baseline).
+Most/all candidates are expected to FAIL — failing honestly is the correct outcome here.
+
+---
+
+### 1. DATA FEASIBILITY PRE-CHECK (conducted before any backtest)
+
+**Candidate 1 — ES/MES overnight gap fade (18:00 ET entry, 09:30 ET exit)**
+
+STATUS: NOT BACKTESTABLE
+
+The strategy requires intraday/overnight futures bars at 18:00 ET (Globex open) and 09:30 ET
+(regular session open). The data/ directory contains 1,018 daily OHLCV CSVs from Stooq, all
+with one bar per trading day. There is no ES continuous-contract intraday series, no overnight
+session bars, and no sub-daily data of any kind. SPY.csv is daily-only.
+
+Additional: `ES.csv` in the repo is the S&P 500 ETF `ES` (Essex Property Trust, a REIT), priced
+$3-79 per share, NOT the S&P 500 futures contract.
+
+VERDICT: BLOCKED — cannot produce honest IS/OOS Sharpe without fabricating overnight bars.
+
+---
+
+**Candidate 2 — GC gold geo-signal trend follow (score >= 6.0 AND EMA20>EMA50, exit at 8%)**
+
+STATUS: NOT BACKTESTABLE (geo-score component)
+
+The strategy requires a historical daily geo-score series from 2014-2026. Investigation of the
+codebase shows:
+- `geo_monitor.py` is a LIVE-ONLY alerting system (display+alert only, per project memory
+  entry `geo_monitor_display_only_scope.md`). It emits real-time signals, does NOT write
+  historical time-series.
+- `data/bluesky_geosignal_cache.json` contains exactly 2 entries covering a span of hours,
+  not years.
+- `data/geo_monitor_state.json` contains seen_cid sets for deduplication, not scored history.
+- No historical geo-score CSV or JSONL archive exists in data/.
+
+Fabricating a geo-score series (e.g., via random draws or proxy construction) would be
+p-hacking and is explicitly prohibited by the task spec.
+
+PARTIAL MITIGATION: A technical-only GLD trend follow (EMA20>50 on GLD daily, NO geo score)
+CAN be backtested as a lower-bound reference. This answers: "Does the TECHNICAL component of
+Candidate 2 have any edge?" The geo-score signal (if real) would need to IMPROVE on this
+lower-bound to justify development cost. See C2-TECH results below.
+
+VERDICT: BLOCKED (as specified with geo score). C2-TECH run as lower-bound reference only.
+
+---
+
+**Candidate 3 — CL crude EIA-week momentum (Wed long pre-EIA, 4H bars, prior-week drawdown < -2%)**
+
+STATUS: NOT BACKTESTABLE — two independent data blockers:
+
+(a) `CL.csv` in data/ is Colgate-Palmolive (NYSE: CL), a consumer staples equity ticker with
+    prices ranging $2.91-$104.38 split-adjusted. It is NOT crude oil futures data. Real crude
+    oil (/CL continuous contract) would price $14-$130 over the same history with very different
+    volatility characteristics. There is no crude oil price series in data/.
+
+(b) The strategy requires 4-hour (4H) CL bars for the entry trigger and prior-week drawdown
+    calculation. Even if crude prices were available, the Stooq universe is daily OHLCV only.
+    The EIA Weekly Petroleum Status Report release calendar (Wednesdays, ~10:30 ET) is also
+    not present in any data file.
+
+VERDICT: BLOCKED — data does not exist. Cannot produce honest IS/OOS Sharpe.
+
+---
+
+**Candidate 4 — NQ/MNQ trend follow with VIX>25 gate (EMA20>50>200 on NQ daily, block VIX>25)**
+
+STATUS: BACKTESTABLE on daily proxy data
+
+Data sourced for this run:
+- QQQ.csv (yfinance, daily OHLCV): 6,641 bars, 2000-01-03 to 2026-05-29 (NQ/MNQ proxy)
+- VIX.csv (yfinance, daily OHLCV): 6,642 bars, 2000-01-03 to 2026-06-13
+
+WF split applied: 2014-01-01 (consistent with WF_SPLIT_DATE in backtester.py)
+- IS: 2000-01-03 to 2013-12-31 (3,521 bars after 220-bar warm-up)
+- OOS: 2014-01-01 to 2026-05-29 (3,120 bars)
+
+Important caveat: QQQ inception was 1999, so IS window is 2000-2013 (14 years), shorter than
+the standard 1993-2013 IS window used in the main backtester.
+
+Frictions applied:
+- Slippage: 5 bps one-way (10 bps round-trip) on fills, applied at entry open and exit close
+- Commission: $1.00 per round-trip, normalized to $10K notional per position
+- No tax applied (consistent with backtester.py approach)
+
+Strategy logic implemented:
+- Entry: EMA20 > EMA50 > EMA200 on QQQ close, AND ADX(14) > 20, AND RSI(14) in [45, 75],
+  AND VIX < 25. Enter next bar's open (prevents look-ahead bias).
+- Exit: EMA20 crosses below EMA50, OR VIX >= 30, OR 8% trailing stop from highest close.
+- Single position at a time (long-only).
+
+---
+
+### 2. BACKTEST RESULTS
+
+#### Candidate 4: NQ/MNQ Trend Follow with VIX Gate (QQQ proxy)
+
+| Metric            |    IS (2000-2013) |  OOS (2014-2026) |
+|-------------------|------------------:|-----------------:|
+| Trades (n)        |                20 |               27 |
+| Win rate          |             50.0% |            48.1% |
+| Profit factor     |              1.95 |             1.87 |
+| Sharpe (ann.)     |              0.31 |             0.34 |
+| Sortino           |              0.07 |             0.09 |
+| Max drawdown      |            -16.0% |           -25.4% |
+| Avg win %         |             8.04% |            8.93% |
+| Avg loss %        |            -4.13% |           -4.44% |
+| Avg R:R           |              1.95 |             2.01 |
+| Trade-level Sharpe|              0.23 |             0.23 |
+
+IS vs OOS Sharpe comparison: IS=0.31, OOS=0.34. Ratio: 109%. No overfit signal
+(OOS slightly EXCEEDS IS, which is the opposite of the overfit pattern).
+
+OOS exit reason breakdown: ema_cross 20 (74%), vix_spike 4 (15%), trail_stop 3 (11%)
+
+OOS trade count structural note: 27 trades in 12 OOS years = ~2.2 trades/year.
+This is a position-trading cadence, NOT swing-horizon. The EMA20/EMA50 crossover
+on a daily chart of QQQ generates roughly 26 entry signals over 12 years regardless
+of whether EMA200 is added as a filter (tested: without EMA200 filter, OOS count = 26).
+The trade count floor is inherent to this signal family applied to QQQ daily bars.
+The strategy cannot meet the >= 50 OOS trades gate without changing the signal to
+a shorter-timeframe indicator (intraday, which requires data that doesn't exist here).
+
+Sensitivity sweep:
+
+| Parameter              | Value |  IS Sharpe | OOS Sharpe | OOS WR |  OOS n |
+|------------------------|------:|-----------:|-----------:|-------:|-------:|
+| trail -20% (6.40%)     | 6.40% |       0.37 |       0.29 |  45.2% |     31 |
+| trail -10% (7.20%)     | 7.20% |       0.34 |       0.29 |  46.7% |     30 |
+| trail base (8.00%)     | 8.00% |       0.31 |       0.34 |  48.1% |     27 |
+| trail +10% (8.80%)     | 8.80% |       0.32 |       0.33 |  48.1% |     27 |
+| trail +20% (9.60%)     | 9.60% |       0.30 |       0.34 |  50.0% |     26 |
+| VIX gate -20% (20)     |    20 |       0.17 |       0.30 |  48.0% |     25 |
+| VIX gate -10% (22)     |    22 |       0.16 |       0.35 |  50.0% |     26 |
+| VIX gate base (25)     |    25 |       0.31 |       0.34 |  48.1% |     27 |
+| VIX gate +10% (28)     |    28 |       0.30 |       0.36 |  50.0% |     28 |
+| VIX gate +20% (30)     |    30 |       0.28 |       0.31 |  45.2% |     31 |
+
+Sensitivity read: OOS Sharpe is flat across all parameter variants (0.29-0.36).
+No parameter value achieves a meaningful improvement. The edge is not sensitive
+to these specific parameters — it is uniformly weak. The Sharpe range is entirely
+below the 2.0 gate and not meaningfully above the true SWING baseline of 0.64-0.66.
+
+GATE VERDICT: FAIL
+- Trade count 27 < 50 (minimum OOS trades)
+- OOS Sharpe 0.34 <= 2.0 (acceptance threshold)
+- Win rate 48.1% <= 55% (acceptance threshold)
+- Max DD -25.4% worse than -20% (acceptance threshold)
+
+---
+
+#### Candidate 2-TECH: GLD Technical Trend Follow (EMA20>EMA50 only, no geo score)
+
+Note: GLD inception 2004; IS window is only 2004-2013 (9 years vs standard 21-year IS).
+This is a reference lower bound for C2's technical component, not a full backtest.
+
+| Metric            |    IS (2004-2013) |  OOS (2014-2026) |
+|-------------------|------------------:|-----------------:|
+| Trades (n)        |                24 |               25 |
+| Win rate          |             33.3% |            52.0% |
+| Profit factor     |              1.36 |             4.05 |
+| Sharpe (ann.)     |              0.16 |             0.49 |
+| Sortino           |              0.09 |             0.22 |
+| Max drawdown      |            -32.6% |           -14.9% |
+| Avg win %         |            15.26% |           10.34% |
+| Avg loss %        |            -5.62% |           -2.77% |
+| Avg R:R           |              2.72 |             3.73 |
+
+IS vs OOS: IS=0.16, OOS=0.49. OOS/IS ratio = 304%. Note: OOS > IS is partially explained
+by the GLD bull run 2004-2011 being in the IS window with high volatility (gold doubled
+and crashed), while OOS 2014-2026 saw a steadier trend. IS data window is too short
+(9 years) to draw reliable IS/OOS comparisons.
+
+OOS read: Sharpe 0.49, profit factor 4.05, win rate 52%, max DD -14.9% — better drawdown
+control than C4, but still well short of the gate on Sharpe and trade count.
+
+This number (0.49) is the CEILING for what the gold technical component alone delivers.
+The geo-score signal would need to push Sharpe meaningfully above 0.49 AND increase
+trade count AND pass the OOS gate. Given the sparse geo-score event rate, that seems
+unlikely without a multi-year historical geo-score archive.
+
+GATE VERDICT: FAIL
+- Trade count 25 < 50
+- OOS Sharpe 0.49 <= 2.0
+- Win rate 52.0% <= 55%
+
+---
+
+### 3. CONSOLIDATED RESULTS TABLE
+
+| Candidate                          | Backtestable | OOS Sharpe | OOS WR  | OOS n | Max DD  | Gate Verdict                          |
+|------------------------------------|:------------:|:----------:|:-------:|:-----:|:-------:|:--------------------------------------|
+| C1: ES/MES overnight gap fade      | NO           | ---        | ---     | ---   | ---     | BLOCKED — no intraday/overnight data  |
+| C2: GC geo-signal trend follow     | NO           | ---        | ---     | ---   | ---     | BLOCKED — no historical geo scores    |
+| C2-TECH: GLD technical (reference) | YES          | 0.49       | 52.0%   | 25    | -14.9%  | FAIL — n<50, Sharpe<=2.0, WR<=55%    |
+| C3: CL EIA momentum (4H)           | NO           | ---        | ---     | ---   | ---     | BLOCKED — no 4H CL data or EIA cal   |
+| C4: NQ/MNQ VIX-gated trend follow  | YES          | 0.34       | 48.1%   | 27    | -25.4%  | FAIL — all 4 gate criteria missed     |
+
+**True SWING OOS baseline for reference: ~0.64-0.66 Sharpe**
+
+---
+
+### 4. MECHANISM ANALYSIS
+
+**Why C4 fails the gate (not just a Sharpe issue):**
+
+The EMA20/EMA50/EMA200 triple-stack on QQQ daily is inherently a position-trading signal, not
+a swing-horizon signal. Each completed trade holds for a median of 58 days (avg 97 days), with
+a maximum holding period of 376 days. The triple-EMA confirmation means the system is slow to
+enter and slow to exit — capturing secular trend moves, not swing rotations. This generates
+roughly 2-3 round-trips per year (27 trades over 12 OOS years). The 50-trade minimum in the
+acceptance gate implicitly requires a higher-frequency signal, which this strategy cannot
+provide on daily bars.
+
+The VIX gate adds modest value in IS (preventing entries during vol spikes) but VIX spike exits
+in OOS are responsible for only 4 of 27 exits (15%), suggesting the VIX gate is not a primary
+driver of either edge or loss. The gate is redundant with the EMA cross for most exits.
+
+The OOS R:R is healthy (2.01 winners-to-losers ratio), but the 48% win rate means the strategy
+loses more often than it wins on a count basis. The edge comes from asymmetric payoffs (rare
+large wins vs. frequent small losses), which is a viable approach but requires the large wins
+to dominate statistically — and with only 27 trades, the law of large numbers hasn't had time
+to assert.
+
+**Why C2-TECH has better MDD but also fails:**
+
+GLD's trend characteristics differ from QQQ. Gold has longer, smoother secular trends (2004-2011
+bull, 2013-2018 bear, 2019-2026 bull). The EMA20>50 filter on GLD exits more cleanly at trend
+reversals because gold doesn't have the whipsaw volatility that equity indices do during
+corrections. Hence MDD -14.9% OOS vs. C4's -25.4%. But the trade count (25 OOS) is even lower
+than C4 for the same structural reason: EMA20/50 crossovers on daily bars are infrequent events.
+
+**What would actually clear the gate:**
+
+1. Trade count >= 50 OOS requires either:
+   - A shorter-timeframe entry signal (4H or 60-min) generating 4-5 trades/year minimum
+   - A multi-instrument strategy (running the same signal on GC, CL, ES, NQ simultaneously)
+   - OR accepting that a daily trend strategy at 2-3 trades/year needs OOS windows of 25+ years
+     for statistical validity — which neither instrument's data supports
+
+2. OOS Sharpe > 2.0 on these instruments at daily frequency is a very high bar. For context:
+   the true SWING OOS Sharpe is 0.64-0.66, and QC batch-1 research found the best standalone
+   strategy in this codebase achieves Sharpe ~0.47-0.56 on proper walk-forward. A 2.0 gate
+   implies a strategy 3-4x better than anything tested here. Achievable only with:
+   - Very high-frequency signals (intraday, which need intraday data)
+   - True factor alpha not present in simple EMA/VIX combinations
+   - Or a concentrated bet on a specific market regime (which is overfitting by definition)
+
+---
+
+### 5. DEPLOY RECOMMENDATION
+
+KEEP FUTURES_LAYER_ENABLED=False.
+
+No candidate cleared all acceptance gate criteria on honest OOS data. The four candidates
+evaluated in the spec fall into two categories:
+
+BLOCKED (3 candidates): C1, C2 (as specced with geo score), and C3 require data that does
+not exist in this repo. They cannot be honestly evaluated without:
+- Continuous futures intraday bars (ES or CL) at 4H or sub-daily resolution
+- A multi-year historical geo-score time series (not live-only alerts)
+- An EIA release date calendar back to 2000
+
+TESTED AND FAILED (2 candidates): C4 and C2-TECH both produce positive OOS profit factors
+(1.87 and 4.05 respectively), meaning they earn gross positive returns on average, but their
+OOS Sharpes (0.34 and 0.49) are well below the 2.0 gate, their trade counts (27 and 25) are
+below the 50-trade minimum, and their win rates (48% and 52%) are below the 55% minimum.
+C4 also fails the max DD gate (-25.4% vs -20% limit).
+
+What data/edge would be needed to re-open this:
+
+1. Intraday data: Subscribe to a 5-min or 4H continuous futures feed (Barchart OnDemand,
+   Norgate, or paid CME data) and download ES, GC, CL back to at least 2000. This unblocks
+   C1, C3, and enables a proper C4 variant with higher signal frequency.
+
+2. Geo-score history: The geo signal needs a historically anchored scoring methodology.
+   One option: retroactively score ACLED conflict events (freely available back to 2001)
+   using the same keyword/severity logic as geo_monitor.py, creating a daily synthetic
+   geo-score series for backtesting. This is a meaningful research task (~1-2 days).
+
+3. EIA calendar: OECD / EIA maintains release calendars. A Python scraper to pull the
+   historical Wednesday EIA release dates from 2000-2026 is straightforward to build.
+   This unblocks C3 once CL intraday data is available.
+
+4. For a futures variant that CAN use daily data: run a multi-instrument momentum portfolio
+   (GLD + QQQ + TLT simultaneously, with VIX regime gate, each sized 10-15% of equity).
+   Running three instruments in parallel at 2-3 trades/year/instrument yields 6-9 trades/year
+   or 72-108 OOS trades over 12 years. The Sharpe may also benefit from cross-asset
+   diversification. This is feasible with existing yfinance data.
+
+The current `futures_layer.py` + `FuturesBot` scaffold (leveraged ETF proxy approach) remains
+the correct architecture for paper-mode futures exposure on Alpaca. Its ETF-proxy trade
+signals are distinct from the backtested candidates here and should be evaluated separately
+if the team wants to revisit enabling the layer.
+
+---
+
+### 6. IMPLEMENTATION NOTE
+
+`futures_strategy_candidate.py` (standalone backtest, not wired to any live path):
+- Implements all feasibility checks, C4 backtest, C2-TECH reference backtest
+- Includes full sensitivity sweeps for all tested parameters
+- 27 unit tests in `tests/test_futures_strategy_candidate.py`, all passing
+
+The file is NOT wired to `swing_trading_bot_v2.py` and does NOT set FUTURES_LAYER_ENABLED=True.
+No config.py changes were made. This is a research artifact only.
+
+---
