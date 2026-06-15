@@ -292,7 +292,18 @@ class FIRMSMonitor:
         """
         Detect unusual fire clusters in geopolitically sensitive regions.
         Compares current 24h to 7-day average — spike = anomaly.
+
+        Cached to data/firms_events_cache.json (3600s TTL): the MODIS 7-day
+        CSV is multi-MB and fire clusters don't shift sub-hourly. Caching here
+        (not only in get_signal_block) also spares run_scan() the re-download.
         """
+        _CACHE = "data/firms_events_cache.json"
+        _c = _load_cache(_CACHE, 3600)
+        if _c is not None:
+            try:
+                return [MacroEvent(**e) for e in _c]
+            except Exception:
+                pass
         events = []
         try:
             # Fetch last 7 days of global fire data
@@ -334,6 +345,14 @@ class FIRMSMonitor:
                     ))
                     logger.info(f"FIRMS anomaly: {region} - {spike_factor:.1f}x spike")
 
+            # Only reached on a successful download+parse — never cache a failed
+            # fetch (an empty cache from a dark feed would read as 'no anomaly').
+            _save_cache(_CACHE, [
+                {"source": e.source, "description": e.description, "score": e.score,
+                 "region": e.region, "sectors": e.sectors, "opportunity": e.opportunity,
+                 "raw_data": e.raw_data}
+                for e in events
+            ])
         except Exception as e:
             logger.error(f"FIRMS error: {e}")
 
@@ -3894,23 +3913,10 @@ def get_signal_block(symbols: list) -> dict:
             return []
 
     def _run_firms():
-        # C-P-066: 3600s TTL — MODIS CSV is multi-MB; fire clusters don't change sub-hourly
-        _FIRMS_CACHE = "data/firms_events_cache.json"
-        _c = _load_cache(_FIRMS_CACHE, 3600)
-        if _c is not None:
-            try:
-                return [MacroEvent(**e) for e in _c]
-            except Exception:
-                pass
+        # C-P-066: caching now lives inside FIRMSMonitor.detect_anomalies()
+        # (data/firms_events_cache.json, 3600s TTL) so run_scan() shares it too.
         try:
-            events = FIRMSMonitor.detect_anomalies()
-            _save_cache(_FIRMS_CACHE, [
-                {"source": e.source, "description": e.description, "score": e.score,
-                 "region": e.region, "sectors": e.sectors, "opportunity": e.opportunity,
-                 "raw_data": e.raw_data}
-                for e in events
-            ])
-            return events
+            return FIRMSMonitor.detect_anomalies()
         except Exception as e:
             logger.warning(f"Signal block - FIRMS: {e}")
             return []
