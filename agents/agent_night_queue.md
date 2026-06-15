@@ -8863,3 +8863,114 @@ FUTURES_LAYER_ENABLED=False and state what edge/data would be required.
 **Tag:** NIGHT_REVIEW_FUTURES_REBUILD
 
 ---
+
+---
+
+# KAIZEN_2026-06-15
+
+Comprehensive five-dimension sweep (Opus 4.8). All fixes committed; tests
+`1057 passed, 36 skipped, 1 xfailed, 0 failed`. Code commits: `aee6cae`.
+config.py + logs/ are gitignored, so those fixes are on disk only (noted below).
+
+## 1. Codebase health
+- `py_compile swing_trading_bot_v2.py backtester.py trade_decider.py` — **clean, no syntax errors.**
+- No TODO/FIXME/HACK in the core trading files.
+- **Dead imports removed** (commit aee6cae): backtester `typing.Any`; swing_trading_bot_v2
+  `threading`, `hold_classifier.HoldSignal`, and the unused `from config import SCHWAB_*`
+  line (the live bot reads Schwab creds via `_cfg.SCHWAB_*`, not the bare imports);
+  forex_broker `os`.
+- **Unicode logging bug fixed** (commit aee6cae): `morning_scan.__main__` StreamHandler
+  raised `UnicodeEncodeError` on a Windows cp1252 console (box-drawing chars `═` in log
+  messages) — "--- Logging error ---" and the header line was dropped. Now forces stdout
+  to UTF-8 (errors=replace) + added the missing `import sys`.
+- Dead locals left in place (low value, fleet-hot files): swing_trading_bot_v2
+  `expiry_str` (6645) / `atr_val` (6976); backtester `sym_dates`/`spy_bear_map`/`dpf`/`DASH`.
+- Minor latent: `futures_strategy_candidate.py:135` divide-by-zero in sortino when
+  down_std=0 (research/candidate file; not on a live path).
+
+## 2. Security
+- `.gitignore` covers `config.py` and `.env`; `config.py` is **untracked** (good);
+  `config.template.py` (safe) is tracked.
+- **BUG FIXED (config.py, on disk):** `BLUESKY_HANDLE`/`BLUESKY_APP_PASSWORD` were set with
+  real values at lines 11-12 but **re-assigned to "" at the bottom of the file** (the
+  "append new keys at bottom" pattern clobbered them). Python runs top-to-bottom, so the
+  Bluesky reader silently ran **unauthenticated** (hitting the api.bsky.app 403 burst gate)
+  despite being configured. Removed the empty re-assignment. **Requires a service restart to
+  take effect.** (No other duplicate-assignment clobbers exist in config.py.)
+- **Plaintext credentials in config.py** (keyring migration still PENDING): OANDA, Schwab,
+  Anthropic, Finnhub, AIS, EIA, FRED, FIRMS, Cloudflare, Alpaca, ACLED. Gitignored, so not
+  exposed in git, but should move to Windows Credential Manager. (Note: `ACLED_PASSWORD` is
+  a plaintext literal.) — recommend running the pending keyring migration.
+- **Account-number leak in logs FIXED:** OANDA_ACCOUNT_ID was written in plaintext to forex
+  logs (URLs `/v3/accounts/{id}/...` embedded in requests/oandapyV20 connection errors):
+  forex_broker.log 3190x, forex_backtester.log 776x, forex_bot.log 40x, service_forex.log
+  794x. Root cause fixed with a `_RedactingFormatter` on the forex_broker file handler
+  (masks acct id + API key from all current/future lines). Existing logs scrubbed: 4006
+  occurrences removed from 3 files. `service_forex.log` (794x) is LOCKED by the live NSSM
+  forex service (NSSM stdout capture) — could not scrub in place; gitignored + local-only +
+  practice account. Will clear on next service restart/rotation. **Residual:** the redacting
+  formatter only covers forex_broker.log, not NSSM stdout — to also protect service_forex.log,
+  set `forex_broker` logger `propagate=False` or redact at forex_bot's root handler.
+- No API keys found leaked in any log (verified each config secret value against every log
+  file; only the OANDA account id matched).
+
+## 3. Test coverage
+- Full suite: **1057 passed, 36 skipped, 1 xfailed, 0 failed** (~102s).
+- One transient: `test_batturebot::...test_threshold_bump_raises_effective_threshold` failed
+  once when interleaved with test_duplicate_entry but PASSES in isolation and in the full
+  suite — a known test-ordering artifact of test_batturebot's global sys.modules stubs, not
+  a logic regression.
+- **Critical-path coverage observed:** entry/sizing covered (test_duplicate_entry,
+  test_stop_distance, test_stop_zero_atr_at_open); OCO/halt (test_halt_orders,
+  test_order_halt); hedge lifecycle (test_hedge_lifecycle); BP/phantom
+  (test_bp_phantom_and_fill_status); plus this-week additions (order-acceptance guard,
+  regime gate, concentration fail-safe, margin casing). **Gap to fill next:** no direct unit
+  test asserting OCO bracket *replacement* semantics on a partial fill, and no test for the
+  `_apply_trailing_stops` TRAIL driver path end-to-end (only the break-even clamp is covered).
+
+## 4. Signal source heartbeat
+- **alerts.log (last 24h):**
+  - `kpler_blog` is **persistently DARK** — repeated "0 posts scraped ... Signal source is
+    DARK. Update regex patterns or check network" across 06-14/06-15. **Needs attention**
+    (likely the blog HTML/regex changed; confirm reachability then update the scraper).
+  - `reddit_macro_themes` wrote SIGNAL_SOURCE_STALE once (01:03 UTC) — transient.
+  - Live signal_health during the scan reported 4 stale: `fred` (109m), `news_sentiment`
+    (61m), `spr_sour` (**4029m / >4h — already escalated to coordinator_queue**),
+    `truth_social` (49m vs 10m threshold). spr_sour is the standout — stale since 06-13.
+- **geo_monitor.py is RUNNING and FRESH:** geo_monitor.log updated within ~3 min
+  ("cycle ok | sources_ok=bluesky,straits.live,ukmto"); fresh GEO_ALERTs in alerts.log at
+  19:28 UTC via Bluesky timelines. Bluesky **timeline** reads work.
+- **BattureData.inc:** this is the Rainmeter DASHBOARD data file (Equity/PnL/positions), not
+  a geo-field carrier — the task's "geo fields in BattureData.inc" premise doesn't match the
+  file. It is **~6h stale** (LastUpdate 14:05 UTC, Equity=N/A, source=pending) → the dashboard
+  updater (widget_daemon/fetch_dashboard_data) appears stalled. Display-only, not money-critical.
+- **Bluesky auth:** now correctly configured after the config.py clobber fix (handle +
+  app-password resolve). No AUTH_REQUIRED needed. Authenticated searchPosts (lifts the 403
+  burst gate) takes effect after a service restart. Did NOT log a spurious AUTH_REQUIRED since
+  creds are present.
+
+## 5. Performance hotspots (morning scan)
+cProfile didn't emit a stats table — `run_morning_scan` is **network-bound** and exceeded the
+300s profiling cap (no CPU hotspot; time is in socket waits/retries). Per-phase timing from
+the run log:
+- **Macro signal block ~94s** — dominated by dead/throttled sources:
+  - GDELT 429 retries ~60s (15s+30s backoff then 2h cooldown — first cycle pays the full cost).
+  - Google Trends 400s ~30s (source is DEAD per known issue; ~7s per failing request x4).
+- **Reddit ~31s** — every request 403 (server IP blocked) yet the 2s inter-request sleep still
+  runs between all 6 sources before falling back to stale cache.
+- **CSV load ~15s** (526 files).
+**Recommended optimizations (defer to macro agent — fleet-hot macro_sentinel):**
+  (a) circuit-breaker: when GDELT is in its 2h cooldown OR Google Trends has returned 400 N
+      times, skip the calls outright instead of retrying (saves ~90s/scan during outages);
+  (b) Reddit: after 2 consecutive 403s, short-circuit the remaining sources (skip the 2s
+      sleeps) — saves ~25s when the IP is blocked.
+These are external-source retry costs, not algorithmic hotspots, so left for the owning agent
+to avoid an edit collision during this sweep.
+
+## Items requiring human/coordinator action
+1. **Restart the BattureBot services** to activate the Bluesky auth fix (config clobber) and
+   the OANDA-account log redaction on the live forex service.
+2. **kpler_blog scraper is DARK** — update regex / verify network (signal source down >24h).
+3. **spr_sour stale >4h** (already escalated) and the Google-Trends-dead / GDELT-cooldown
+   retry waste — macro agent to add circuit-breakers.
+4. **keyring migration** for config.py plaintext credentials (pending).
