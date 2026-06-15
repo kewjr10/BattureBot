@@ -14,8 +14,15 @@ Subreddits and weights
 Monitored user profiles
 -----------------------
   u/Themarketanalyst  submitted  weight 0.5
-    Endpoint: https://www.reddit.com/user/Themarketanalyst/submitted.json
+  u/THEOPERATOR_01    submitted  weight 0.5   (trading / market-intel source)
+    Endpoint: https://www.reddit.com/user/{username}/submitted.json
     Gracefully handles 404 (private/banned/deleted user) without crashing.
+
+  New posts from monitored users are additionally logged to
+  logs/reddit_signals.log (title, body[:500], subreddit, timestamp, ticker
+  mentions), deduplicated against data/reddit_user_seen.json so each post is
+  recorded once.  This per-post capture is independent of the ticker-mention
+  aggregation below and runs on every scan cycle via _aggregate_posts.
 
 Flair multipliers (applied to per-post signal contribution)
 -----------------------------------------------------------
@@ -99,6 +106,11 @@ _REPORTS_DIR = os.path.join(_REPO_ROOT, "reports")
 _DATA_DIR    = os.path.join(_REPO_ROOT, "data")
 _WATCHLIST   = os.path.join(_REPO_ROOT, "watchlist.json")
 _ALERTS_LOG  = os.path.join(_REPO_ROOT, "logs",    "alerts.log")
+# Per-post capture for monitored user profiles
+_USER_SEEN_PATH = os.path.join(_REPO_ROOT, "data", "reddit_user_seen.json")
+_USER_POST_LOG  = os.path.join(_REPO_ROOT, "logs", "reddit_signals.log")
+_USER_SEEN_MAX  = 500   # per-user ring of recently-logged post ids (bounds growth)
+_USER_BODY_CHARS = 500  # max chars of post body captured per spec
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -123,6 +135,7 @@ _SUBREDDITS: Dict[str, Dict] = {
 # 404 responses are silently skipped — the user may be private or banned.
 _USER_PROFILES: Dict[str, Dict] = {
     "Themarketanalyst": {"weight": 0.5, "source_key": "user_themarketanalyst"},
+    "THEOPERATOR_01":   {"weight": 0.5, "source_key": "user_theoperator_01"},
 }
 
 # Flair -> score multiplier (partial, case-insensitive substring match)
@@ -520,6 +533,121 @@ def _update_health(status: str, error: Optional[str] = None) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Per-ticker source template
+# ---------------------------------------------------------------------------
+def _new_sources_template() -> Dict[str, int]:
+    """Per-ticker source-count template covering every configured subreddit and
+    monitored user profile.  Built dynamically from _SUBREDDITS and
+    _USER_PROFILES so adding a subreddit or a user profile automatically gets
+    its own source counter -- no hardcoded keys to fall out of sync."""
+    tmpl: Dict[str, int] = {sub: 0 for sub in _SUBREDDITS}
+    for _cfg in _USER_PROFILES.values():
+        tmpl[_cfg["source_key"]] = 0
+    return tmpl
+
+
+# ---------------------------------------------------------------------------
+# Monitored-user new-post capture (logs/reddit_signals.log)
+# ---------------------------------------------------------------------------
+def _load_user_seen() -> Dict[str, List[str]]:
+    """Return the per-user seen-post-id cache (username -> list of post ids).
+    Empty dict if the file is missing or unreadable."""
+    try:
+        if os.path.exists(_USER_SEEN_PATH):
+            with open(_USER_SEEN_PATH, "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+            if isinstance(doc, dict):
+                return {k: list(v) for k, v in doc.items() if isinstance(v, list)}
+    except Exception as exc:
+        logger.debug("reddit_signal: user-seen cache read failed: %s", exc)
+    return {}
+
+
+def _save_user_seen(seen: Dict[str, List[str]]) -> None:
+    try:
+        os.makedirs(os.path.dirname(_USER_SEEN_PATH), exist_ok=True)
+        with open(_USER_SEEN_PATH, "w", encoding="utf-8") as fh:
+            json.dump(seen, fh, indent=2)
+    except OSError as exc:
+        logger.warning("reddit_signal: user-seen cache write failed: %s", exc)
+
+
+def _write_user_post_log(
+    username: str,
+    subreddit: str,
+    created_utc: float,
+    tickers: List[str],
+    title: str,
+    body: str,
+) -> None:
+    """Append one human-readable, greppable line per new monitored-user post to
+    logs/reddit_signals.log.  Never raises."""
+    try:
+        os.makedirs(os.path.dirname(_USER_POST_LOG), exist_ok=True)
+        ts = datetime.now(timezone.utc).isoformat()
+        try:
+            created_iso = datetime.fromtimestamp(
+                float(created_utc), timezone.utc
+            ).isoformat() if created_utc else "?"
+        except (OverflowError, OSError, ValueError):
+            created_iso = "?"
+        tk = ",".join(tickers) if tickers else "-"
+        clean_title = " ".join(title.split())[:200]
+        clean_body  = " ".join(body.split())[:_USER_BODY_CHARS]
+        line = (
+            f"{ts} [reddit-user] u/{username} r/{subreddit} "
+            f"posted={created_iso} tickers=[{tk}] "
+            f'title="{clean_title}" body="{clean_body}"\n'
+        )
+        with open(_USER_POST_LOG, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError as exc:
+        logger.warning("reddit_signal: user-post log write failed: %s", exc)
+
+
+def _log_new_user_posts(
+    username: str,
+    posts: List[dict],
+    universe: frozenset,
+    seen: Dict[str, List[str]],
+) -> int:
+    """Log monitored-user posts not previously recorded.
+
+    For each not-yet-seen post within the _MAX_POST_AGE_HOURS window, write a
+    line to logs/reddit_signals.log capturing title, body[:500], subreddit,
+    timestamp, and ticker mentions.  Mutates `seen[username]` so each post is
+    recorded once (bounded to the most-recent _USER_SEEN_MAX ids).
+
+    Returns the number of post ids newly added to the seen cache (0 means
+    nothing changed and the caller can skip persisting the cache).  Posts older
+    than the age window are still marked seen so they are not re-evaluated, but
+    they are not written to the log.
+    """
+    prior = seen.get(username, [])
+    user_seen = set(prior)
+    newly: List[str] = []
+    for post in posts:
+        pid = post.get("id") or post.get("name")
+        if not pid or pid in user_seen:
+            continue
+        created_utc = float(post.get("created_utc") or 0)
+        within_window = _age_hours(created_utc) <= _MAX_POST_AGE_HOURS
+        if within_window:
+            title     = str(post.get("title", "") or "")
+            selftext  = str(post.get("selftext", "") or "")
+            subreddit = str(post.get("subreddit", "") or "")
+            tickers   = _extract_tickers(title, selftext, universe)
+            _write_user_post_log(username, subreddit, created_utc, tickers, title, selftext)
+        user_seen.add(pid)
+        newly.append(pid)
+    if newly:
+        # Keep the most-recent ids; `prior` is oldest-first and `posts` arrive
+        # newest-first, so appending newly preserves a rough recency order.
+        seen[username] = (prior + newly)[-_USER_SEEN_MAX:]
+    return len(newly)
+
+
+# ---------------------------------------------------------------------------
 # Core aggregation
 # ---------------------------------------------------------------------------
 def _aggregate_posts(universe: frozenset) -> Tuple[dict, bool]:
@@ -529,6 +657,9 @@ def _aggregate_posts(universe: frozenset) -> Tuple[dict, bool]:
     """
     accum: Dict[str, dict] = {}
     any_success = False
+    # Per-post capture cache for monitored user profiles (new-post logging).
+    seen = _load_user_seen()
+    user_seen_dirty = 0
 
     for sub_name, sub_cfg in _SUBREDDITS.items():
         sub_weight = sub_cfg["weight"]
@@ -572,12 +703,7 @@ def _aggregate_posts(universe: frozenset) -> Tuple[dict, bool]:
                             "_sentiment_count": 0,
                             "top_post_score":   0,
                             "has_dd":           False,
-                            "sources": {
-                                "wallstreetbets":        0,
-                                "investing":             0,
-                                "stocks":                0,
-                                "user_themarketanalyst": 0,
-                            },
+                            "sources": _new_sources_template(),
                         }
 
                     entry = accum[ticker]
@@ -610,6 +736,16 @@ def _aggregate_posts(universe: frozenset) -> Tuple[dict, bool]:
             "reddit_signal: u/%s/submitted returned %d posts",
             username, len(posts),
         )
+
+        # Capture new posts from this monitored user to logs/reddit_signals.log
+        # (title, body[:500], subreddit, timestamp, ticker mentions), deduped
+        # against data/reddit_user_seen.json. Independent of ticker aggregation.
+        try:
+            user_seen_dirty += _log_new_user_posts(username, posts, universe, seen)
+        except Exception as exc:
+            logger.debug(
+                "reddit_signal: user-post logging failed for u/%s: %s", username, exc
+            )
 
         for post in posts:
             created_utc = float(post.get("created_utc") or 0)
@@ -654,6 +790,9 @@ def _aggregate_posts(universe: frozenset) -> Tuple[dict, bool]:
                     entry["has_dd"] = True
                 if source_key in entry["sources"]:
                     entry["sources"][source_key] += 1
+
+    if user_seen_dirty:
+        _save_user_seen(seen)
 
     if any_success:
         _update_health("ok")
@@ -795,7 +934,8 @@ if __name__ == "__main__":
             f"wsb={srcs.get('wallstreetbets', 0)} "
             f"inv={srcs.get('investing', 0)} "
             f"stk={srcs.get('stocks', 0)} "
-            f"tma={srcs.get('user_themarketanalyst', 0)}"
+            f"tma={srcs.get('user_themarketanalyst', 0)} "
+            f"op={srcs.get('user_theoperator_01', 0)}"
         )
         dd_flag = "Y" if sig["has_dd"] else " "
         print(
