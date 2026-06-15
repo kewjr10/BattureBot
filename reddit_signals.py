@@ -95,9 +95,57 @@ _BEARISH = frozenset({
     "rug", "iv crush", "theta decay", "overvalued", "bag", "bagholder",
 })
 
-# Match $TICKER and bare TICKER (1-5 caps). We require word boundaries.
+# Match $TICKER and bare TICKER. We require word boundaries.
+# $-form accepts 1-5 caps (an explicit cashtag is unambiguous).
+# Bare form requires >=2 caps — single uppercase letters ("A", "I") are almost
+# always sentence words, not cashtags, and produce overwhelming noise.
 _TICKER_DOLLAR_RE = re.compile(r"\$([A-Z]{1,5})\b")
-_TICKER_BARE_RE = re.compile(r"\b([A-Z]{1,5})\b")
+_TICKER_BARE_RE = re.compile(r"\b([A-Z]{2,5})\b")
+
+# Common English words / Reddit-finance jargon that collide with real tickers
+# (ALL, IT, ON, SO, DD, CEO, ETF...). Bare-form matches in this set are dropped
+# so a sentence like "IT IS ON" doesn't inflate IT/ON mentions. Mirrors the
+# canonical set in data_sources/reddit_signal.py. The $-cashtag form is exempt
+# (an explicit "$IT" is a deliberate ticker reference).
+_STOP_WORDS = frozenset({
+    "AM", "AN", "AS", "AT", "BE", "BY", "DO", "GO", "IF", "IN", "IS", "IT",
+    "ME", "MY", "NO", "OF", "OH", "OK", "ON", "OR", "RE", "SO", "UP", "US",
+    "WE", "ALL", "ANY", "ONE", "TWO", "TEN", "WAY", "DAY", "MAN", "BIG",
+    "AND", "ARE", "BUT", "CAN", "DID", "GET", "GOT", "HAS", "HAD",
+    "HIM", "HIS", "HOW", "ITS", "LET", "MAY", "NOT", "NOW", "OUR", "OWN",
+    "SEE", "SET", "SHE", "THE", "USE", "VIA", "WAS", "WHO", "WHY", "YOU",
+    "YET", "FOR", "OUT", "OLD",
+    "ALSO", "BACK", "BEEN", "BEST", "BOTH", "CALL", "CAME", "COME", "DOES",
+    "DOWN", "EACH", "ELSE", "EVEN", "EVER", "FACT", "FEEL", "FIVE", "FOUR",
+    "FROM", "FULL", "GAVE", "GIVE", "GOES", "GOOD", "GREW", "GROW", "HALF",
+    "HAVE", "HELP", "HERE", "HIGH", "HOLD", "HOME", "HOPE", "HUGE", "JUST",
+    "KEEP", "KIND", "KNEW", "KNOW", "LAST", "LATE", "LEAD", "LEFT", "LESS",
+    "LIKE", "LINE", "LIST", "LIVE", "LONG", "LOOK", "LOST", "LOVE", "MADE",
+    "MAIN", "MAKE", "MANY", "MARK", "MEAN", "MEET", "MIND", "MORE", "MOST",
+    "MOVE", "MUCH", "MUST", "NEAR", "NEED", "NEXT", "NONE", "NOTE", "ONLY",
+    "OPEN", "OVER", "PART", "PAST", "PLAN", "PLAY", "POST", "PULL", "PUSH",
+    "PUTS", "READ", "REAL", "RELY", "RISE", "RISK", "ROLE", "RULE", "SAME",
+    "SAYS", "SEEM", "SELF", "SELL", "SEND", "SHOW", "SIDE", "SIZE", "SLOW",
+    "SOME", "SOON", "STAY", "STEP", "STOP", "SUCH", "SURE", "TAKE", "TALK",
+    "TELL", "THAN", "THAT", "THEM", "THEN", "THEY", "THIN", "THIS", "THUS",
+    "TILL", "TIME", "TOLD", "TOOK", "TORN", "TURN", "UPON", "USED", "VERY",
+    "VIEW", "WAIT", "WALK", "WANT", "WAYS", "WEEK", "WENT", "WERE", "WHAT",
+    "WHEN", "WHOM", "WITH", "WORK", "YEAR", "YOUR",
+    "ABOVE", "ABOUT", "AFTER", "AGAIN", "ALONG", "BASED", "BELOW", "BREAK",
+    "BRING", "BROKE", "BUILD", "CALLS", "CAUSE", "CHART", "CHEAP", "CLOSE",
+    "COULD", "CRASH", "DOING", "EARLY", "EVERY", "FIRST", "FUNDS", "GAINS",
+    "GOING", "GREAT", "HYPED", "INDEX", "THEIR", "THESE", "THOSE", "THREE",
+    "TODAY", "UNDER", "UNTIL", "WHERE", "WHICH", "WHILE", "WORLD", "WOULD",
+    "WRONG", "YIELD",
+    # Reddit / finance-specific uppercase non-tickers
+    "WSB", "DD", "ATH", "HODL", "FOMO", "FUD", "CEO", "CFO", "CTO", "IPO",
+    "ETF", "NYSE", "SEC", "IRS", "GDP", "CPI", "PPI", "PMI", "ECB", "BOJ",
+    "FED", "FOMC", "QE", "QT", "USD", "EUR", "JPY", "GBP", "AUD", "CAD",
+    "EDIT", "TLDR", "TL", "DR", "OP", "OC", "OT", "RIP", "ATM", "OTM",
+    "ITM", "DTE", "IV", "VIX", "ROI", "ROE", "EPS", "PE", "PEG", "FCF",
+    "TA", "FA", "IMO", "IMHO", "FWIW", "AFAIK", "YMMV", "LMAO", "LOL",
+    "NGL", "YOLO",
+})
 
 
 # ----------------------------------------------------------------------
@@ -287,6 +335,11 @@ def symbol_scan(symbol: str) -> dict:
     for sub in SUBREDDITS:
         posts = _fetch_new(sub, limit=100)
         for p in posts:
+            # Stickied/pinned posts are returned at the top of /new regardless of
+            # age; an old pinned post would otherwise trip the chronological break
+            # and abort the whole scan. Skip them without stopping.
+            if p.get("stickied") or p.get("pinned"):
+                continue
             created = p.get("created_utc", 0)
             if created < cutoff:
                 # /new is reverse-chronological; safe to stop scanning this sub
@@ -432,6 +485,10 @@ def trend_scan(watchlist: List[str]) -> dict:
     for sub, is_turnaround_sub in scan_plan:
         posts = _fetch_new(sub, limit=100)
         for p in posts:
+            # Skip stickied/pinned posts before the chronological break (an old
+            # pinned post at the top of /new would otherwise abort the scan).
+            if p.get("stickied") or p.get("pinned"):
+                continue
             created = p.get("created_utc", 0)
             if created < cutoff:
                 break  # /new is reverse-chronological
@@ -445,8 +502,10 @@ def trend_scan(watchlist: List[str]) -> dict:
             for m in _TICKER_DOLLAR_RE.findall(combined):
                 if m in universe:
                     hits.add(m)
-            # bare TICKER form -- only if also in universe
+            # bare TICKER form -- only if also in universe and not a stop-word
             for m in _TICKER_BARE_RE.findall(combined):
+                if m in _STOP_WORDS:
+                    continue
                 if m in universe:
                     hits.add(m)
 

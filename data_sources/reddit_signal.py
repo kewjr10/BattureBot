@@ -153,7 +153,8 @@ _BARE_RE     = re.compile(r'\b([A-Z]{2,5})\b')
 _STOP_WORDS = frozenset({
     "AM", "AN", "AS", "AT", "BE", "BY", "DO", "GO", "IF", "IN", "IS", "IT",
     "ME", "MY", "NO", "OF", "OH", "OK", "ON", "OR", "RE", "SO", "UP", "US",
-    "WE", "AND", "ARE", "BUT", "CAN", "DID", "GET", "GOT", "HAS", "HAD",
+    "WE", "ALL", "ANY", "ONE", "TWO", "TEN", "WAY", "DAY", "MAN", "BIG",
+    "AND", "ARE", "BUT", "CAN", "DID", "GET", "GOT", "HAS", "HAD",
     "HIM", "HIS", "HOW", "ITS", "LET", "MAY", "NOT", "NOW", "OUR", "OWN",
     "SEE", "SET", "SHE", "THE", "USE", "VIA", "WAS", "WHO", "WHY", "YOU",
     "YET", "FOR", "OUT", "OLD",
