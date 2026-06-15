@@ -20,14 +20,13 @@ import logging
 import os
 import re
 import time
-from typing import List, Optional
+from typing import Optional
 
 import requests
 
 import anthropic
-import macro_sentinel
 from config import ANTHROPIC_API_KEY
-from notifier import SlackAlerter, send_alert
+from notifier import send_alert
 
 logger = logging.getLogger(__name__)
 

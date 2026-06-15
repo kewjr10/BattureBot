@@ -33,7 +33,7 @@ import logging
 import os
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 import requests
@@ -348,7 +348,7 @@ def symbol_scan(symbol: str) -> dict:
         "dd_posts":                dd_posts[:10],
         "trusted_author_hits":     trusted_hits,
         "subreddit_breakdown":     breakdown,
-        "fetched_at":              datetime.utcnow().isoformat() + "Z",
+        "fetched_at":              datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
         "from_cache":              False,
     }
     _save_cache(cache_path, result)
@@ -369,7 +369,7 @@ def _empty_symbol_result(symbol: str) -> dict:
         "dd_posts":                [],
         "trusted_author_hits":     0,
         "subreddit_breakdown":     {sub: 0 for sub in SUBREDDITS},
-        "fetched_at":              datetime.utcnow().isoformat() + "Z",
+        "fetched_at":              datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
         "from_cache":              False,
     }
 
@@ -402,7 +402,7 @@ def trend_scan(watchlist: List[str]) -> dict:
             "posts":                  [],
             "symbol_mention_counts":  {},
             "trusted_author_hits":    0,
-            "fetched_at":             datetime.utcnow().isoformat() + "Z",
+            "fetched_at":             datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
             "from_cache":             False,
         }
 
@@ -506,7 +506,7 @@ def trend_scan(watchlist: List[str]) -> dict:
         "trusted_author_hits":    trusted_hits,
         "turnaround_hits":        turnaround_hits,
         "subreddits_scanned":     list(SUBREDDITS) + list(TURNAROUND_SUBREDDITS),
-        "fetched_at":             datetime.utcnow().isoformat() + "Z",
+        "fetched_at":             datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
         "from_cache":             False,
     }
     _save_cache(TREND_CACHE_PATH, result)
@@ -546,7 +546,7 @@ def get_reddit_sentiment_block(symbols: List[str]) -> dict:
         "trend":              trend,
         "top_symbol_scans":   symbol_summaries,
         "subreddits_covered": list(SUBREDDITS),
-        "fetched_at":         datetime.utcnow().isoformat() + "Z",
+        "fetched_at":         datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
     }
 
 

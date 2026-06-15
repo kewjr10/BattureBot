@@ -8,7 +8,7 @@ applies structural filter, and outputs top-10 ranked candidates.
 """
 
 import logging
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -22,6 +22,7 @@ except ImportError:
     _YF_AVAILABLE = False
 
 import macro_sentinel
+from data_sources.reddit_signal import get_reddit_signals
 from backtester import (
     DATA_DIR,
     load_data,
@@ -259,11 +260,12 @@ def _earnings_within_days(symbol: str, days: int = EARNINGS_WARN_DAYS) -> Option
 # ── Report formatter ──────────────────────────────────────────────────────────
 
 def _format_report(
-    today_str:    str,
-    risk_score:   int,
-    risk_level:   str,
-    signal_block: dict,
-    candidates:   List[dict],
+    today_str:      str,
+    risk_score:     int,
+    risk_level:     str,
+    signal_block:   dict,
+    candidates:     List[dict],
+    reddit_signals: Optional[dict] = None,
 ) -> str:
     SEP  = "=" * 80
     DASH = "─" * 80
@@ -307,6 +309,18 @@ def _format_report(
     rt = signal_block.get("reddit_trading_sentiment", {})
     if rt.get("wsb_extreme_bullish"):
         w("  Reddit/WSB   : EXTREME BULLISH — contrarian caution flag raised")
+
+    # Reddit/WSB first-party ticker signals (data_sources/reddit_signal.py)
+    if reddit_signals:
+        top_items = list(reddit_signals.items())[:8]
+        dd_flags  = [t for t, sig in top_items if sig.get("has_dd")]
+        ticker_summary = "  ".join(
+            f"{t}({sig['raw_mentions']})"
+            for t, sig in top_items
+        )
+        dd_note = f"  DD posts: {', '.join(dd_flags)}" if dd_flags else ""
+        w(f"  Reddit tickers: {ticker_summary}{dd_note}")
+        w(f"    (coordinator: see reports/reddit_signals_{today_str}.json for full detail)")
 
     hv = (signal_block.get("news_sentiment") or {}).get("high_velocity_topics", [])
     if hv:
@@ -397,6 +411,19 @@ def run_morning_scan() -> str:
     except Exception as exc:
         log.warning("Macro signal block failed: %s", exc)
 
+    # 1b. Reddit/WSB ticker signals (first-party public JSON API)
+    reddit_signals: dict = {}
+    try:
+        log.info("Fetching Reddit/WSB ticker signals...")
+        reddit_signals = get_reddit_signals()
+        log.info(
+            "Reddit signals: %d tickers — top: %s",
+            len(reddit_signals),
+            list(reddit_signals.keys())[:5],
+        )
+    except Exception as exc:
+        log.warning("Reddit signal fetch failed: %s", exc)
+
     # 2. Load CSVs and precompute indicators
     log.info("Loading CSV data from %s...", DATA_DIR)
     raw: Dict[str, pd.DataFrame] = {}
@@ -451,7 +478,9 @@ def run_morning_scan() -> str:
             c["earnings_flag"] = ""
 
     # 7. Build and save report
-    report = _format_report(today_str, risk_score, risk_level, signal_block, top)
+    report = _format_report(
+        today_str, risk_score, risk_level, signal_block, top, reddit_signals
+    )
 
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     out_path = REPORTS_DIR / f"morning_scan_{today_str}.txt"

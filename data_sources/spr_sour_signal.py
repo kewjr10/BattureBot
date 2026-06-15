@@ -24,7 +24,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
 import requests
@@ -266,7 +266,7 @@ def fetch_spr_data() -> dict:
         "data_period": "",
         "data_tier": 0,
         "confidence": "low",
-        "fetch_ts": datetime.utcnow().isoformat(),
+        "fetch_ts": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
         "error": None,
     }
 
@@ -400,7 +400,7 @@ def compute_sour_runway(spr_data: Optional[dict] = None) -> dict:
     runway_days = int(usable_bbl / _SOUR_RELEASE_RATE_BPD) if _SOUR_RELEASE_RATE_BPD > 0 else 0
 
     # Exhaustion date
-    calc_date     = datetime.utcnow()
+    calc_date     = datetime.now(timezone.utc).replace(tzinfo=None)
     exhaustion_dt = calc_date + timedelta(days=runway_days)
 
     return {

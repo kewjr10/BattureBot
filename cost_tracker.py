@@ -9,7 +9,7 @@ Model tiering (kept in sync with agents/agent_night_queue.md):
     overnight research (night, codebase, edgar)  -> claude-haiku-4-5
     intraday agents    (macro, swing, hold,
                         moonshot, wheel)         -> claude-sonnet-4-6
-    high-conviction reasoning (composite >= 9.0) -> claude-opus-4-7
+    high-conviction reasoning (composite >= 9.0) -> claude-fable-5
 
 Heuristic (deliberately rough; goal is to flag runaway spend, not invoice):
     Each agent runner log line is treated as roughly one model turn.
@@ -21,6 +21,7 @@ Pricing per million tokens (USD, public Anthropic API list as of 2026):
     claude-haiku-4-5      input $1.00   / output $5.00
     claude-sonnet-4-6     input $3.00   / output $15.00
     claude-opus-4-7       input $15.00  / output $75.00
+    claude-fable-5        input $10.00  / output $50.00
 
 Outputs:
     logs/cost_estimate.log -- one block per run, timestamped
@@ -53,6 +54,7 @@ MODEL_PRICING: Dict[str, Tuple[float, float]] = {
     "claude-haiku-4-5":  ( 1.00,  5.00),
     "claude-sonnet-4-6": ( 3.00, 15.00),
     "claude-opus-4-7":   (15.00, 75.00),
+    "claude-fable-5":    (10.00, 50.00),  # Mythos-class, launched 2026-06-09
 }
 
 # Mapping from agent runner log filename to model tier. Add new agents here.
@@ -184,7 +186,7 @@ def _append_cost_log(summary: dict) -> None:
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
         record = {
-            "ts":             _dt.datetime.utcnow().isoformat() + "Z",
+            "ts":             _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None).isoformat() + "Z",
             "date":           summary["date"],
             "total_turns":    summary["total_turns"],
             "total_cost_usd": summary["total_cost_usd"],
