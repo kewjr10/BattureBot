@@ -2419,11 +2419,17 @@ class TestExitRemediationFlags:
             "Enable only after walk-forward on intraday bars passes OOS gate."
         )
 
-    def test_intraday_trail_defaults_off(self):
-        """INTRADAY_TRAIL_ENABLED must default to False — needs intraday data backtest."""
-        assert bot_mod.INTRADAY_TRAIL_ENABLED is False, (
-            "INTRADAY_TRAIL_ENABLED must be False by default. "
-            "Enable only after intraday-bar walk-forward passes OOS Sharpe >= baseline+0.05."
+    def test_intraday_trail_enabled_and_pct(self):
+        """INTRADAY_TRAIL_ENABLED=True and TRAILING_STOP_PCT=0.01 per operator authorization
+        (TRAILING_STOP_IMPL_2026-06-15). Flag remains revertible by setting to False."""
+        assert bot_mod.INTRADAY_TRAIL_ENABLED is True, (
+            "INTRADAY_TRAIL_ENABLED must be True per operator authorization "
+            "(TRAILING_STOP_IMPL_2026-06-15 dispatch directive). "
+            "Revert by setting INTRADAY_TRAIL_ENABLED=False to disable."
+        )
+        assert bot_mod.TRAILING_STOP_PCT == 0.01, (
+            f"TRAILING_STOP_PCT={bot_mod.TRAILING_STOP_PCT} must be 0.01 (1%) "
+            "per operator authorization (TRAILING_STOP_IMPL_2026-06-15)."
         )
 
     def test_same_day_exit_pct_is_positive(self):
@@ -2518,3 +2524,128 @@ class TestExitRemediationFlags:
             )
         finally:
             bmod.SAME_DAY_EXIT_IF_BELOW = original
+
+    def test_trailing_stop_pct_constants(self):
+        """TRAILING_STOP_IMPL_2026-06-15: verify all new constants are present and valid."""
+        import swing_trading_bot_v2 as bmod
+        # TRAILING_STOP_PCT and INTRADAY_TRAIL_PCT must be the same (alias)
+        assert bmod.TRAILING_STOP_PCT == bmod.INTRADAY_TRAIL_PCT, (
+            "TRAILING_STOP_PCT must equal INTRADAY_TRAIL_PCT (alias)"
+        )
+        assert 0 < bmod.TRAILING_STOP_PCT <= 0.05, (
+            f"TRAILING_STOP_PCT={bmod.TRAILING_STOP_PCT} must be in (0, 0.05]"
+        )
+        # Profit lock constants
+        assert bmod.SAME_DAY_PROFIT_LOCK_ENABLED is True
+        assert 0 < bmod.SAME_DAY_PROFIT_LOCK_MIN_GAIN < 0.05
+        assert bmod.SAME_DAY_PROFIT_LOCK_HOUR == 15
+        assert bmod.SAME_DAY_PROFIT_LOCK_MIN == 30
+        # Overnight hold constants
+        assert bmod.OVERNIGHT_HOLD_ENABLED is True
+        assert 0 < bmod.OVERNIGHT_HOLD_MIN_GAIN_PCT < 0.10
+
+    def test_intraday_trail_one_way_ratchet(self):
+        """INTRADAY_TRAIL: peak_price must only ratchet upward for longs (never loosen)."""
+        import swing_trading_bot_v2 as bmod
+        original_enabled = bmod.INTRADAY_TRAIL_ENABLED
+        try:
+            bmod.INTRADAY_TRAIL_ENABLED = True
+            b = _make_bot_with_sim_broker()
+            # Initialize peaks dict
+            b._intraday_peaks = {}
+            b._trail_reentry_eligible = set()
+            pos = _make_position(
+                entry_price=100.0, stop_loss=95.0, position_size=10,
+                action="BUY",
+            )
+            pos.fill_status = "open"
+            pos.partial_exited = False
+            pos.entry_time = datetime.now()
+            b.open_positions["AAPL"] = pos
+
+            # First pass: price 101 (peak initializes to 101)
+            df1 = _make_trending_df()
+            df1["close"] = 101.0
+            df1["high"] = 102.0
+            df1["low"] = 100.5
+
+            from unittest.mock import patch as upatch
+            with upatch.object(bot_mod.TechnicalAnalysis, "fetch_data", return_value=df1):
+                with upatch.object(bot_mod.TechnicalAnalysis, "atr", return_value=pd.Series([1.5] * len(df1))):
+                    with upatch.object(b, "_reconcile_stop_fills"):
+                        with upatch.object(b, "_close_position"):
+                            b.monitor_positions()
+            peak_after_rise = b._intraday_peaks.get("AAPL", 0)
+            assert peak_after_rise >= 101.0, "Peak must update on new high"
+
+            # Second pass: price falls back to 100.5 (peak must NOT decrease)
+            pos2 = b.open_positions.get("AAPL")
+            if pos2 is None:  # position closed by trail (trail_fire < close if peak set high)
+                return  # acceptable -- trail fired on pullback
+            df2 = _make_trending_df()
+            df2["close"] = 100.5
+            df2["high"] = 101.5
+            df2["low"] = 100.0
+            with upatch.object(bot_mod.TechnicalAnalysis, "fetch_data", return_value=df2):
+                with upatch.object(bot_mod.TechnicalAnalysis, "atr", return_value=pd.Series([1.5] * len(df2))):
+                    with upatch.object(b, "_reconcile_stop_fills"):
+                        with upatch.object(b, "_close_position"):
+                            b.monitor_positions()
+            peak_after_fall = b._intraday_peaks.get("AAPL", peak_after_rise)
+            assert peak_after_fall >= peak_after_rise, (
+                "One-way ratchet violated: peak must never decrease on a price pullback"
+            )
+        finally:
+            bmod.INTRADAY_TRAIL_ENABLED = original_enabled
+
+    def test_trailing_stop_fires_on_reversal(self):
+        """INTRADAY_TRAIL: trail must fire when price drops trail_pct from established peak."""
+        import swing_trading_bot_v2 as bmod
+        original_enabled = bmod.INTRADAY_TRAIL_ENABLED
+        original_pct = bmod.TRAILING_STOP_PCT
+        try:
+            bmod.INTRADAY_TRAIL_ENABLED = True
+            bmod.TRAILING_STOP_PCT = 0.01   # 1%
+            bmod.INTRADAY_TRAIL_PCT = 0.01
+            b = _make_bot_with_sim_broker()
+            b._intraday_peaks = {"AAPL": 105.0}  # simulate prior peak at 105
+            b._trail_reentry_eligible = set()
+            pos = _make_position(
+                entry_price=100.0, stop_loss=95.0, position_size=10,
+                action="BUY",
+            )
+            pos.fill_status = "open"
+            pos.partial_exited = False
+            pos.entry_time = datetime.now()
+            b.open_positions["AAPL"] = pos
+
+            # Price at 103.9 -- trail fire at 105 * 0.99 = 103.95 -- below that = trail fires
+            df_mock = _make_trending_df()
+            df_mock["close"] = 103.9  # below 103.95 = fire
+            df_mock["high"] = 104.0
+            df_mock["low"] = 103.5
+
+            from unittest.mock import patch as upatch
+            with upatch.object(bot_mod.TechnicalAnalysis, "fetch_data", return_value=df_mock):
+                with upatch.object(bot_mod.TechnicalAnalysis, "atr", return_value=pd.Series([1.5] * len(df_mock))):
+                    with upatch.object(b, "_reconcile_stop_fills"):
+                        with upatch.object(b, "_close_position") as mock_close:
+                            b.monitor_positions()
+
+            assert mock_close.called, "trailing_stop must fire when price drops trail_pct from peak"
+            call_args = mock_close.call_args
+            assert call_args[0][3] == "trailing_stop" or call_args[1].get("exit_reason") == "trailing_stop", (
+                f"exit_reason must be 'trailing_stop', got: {call_args}"
+            )
+            # Symbol should be in trail_reentry_eligible
+            assert "AAPL" in b._trail_reentry_eligible, (
+                "Symbol must be added to _trail_reentry_eligible on trailing_stop exit"
+            )
+            # Symbol should NOT be in _same_day_exits (re-entry allowed)
+            assert "AAPL" not in b._same_day_exits, (
+                "trailing_stop exit must not add symbol to _same_day_exits (re-entry allowed)"
+            )
+        finally:
+            bmod.INTRADAY_TRAIL_ENABLED = original_enabled
+            bmod.TRAILING_STOP_PCT = original_pct
+            bmod.INTRADAY_TRAIL_PCT = original_pct

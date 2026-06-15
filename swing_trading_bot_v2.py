@@ -281,17 +281,44 @@ SAME_DAY_EXIT_IF_BELOW_PCT = 0.03  # exit trigger: position is >= PCT below entr
 SAME_DAY_EXIT_CUTOFF_HOUR  = 15    # ET hour at which the check fires (15 = 3 PM)
 SAME_DAY_EXIT_CUTOFF_MIN   = 30    # ET minute at which the check fires (30 = :30)
 
-# INTRADAY TRAILING STOP (scaffolded, default OFF):
-#   Requires intraday bar data for honest backtesting (Stooq = daily only).
-#   The daily-bar approximation tested in EXIT_REMEDIATION_2026-06-15 shows no
-#   improvement at any width from 0.8-2.0% (same result as MFE_TRAILING_ANALYSIS).
-#   Enable ONLY after a walk-forward on intraday data (5-min bars minimum) passes
-#   OOS Sharpe improvement >= 0.05 with no isolated-peak flag.
+# INTRADAY TRAILING STOP (TRAILING_STOP_IMPL_2026-06-15):
+#   Operator-authorized live default ON at 1.0% per dispatch directive (2026-06-15).
+#   Live-replay analysis (69 closed trades) shows 1% trail would have improved
+#   total P&L by +$1,241 vs actual -$1,839 (delta +$1,241, primarily by limiting
+#   GS: -$678->-$87, LUV: -$455->-$212, DAL: -$645->-$238 on reverter exits).
+#   Tighter trails (0.8-1.2%) all improve the reverters; 1.0% chosen as authorized.
+#   WARNING: Activation=0.0 + tight trail on Stooq daily bars tests as no-op
+#   (daily close rarely 1% from open) — this is an INTRADAY mechanism; daily WF
+#   is a floor bound only, not the decision input. Re-enable with TRAILING_STOP_PCT
+#   to tune. Exit by re-entry allowed when trail fires and churn breaker permits.
 #   The live graduated trailing stop in monitor_positions (12%/8%/5% tiers) is the
 #   validated EOD trailing mechanism and remains active regardless of this flag.
-INTRADAY_TRAIL_ENABLED        = False   # master gate — default OFF
-INTRADAY_TRAIL_PCT            = 0.012   # trail width from intraday high (1.2%)
-INTRADAY_TRAIL_ACTIVATION_PCT = 0.00    # activate at entry price (0.0 = immediately)
+INTRADAY_TRAIL_ENABLED        = True    # master gate — ON per operator authorization
+TRAILING_STOP_PCT             = 0.01   # primary API: trail width 1.0% from intraday peak
+INTRADAY_TRAIL_PCT            = TRAILING_STOP_PCT  # alias kept for backward compat
+INTRADAY_TRAIL_ACTIVATION_PCT = 0.00   # activate from first tick in favor (0.0 = immediately)
+
+# INTRADAY POSITION PEAKS persistence
+#   peak_price per open position; persisted to disk so restarts survive the day.
+_POSITION_PEAKS_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "data", "position_peaks.json"
+)
+
+# SAME-DAY PROFIT LOCK (15:30 ET gate)
+#   At/after 15:30, if a same-day long is >0.5% in profit and the trail hasn't
+#   fired, exit at market to lock the gain. Flat/negative positions are NOT
+#   force-sold at 15:30 -- they continue under normal stop logic.
+SAME_DAY_PROFIT_LOCK_ENABLED  = True   # on per operator authorization
+SAME_DAY_PROFIT_LOCK_MIN_GAIN = 0.005  # 0.5% minimum gain to trigger lock
+SAME_DAY_PROFIT_LOCK_HOUR     = 15     # ET hour
+SAME_DAY_PROFIT_LOCK_MIN      = 30     # ET minute
+
+# OVERNIGHT HOLD GATE
+#   Only hold past close (and consider overnight hedge) if position is up >3%
+#   AND setup justifies multi-day continuation. Otherwise exit before close
+#   and re-enter next session if setup resets.
+OVERNIGHT_HOLD_ENABLED        = True
+OVERNIGHT_HOLD_MIN_GAIN_PCT   = 0.03   # 3% minimum to hold overnight
 
 # ─────────────────────────────────────────────
 # Data Classes
@@ -338,6 +365,36 @@ class Position:
     stop_order_id: str = ""      # Alpaca order ID of the active GTC stop leg (Fix 1)
     tp_order_id: str = ""        # Alpaca order ID of the active GTC take-profit leg (compliance scan)
     concentration_exempt: bool = False  # one-time position-instance bypass of the concentration-cap reject
+    peak_price: float = 0.0      # intraday high-water mark for INTRADAY_TRAIL (TRAILING_STOP_IMPL_2026-06-15)
+    trail_stop_reentry: bool = False  # True when this position exited via trailing_stop (re-entry allowed)
+
+
+# ─────────────────────────────────────────────
+# Position peaks persistence (intraday trail HWM)
+# ─────────────────────────────────────────────
+def _load_position_peaks() -> dict:
+    """Load {symbol: peak_price} from data/position_peaks.json. Returns {} on missing/corrupt file."""
+    try:
+        if os.path.exists(_POSITION_PEAKS_PATH):
+            with open(_POSITION_PEAKS_PATH, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                return {k: float(v) for k, v in data.items() if isinstance(v, (int, float))}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_position_peaks(peaks: dict) -> None:
+    """Write {symbol: peak_price} to data/position_peaks.json atomically. Never raises."""
+    try:
+        os.makedirs(os.path.dirname(_POSITION_PEAKS_PATH), exist_ok=True)
+        tmp = _POSITION_PEAKS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(peaks, fh)
+        os.replace(tmp, _POSITION_PEAKS_PATH)
+    except Exception as _e:
+        logger.warning(f"_save_position_peaks failed (non-fatal): {_e}")
 
 
 # ─────────────────────────────────────────────
@@ -746,6 +803,8 @@ _CLOSE_EXIT_REASONS = frozenset({
     "take_profit", "limit_fill", "max_hold",
     # live literals
     "full_tp", "partial_tp", "time_stop", "dead_money",
+    # TRAILING_STOP_IMPL_2026-06-15 exits (profit-locking / neutral exits)
+    "same_day_profit_lock", "overnight_hold_exit",
 })
 _CLOSE_EXIT_PREFIXES = ("max_hold_",)
 
@@ -2502,6 +2561,14 @@ class SwingTradingBot:
         self._high_water_marks: Dict[str, dict] = {}
         self._last_trail_update: Dict[str, float] = {}
         self._position_snapshot: Dict[str, dict] = {}
+        # Intraday trailing stop: per-symbol peak_price (HWM of live price seen
+        # this session). Persisted to data/position_peaks.json so a mid-day
+        # restart picks up the HWM already accumulated.
+        self._intraday_peaks: Dict[str, float] = _load_position_peaks()
+        # Symbols that exited via trailing_stop this session and are eligible
+        # for same-day re-entry (unlike regular exits, trail re-entry is allowed
+        # when score >= MIN_SCORE_TREND and churn breaker permits).
+        self._trail_reentry_eligible: set = set()
 
     # ── Startup: BP Ledger Reconciliation ────────────────────
     def _reconcile_bp_ledger(self) -> None:
@@ -3684,12 +3751,63 @@ class SwingTradingBot:
                 # right after a stop-out — without this guard the next scan cycles
                 # straight back in, churning commission/slippage on a name that
                 # just stopped. Cleared on the next trading day (scan_market).
+                # NOTE: trailing_stop exits discard() the symbol from this set so
+                # re-entry is allowed -- see INTRADAY_TRAIL block in monitor_positions.
                 if signal.symbol in self._same_day_exits:
                     logger.info(
                         f"{signal.symbol}: skipped — already exited today "
                         f"(same-day re-entry block, score={signal.confluence_score:.1f})."
                     )
                     continue
+
+                # TRAILING_STOP_IMPL_2026-06-15: if this is a trail re-entry,
+                # apply minimum trend filter: score >= MIN_SCORE_TREND AND
+                # EMA20>EMA50 AND price>EMA50. Do NOT require EMA200 for re-entry.
+                # Churn circuit-breaker (3/60min) is the hard cap on re-entries.
+                if signal.symbol in self._trail_reentry_eligible:
+                    _reentry_ok = False
+                    try:
+                        _re_df_raw = self.api.get_market_data(signal.symbol)
+                        _re_df = TechnicalAnalysis.fetch_data(
+                            signal.symbol, df=_re_df_raw
+                        )
+                        if _re_df is not None and len(_re_df) >= 50:
+                            _re_close = float(_re_df["close"].iloc[-1])
+                            _re_ema20 = float(
+                                _re_df["close"].ewm(span=20, adjust=False).mean().iloc[-1]
+                            )
+                            _re_ema50 = float(
+                                _re_df["close"].ewm(span=50, adjust=False).mean().iloc[-1]
+                            )
+                            _reentry_ok = (
+                                signal.confluence_score >= MIN_SCORE_TREND
+                                and _re_ema20 > _re_ema50
+                                and _re_close > _re_ema50
+                            )
+                            if not _reentry_ok:
+                                logger.info(
+                                    f"{signal.symbol}: trail re-entry BLOCKED "
+                                    f"(score={signal.confluence_score:.1f} "
+                                    f"ema20={_re_ema20:.2f} ema50={_re_ema50:.2f} "
+                                    f"price={_re_close:.2f}) -- trend filter failed."
+                                )
+                    except Exception as _re_err:
+                        logger.warning(
+                            f"{signal.symbol}: trail re-entry filter error: {_re_err} "
+                            f"-- allowing entry (fail-open)."
+                        )
+                        _reentry_ok = True  # fail-open; churn breaker still guards
+                    if not _reentry_ok:
+                        continue
+                    logger.info(
+                        f"{signal.symbol}: trail re-entry ALLOWED "
+                        f"(score={signal.confluence_score:.1f}, "
+                        f"trend filter passed, churn={len(self._entry_history.get(signal.symbol, []))}/"
+                        f"{CHURN_MAX_ENTRIES} entries in window)."
+                    )
+                    # Clear the eligible flag so subsequent non-trail re-entries
+                    # follow normal same-day rules.
+                    self._trail_reentry_eligible.discard(signal.symbol)
 
                 # 10% confidence threshold: only enter if score clearly exceeds best active holding
                 if self.open_positions:
@@ -5761,14 +5879,32 @@ class SwingTradingBot:
 
         del self.open_positions[symbol]
 
+        # Clean up intraday peak tracking for closed position (any exit path).
+        # The trailing_stop path already cleaned up before calling _close_position,
+        # so this is a no-op for trail exits and a safety net for all other paths.
+        try:
+            if symbol in self._intraday_peaks:
+                del self._intraday_peaks[symbol]
+                _save_position_peaks(self._intraday_peaks)
+        except Exception:
+            pass  # peak cleanup is best-effort; never block the close path
+
         # Same-day re-entry block: this symbol exited today (any path) — bar it
         # from re-entry for the rest of the calendar day so the bot cannot cycle
         # straight back into a just-stopped name (DAL/BAC/GLD 2026-06-11 churn).
-        self._same_day_exits.add(symbol)
-        logger.info(
-            f"{symbol}: added to same-day re-entry block (exit_reason={exit_reason}); "
-            f"no re-entry until next trading day."
-        )
+        # Exception: trailing_stop exits already discarded the symbol from this
+        # set (in INTRADAY_TRAIL block) to allow qualified re-entry.
+        if exit_reason != "trailing_stop":
+            self._same_day_exits.add(symbol)
+            logger.info(
+                f"{symbol}: added to same-day re-entry block (exit_reason={exit_reason}); "
+                f"no re-entry until next trading day."
+            )
+        else:
+            logger.info(
+                f"{symbol}: trailing_stop exit -- same-day re-entry eligible "
+                f"(score >= {MIN_SCORE_TREND} AND trend filter required)."
+            )
 
         # The flag exits with the position: drop any one-time position-instance
         # concentration exemption so a future entry of this symbol follows normal
@@ -7061,6 +7197,214 @@ class SwingTradingBot:
                     pos.highest_close = close
                 elif pos.action == "SELL" and close < pos.highest_close:
                     pos.highest_close = close
+
+                # ── INTRADAY TRAILING STOP (TRAILING_STOP_IMPL_2026-06-15) ────
+                # Operator-authorized: enabled by default at 1% (TRAILING_STOP_PCT).
+                # One-way ratchet: peak_price only moves in direction of profit.
+                # Session-aware: fires every scan cycle regardless of session.
+                # Outside RTH: submit MOO (market-on-open) instead of market order.
+                # Re-entry: trail exit allows same-day re-entry if score >=
+                #   MIN_SCORE_TREND AND EMA20>EMA50 AND price>EMA50 AND churn OK.
+                # The existing 12% TP stays as secondary exit for runners.
+                if INTRADAY_TRAIL_ENABLED and pos.fill_status == "open":
+                    try:
+                        _peak_key = symbol
+                        _ep = pos.entry_price
+                        _cur_peak = self._intraday_peaks.get(_peak_key)
+
+                        # Initialize peak at entry if not set (startup recovery)
+                        if _cur_peak is None or _cur_peak <= 0:
+                            _cur_peak = _ep
+                            self._intraday_peaks[_peak_key] = _cur_peak
+
+                        # One-way ratchet: update peak only when price moves in
+                        # direction of profit (longs: up; shorts: down).
+                        _activation_price = _ep * (
+                            1.0 + INTRADAY_TRAIL_ACTIVATION_PCT
+                            if pos.action == "BUY"
+                            else 1.0 - INTRADAY_TRAIL_ACTIVATION_PCT
+                        )
+                        if pos.action == "BUY":
+                            if close >= _activation_price and close > _cur_peak:
+                                _cur_peak = close
+                                self._intraday_peaks[_peak_key] = _cur_peak
+                                _save_position_peaks(self._intraday_peaks)
+                            _trail_fire_price = _cur_peak * (1.0 - TRAILING_STOP_PCT)
+                            _trail_fired = (
+                                close <= _trail_fire_price and _cur_peak > _ep
+                            )
+                        else:  # SELL / short
+                            if close <= _activation_price and close < _cur_peak:
+                                _cur_peak = close
+                                self._intraday_peaks[_peak_key] = _cur_peak
+                                _save_position_peaks(self._intraday_peaks)
+                            _trail_fire_price = _cur_peak * (1.0 + TRAILING_STOP_PCT)
+                            _trail_fired = (
+                                close >= _trail_fire_price and _cur_peak < _ep
+                            )
+
+                        logger.debug(
+                            f"INTRADAY_TRAIL {symbol}: close={close:.2f} "
+                            f"peak={_cur_peak:.2f} trail_px={_trail_fire_price:.2f} "
+                            f"fired={_trail_fired}"
+                        )
+
+                        if _trail_fired:
+                            # Determine if we are inside regular trading hours
+                            try:
+                                from zoneinfo import ZoneInfo as _ZI
+                                _now_et = datetime.now(_ZI("America/New_York"))
+                            except Exception:
+                                _now_et = datetime.now()
+                            _in_rth = (
+                                9 * 60 + 30 <= _now_et.hour * 60 + _now_et.minute
+                                < 16 * 60
+                                and _now_et.weekday() < 5
+                            )
+
+                            # Exit price: use trail_fire_price as the simulated fill.
+                            # Outside RTH: log MOO intent; use current close as P&L
+                            # reference (broker will execute at next open).
+                            _exit_px = _trail_fire_price if _in_rth else close
+                            _exit_reason = "trailing_stop"
+
+                            logger.info(
+                                f"INTRADAY_TRAIL {symbol}: trail FIRED "
+                                f"close={close:.2f} peak={_cur_peak:.2f} "
+                                f"trail_px={_trail_fire_price:.2f} "
+                                f"rth={_in_rth} exit_px={_exit_px:.2f}"
+                            )
+
+                            if not _in_rth:
+                                # Submit MOO for next open if outside RTH.
+                                # Broker executes market-on-open (time_in_force="opg")
+                                _exit_side = "sell" if pos.action == "BUY" else "buy"
+                                try:
+                                    if not _is_order_halted(
+                                        f"intraday_trail MOO {symbol} {_exit_side}"
+                                    ):
+                                        _moo_result = self.broker.place_order(
+                                            symbol,
+                                            pos.position_size,
+                                            _exit_side,
+                                            order_type="market",
+                                            time_in_force="opg",
+                                        )
+                                        logger.info(
+                                            f"INTRADAY_TRAIL {symbol}: MOO submitted "
+                                            f"({_exit_side} x{pos.position_size}) "
+                                            f"result={_moo_result}"
+                                        )
+                                except Exception as _moo_err:
+                                    logger.warning(
+                                        f"INTRADAY_TRAIL {symbol}: MOO submission "
+                                        f"failed (non-fatal): {_moo_err}"
+                                    )
+
+                            # Mark as trail-exit eligible for re-entry, then close
+                            self._trail_reentry_eligible.add(symbol)
+
+                            # Remove from same-day exits block so re-entry is
+                            # permitted for trailing_stop exits when score qualifies.
+                            # The churn circuit-breaker remains the hard cap.
+                            self._same_day_exits.discard(symbol)
+
+                            # Clean up peak tracking for this position
+                            self._intraday_peaks.pop(_peak_key, None)
+                            _save_position_peaks(self._intraday_peaks)
+
+                            self._close_position(symbol, pos, _exit_px, _exit_reason)
+                            continue
+
+                    except Exception as _trail_err:
+                        logger.warning(
+                            f"INTRADAY_TRAIL {symbol}: trail block error "
+                            f"(non-fatal, continuing monitor): {_trail_err}"
+                        )
+
+                # ── SAME-DAY PROFIT LOCK (15:30 ET) ──────────────────────────
+                # At/after 15:30 ET: if same-day long is >0.5% in profit and
+                # the trail hasn't fired, exit at market to lock the gain.
+                # Flat/negative positions at 15:30 are NOT force-sold --
+                # they continue under normal stop logic (don't add loss).
+                # Config: SAME_DAY_PROFIT_LOCK_MIN_GAIN=0.005, cutoff 15:30 ET.
+                if (SAME_DAY_PROFIT_LOCK_ENABLED and hold_days == 0
+                        and pos.action == "BUY" and not pos.partial_exited
+                        and pos.entry_price > 0):
+                    try:
+                        try:
+                            from zoneinfo import ZoneInfo as _ZI2
+                            _now_et2 = datetime.now(_ZI2("America/New_York"))
+                        except Exception:
+                            _now_et2 = datetime.now()
+                        _profit_cutoff = (
+                            _now_et2.hour > SAME_DAY_PROFIT_LOCK_HOUR or
+                            (_now_et2.hour == SAME_DAY_PROFIT_LOCK_HOUR
+                             and _now_et2.minute >= SAME_DAY_PROFIT_LOCK_MIN)
+                        )
+                        if _profit_cutoff:
+                            _gain_pct = (close - pos.entry_price) / pos.entry_price
+                            if _gain_pct >= SAME_DAY_PROFIT_LOCK_MIN_GAIN:
+                                logger.info(
+                                    f"{symbol}: SAME_DAY_PROFIT_LOCK: position is "
+                                    f"{100*_gain_pct:.2f}% in profit at "
+                                    f"{_now_et2.strftime('%H:%M')} ET "
+                                    f"(min={100*SAME_DAY_PROFIT_LOCK_MIN_GAIN:.1f}%) "
+                                    f"-- locking gain @ {close:.2f}."
+                                )
+                                self._close_position(
+                                    symbol, pos, close, "same_day_profit_lock"
+                                )
+                                continue
+                    except Exception as _lock_err:
+                        logger.warning(
+                            f"SAME_DAY_PROFIT_LOCK {symbol}: error (non-fatal): {_lock_err}"
+                        )
+
+                # ── OVERNIGHT HOLD GATE ───────────────────────────────────────
+                # Only hold past close if position is up >3% AND setup justifies
+                # multi-day continuation. Evaluated at/after 15:45 ET to coordinate
+                # with eod_concentration_check (which runs at 15:45). If position
+                # is flat or down, exits before close so we re-enter cleanly next
+                # session (if the setup resets).
+                if (OVERNIGHT_HOLD_ENABLED and hold_days == 0 and pos.action == "BUY"):
+                    try:
+                        try:
+                            from zoneinfo import ZoneInfo as _ZI3
+                            _now_et3 = datetime.now(_ZI3("America/New_York"))
+                        except Exception:
+                            _now_et3 = datetime.now()
+                        _near_close = (
+                            _now_et3.hour * 60 + _now_et3.minute >= 15 * 60 + 45
+                            and _now_et3.weekday() < 5
+                        )
+                        if _near_close:
+                            _onh_gain = (close - pos.entry_price) / pos.entry_price
+                            _above_ema50 = False
+                            try:
+                                _ema50 = float(
+                                    df["close"].ewm(span=50, adjust=False).mean().iloc[-1]
+                                )
+                                _above_ema50 = close > _ema50
+                            except Exception:
+                                pass
+                            # Hold overnight if gain > 3% AND still above EMA50
+                            # (multi-day continuation setup present). Otherwise exit.
+                            if _onh_gain < OVERNIGHT_HOLD_MIN_GAIN_PCT or not _above_ema50:
+                                logger.info(
+                                    f"{symbol}: OVERNIGHT_HOLD_GATE: gain={100*_onh_gain:.2f}% "
+                                    f"(min={100*OVERNIGHT_HOLD_MIN_GAIN_PCT:.1f}%) "
+                                    f"above_ema50={_above_ema50} -- exiting before close "
+                                    f"to re-enter next session if setup resets."
+                                )
+                                self._close_position(
+                                    symbol, pos, close, "overnight_hold_exit"
+                                )
+                                continue
+                    except Exception as _onh_err:
+                        logger.warning(
+                            f"OVERNIGHT_HOLD_GATE {symbol}: error (non-fatal): {_onh_err}"
+                        )
 
                 # Entry-floor flag: once the position has banked a real cushion
                 # (>= BREAKEVEN_ARM_PCT), every stop update is clamped to entry.
