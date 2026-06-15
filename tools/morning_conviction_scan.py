@@ -2,10 +2,23 @@
 """
 morning_conviction_scan.py -- PLAN-WRITING tool for BattureBot.
 
-Builds a high-conviction next-session trading plan across the equity SWING
-layer and the OANDA forex/metals layer, sizes each candidate to a ~$500 gross
-P&L target subject to a hard per-trade risk cap, and writes a dated plan to
-``plans/trading_plan_<date>.md``.
+Builds a high-conviction next-session trading plan across the equity layer and
+the OANDA forex/metals layer, classifies each pick as INTRADAY or SWING, sizes
+it accordingly, and writes a dated plan to ``plans/trading_plan_<date>.md``.
+
+INTRADAY vs SWING model
+-----------------------
+- Every pick is tagged INTRADAY or SWING. INTRADAY is the PRIMARY framework:
+  the position is held only within the cash session and flattened by 15:30 ET
+  via a TRAILING STOP, so overnight capital stays free for the forex/futures
+  layers. SWING is a genuine multi-day trend entry (strong confluence + a >3%
+  stop cushion) held across sessions toward a 12% take-profit.
+- The expected INTRADAY directional move is a CONSERVATIVE fraction of the
+  daily ATR (0.35 x ATR), NOT the full ATR and NOT the distance to the 12% TP.
+  A favorable 0.5 x ATR scenario is reported alongside it.
+- INTRADAY sizing targets ~$500 gross at 0.35 x ATR, then is hard-capped by a
+  2% per-trade risk cap AND a 20% notional/concentration cap (MIN of all).
+- SWING sizing keeps the existing risk-based geometry toward the 12% TP.
 
 CRITICAL SAFETY INVARIANT
 -------------------------
@@ -61,8 +74,32 @@ MAX_RISK_PCT     = 0.02      # hard cap: risk at stop <= 2% of account equity
 TOP_PICKS        = 2         # final plan size (1-2)
 
 # "Normal lot" caps -- a sane structural ceiling so a single name can't dominate.
-EQUITY_MAX_NOTIONAL_PCT = 0.20   # <= 20% of equity notional per equity pick
+EQUITY_MAX_NOTIONAL_PCT = 0.20   # <= 20% of equity notional per equity/intraday pick
 FX_MAX_LOTS             = 1.0    # <= 1.0 lot (=100 units) per forex pick
+
+# ---------------------------------------------------------------------------
+# INTRADAY vs SWING model
+# ---------------------------------------------------------------------------
+# CRITICAL: ATR(14) is the average DAILY RANGE, not the directional capture in a
+# single session. Modelling one session's expected directional move as the full
+# ATR (or worse, the distance to a 12% swing TP) massively overstates intraday
+# P&L. We therefore use a conservative fraction of ATR as the expected INTRADAY
+# directional move, and a slightly larger fraction as a "favorable" scenario for
+# reporting only.
+INTRADAY_MOVE_FRAC   = 0.35   # conservative expected intraday directional move (x ATR)
+INTRADAY_FAVOR_FRAC  = 0.50   # favorable-scenario intraday move for reporting (x ATR)
+
+# A pick is a genuine multi-day SWING entry only when BOTH hold:
+#   - stop cushion (entry - stop)/entry > SWING_MIN_STOP_CUSHION (room for a
+#     multi-day hold without getting stopped on noise), AND
+#   - the full SWING confluence is strong (>= SWING_MIN_CONFLUENCE on the
+#     7.80-threshold scale / all gates passed).
+# Everything else is treated as INTRADAY (the PRIMARY framework): held only
+# within the session and flattened by INTRADAY_TIME_EXIT_ET via a trailing stop,
+# so overnight capital stays free for the forex/futures layers.
+SWING_MIN_STOP_CUSHION = 0.03   # (entry-stop)/entry must exceed 3%
+SWING_MIN_CONFLUENCE   = 7.80   # SWING entry threshold (confluence score)
+INTRADAY_TIME_EXIT_ET  = "15:30 ET"   # hard time-exit for intraday positions
 
 # Forex majors/metals to score (OANDA notation)
 FX_INSTRUMENTS = ["EUR_USD", "USD_JPY", "GBP_USD", "USD_CAD", "XAU_USD", "XAG_USD"]
@@ -424,6 +461,7 @@ def scan_equities() -> List[dict]:
             "entry_label": "last daily close (Stooq); NOT live pre-market",
             "source_live": False,
             "atr": atr_abs,
+            "atr_pct": atr_pct,
             "atr_label": "daily ATR(14) PROXY (no intraday equity bars exist)",
             "stop": float(c["stop"]),
             "target": float(c["target"]),
@@ -439,25 +477,94 @@ def scan_equities() -> List[dict]:
 
 
 # ===========================================================================
+# INTRADAY / SWING classification
+# ===========================================================================
+def classify_pick(c: dict) -> None:
+    """Tag a candidate dict in-place with INTRADAY/SWING and the intraday-move math.
+
+    SWING  = genuine multi-day trend entry: (entry-stop)/entry > 3% AND the full
+             SWING confluence is strong (>= 7.80). Held multi-day toward a 12% TP.
+    INTRADAY = everything else (PRIMARY framework). Held only within the session,
+             flattened by 15:30 ET via a trailing stop ~0.35 x ATR.
+
+    Adds to ``c``:
+      - klass: "INTRADAY" | "SWING"
+      - atr_abs: absolute daily ATR in price units (already in c['atr'])
+      - intraday_move: 0.35 x ATR (conservative expected directional move)
+      - intraday_move_favor: 0.50 x ATR (favorable scenario)
+      - intraday_trail: 0.35 x ATR (trailing-stop distance)
+    """
+    entry = float(c.get("entry", 0.0)) or 0.0
+    stop = float(c.get("stop", 0.0)) or 0.0
+    atr_abs = float(c.get("atr", 0.0)) or 0.0
+
+    cushion = (abs(entry - stop) / entry) if entry > 0 else 0.0
+    confluence = float(c.get("confluence", 0.0) or 0.0)
+
+    is_swing = (cushion > SWING_MIN_STOP_CUSHION) and (confluence >= SWING_MIN_CONFLUENCE)
+    c["klass"] = "SWING" if is_swing else "INTRADAY"
+    c["stop_cushion_pct"] = cushion * 100.0
+
+    # Intraday directional-move math (conservative + favorable scenarios).
+    c["atr_abs"] = atr_abs
+    c["intraday_move"] = INTRADAY_MOVE_FRAC * atr_abs
+    c["intraday_move_favor"] = INTRADAY_FAVOR_FRAC * atr_abs
+    c["intraday_trail"] = INTRADAY_MOVE_FRAC * atr_abs
+
+
+def _is_high_vol(c: dict) -> bool:
+    """Rough 30d-realized-vol > 60% annualized proxy from the daily ATR%.
+
+    Project hard rule: a high-vol name (30d realized vol > 60% annualized, or
+    IVR > 75) requires a hedge placed alongside any entry. We have no options
+    chain here, so we approximate annualized realized vol from the daily ATR%
+    (atr_pct * sqrt(252) ~= annualized true-range vol) as a conservative proxy.
+    Plan-only flag.
+    """
+    atr_pct = float(c.get("atr_pct", 0.0) or 0.0)
+    if atr_pct <= 0.0:
+        entry = float(c.get("entry", 0.0)) or 0.0
+        atr_abs = float(c.get("atr", 0.0)) or 0.0
+        atr_pct = (atr_abs / entry) if entry > 0 else 0.0
+    annualized = atr_pct * (252.0 ** 0.5)
+    return annualized > 0.60
+
+
+# ===========================================================================
 # Sizing
 # ===========================================================================
 def size_equity(c: dict, equity: float) -> dict:
-    """Size an equity pick to ~$500 gross at target, capped at risk + notional.
+    """Size an equity/intraday pick per its classification.
 
-    Returns dict with qty, risk_dollars, risk_pct, gross_at_target, capped_by,
-    shortfall_note.
+    INTRADAY (primary): target_size = $500 / (0.35 x ATR), then MIN with a 2%
+      per-trade risk cap (risk at the ~0.35*ATR trailing stop) AND a 20%
+      notional/concentration cap. Exit = trailing stop, hard time-exit 15:30 ET
+      (NO 12% TP).
+    SWING: existing risk-based sizing toward the 12% TP, capped at 2% risk + 20%
+      notional. High-vol names get a HEDGE REQUIRED note.
+
+    Returns dict with qty, risk_dollars, risk_pct, gross_at_move (intraday) /
+    gross_at_target (swing), notional, notional_pct, capped_by, shortfall_note.
     """
-    entry = c["entry"]
-    stop_dist = c["stop_dist"]            # $ per share at stop
-    move = c["expected_move"]             # $ per share to target
-    capped_by = []
+    entry = float(c["entry"])
+    klass = c.get("klass", "INTRADAY")
+    capped_by: List[str] = []
 
-    # Shares to hit $500 gross at target
+    if klass == "INTRADAY":
+        move = float(c.get("intraday_move", 0.0))       # $/sh conservative directional capture
+        move_favor = float(c.get("intraday_move_favor", 0.0))
+        stop_dist = float(c.get("intraday_trail", 0.0)) or move  # trailing-stop $/sh
+    else:  # SWING
+        move = float(c["expected_move"])                # $/sh to the 12% TP
+        move_favor = move
+        stop_dist = float(c["stop_dist"])               # $/sh at the ATR-based stop
+
+    # Shares to hit $500 gross at the relevant move (intraday: 0.35*ATR; swing: TP)
     qty_target = (TARGET_GROSS_PNL / move) if move > 0 else 0.0
 
     # Risk cap: risk_per_share * qty <= MAX_RISK_PCT * equity
     max_qty_risk = (MAX_RISK_PCT * equity / stop_dist) if stop_dist > 0 else qty_target
-    # Notional cap
+    # Notional / concentration cap
     max_qty_notional = (EQUITY_MAX_NOTIONAL_PCT * equity / entry) if entry > 0 else qty_target
 
     qty = qty_target
@@ -471,13 +578,17 @@ def size_equity(c: dict, equity: float) -> dict:
     qty = int(max(0, np.floor(qty)))
     risk_dollars = qty * stop_dist
     gross = qty * move
+    gross_favor = qty * move_favor
+    notional = qty * entry
+    notional_pct = (notional / equity * 100.0) if equity > 0 else 0.0
     risk_pct = (risk_dollars / equity * 100.0) if equity > 0 else 0.0
 
     shortfall = ""
     if gross < TARGET_GROSS_PNL - 1:
         shortfall = (
-            f"$500 target NOT reachable within caps -- capped gross ${gross:,.0f} "
-            f"(short ${TARGET_GROSS_PNL - gross:,.0f}) due to {', '.join(capped_by) or 'rounding'}"
+            f"$500 NOT reachable within caps -- capped to {qty} shares "
+            f"(gross ${gross:,.0f}, notional {notional_pct:.1f}% equity) "
+            f"due to {', '.join(capped_by) or 'rounding'}"
         )
 
     return {
@@ -485,24 +596,39 @@ def size_equity(c: dict, equity: float) -> dict:
         "qty": qty,
         "risk_dollars": risk_dollars,
         "risk_pct": risk_pct,
-        "gross_at_target": gross,
+        "gross_at_target": gross,         # at conservative move (intraday) / TP (swing)
+        "gross_at_favor": gross_favor,    # at favorable 0.5*ATR (intraday) / TP (swing)
+        "notional": notional,
+        "notional_pct": notional_pct,
         "capped_by": capped_by,
         "shortfall_note": shortfall,
     }
 
 
 def size_forex(c: dict, nav: float, broker) -> dict:
-    """Size a forex pick to ~$500 gross at target, capped at risk + lot.
+    """Size a forex pick per its INTRADAY/SWING classification, capped at risk,
+    lot, and a 20% notional/concentration cap.
 
     Uses approximate per-unit USD P&L; lots = units/100 via broker.units_to_lots.
+    INTRADAY: $500 / (0.35 x ATR USD value), trailing stop ~0.35 x ATR, exit
+      15:30 ET. SWING: risk-based toward the daily-ATR target geometry.
     """
     inst = c["instrument"]
     mid = c["entry"]
-    stop_dist = c["stop_dist"]            # price units at stop
-    move = c["expected_move"]             # price units to target
-    capped_by = []
+    klass = c.get("klass", "INTRADAY")
+    capped_by: List[str] = []
+
+    if klass == "INTRADAY":
+        move = float(c.get("intraday_move", 0.0))        # price units (0.35*ATR)
+        move_favor = float(c.get("intraday_move_favor", 0.0))
+        stop_dist = float(c.get("intraday_trail", 0.0)) or move  # trailing-stop price units
+    else:  # SWING
+        move = float(c["expected_move"])
+        move_favor = move
+        stop_dist = float(c["stop_dist"])
 
     usd_per_unit_at_target = _per_unit_usd_pnl(inst, move, mid)
+    usd_per_unit_at_favor = _per_unit_usd_pnl(inst, move_favor, mid)
     usd_per_unit_at_stop = _per_unit_usd_pnl(inst, stop_dist, mid)
 
     units_target = (TARGET_GROSS_PNL / usd_per_unit_at_target) if usd_per_unit_at_target > 0 else 0.0
@@ -519,6 +645,15 @@ def size_forex(c: dict, nav: float, broker) -> dict:
     except Exception:
         max_units_lot = FX_MAX_LOTS * 100.0
 
+    # Notional / concentration cap: units * mid (USD-equiv per unit ~ mid for
+    # USD-quote pairs/metals; for JPY/CAD-quote pairs notional in USD ~ units).
+    quote = _quote_currency(inst)
+    usd_per_unit_notional = mid if quote == "USD" else 1.0
+    if usd_per_unit_notional > 0 and nav > 0:
+        max_units_notional = (EQUITY_MAX_NOTIONAL_PCT * nav) / usd_per_unit_notional
+    else:
+        max_units_notional = units_target
+
     units = units_target
     if units > max_units_risk:
         units = max_units_risk
@@ -526,6 +661,9 @@ def size_forex(c: dict, nav: float, broker) -> dict:
     if units > max_units_lot:
         units = max_units_lot
         capped_by.append(f"{FX_MAX_LOTS:g}-lot cap")
+    if units > max_units_notional:
+        units = max_units_notional
+        capped_by.append("20% notional cap")
 
     units = int(max(0, np.floor(units)))
     try:
@@ -535,13 +673,17 @@ def size_forex(c: dict, nav: float, broker) -> dict:
 
     risk_dollars = units * usd_per_unit_at_stop
     gross = units * usd_per_unit_at_target
+    gross_favor = units * usd_per_unit_at_favor
+    notional = units * usd_per_unit_notional
+    notional_pct = (notional / nav * 100.0) if nav > 0 else 0.0
     risk_pct = (risk_dollars / nav * 100.0) if nav > 0 else 0.0
 
     shortfall = ""
     if gross < TARGET_GROSS_PNL - 1:
         shortfall = (
-            f"$500 target NOT reachable within caps -- capped gross ${gross:,.0f} "
-            f"(short ${TARGET_GROSS_PNL - gross:,.0f}) due to {', '.join(capped_by) or 'rounding'}"
+            f"$500 NOT reachable within caps -- capped to {units} units "
+            f"(gross ${gross:,.0f}, notional {notional_pct:.1f}% equity) "
+            f"due to {', '.join(capped_by) or 'rounding'}"
         )
 
     return {
@@ -551,6 +693,9 @@ def size_forex(c: dict, nav: float, broker) -> dict:
         "risk_dollars": risk_dollars,
         "risk_pct": risk_pct,
         "gross_at_target": gross,
+        "gross_at_favor": gross_favor,
+        "notional": notional,
+        "notional_pct": notional_pct,
         "capped_by": capped_by,
         "shortfall_note": shortfall,
     }
@@ -591,10 +736,20 @@ def select_picks(equities: List[dict], forex: List[dict]) -> List[dict]:
 def _thesis(c: dict, geo: dict) -> str:
     inst = c["instrument"]
     d = c["direction"]
+    klass = c.get("klass", "INTRADAY")
     if c["kind"] == "EQUITY":
+        if klass == "SWING":
+            return (
+                f"SWING {d} on {inst}: EMA20>50>200 trend + rising MACD with "
+                f"confluence {c.get('confluence', 0):.2f} and a "
+                f"{c.get('stop_cushion_pct', 0):.1f}% stop cushion -- held multi-day "
+                f"toward a 12% target (~{c['expected_move']:.2f}/sh)."
+            )
         return (
-            f"SWING {d} on {inst}: EMA20>50>200 trend + rising MACD with "
-            f"confluence {c.get('confluence', 0):.2f}, expected ~{c['expected_move']:.2f}/sh move to 12% target."
+            f"INTRADAY {d} on {inst}: trend bias (confluence {c.get('confluence', 0):.2f}) "
+            f"but thin stop cushion ({c.get('stop_cushion_pct', 0):.1f}%) -- traded for "
+            f"a single-session capture of ~0.35xATR ({c.get('intraday_move', 0):.2f}/sh), "
+            f"flattened by {INTRADAY_TIME_EXIT_ET} via trailing stop."
         )
     # forex
     geo_bit = ""
@@ -604,9 +759,16 @@ def _thesis(c: dict, geo: dict) -> str:
     align = "4H aligned" if (
         (c["h4_trend"] > 0 and d == "BUY") or (c["h4_trend"] < 0 and d == "SELL")
     ) else "4H not aligned"
+    if klass == "SWING":
+        return (
+            f"SWING {d} on {inst}: daily + {align} EMA trend, "
+            f"{c.get('stop_cushion_pct', 0):.1f}% stop cushion, held multi-day; "
+            f"{c['atr_label']}{geo_bit}."
+        )
     return (
-        f"Forex {d} on {inst}: daily + {align} EMA trend, "
-        f"{c['atr_label']} expected move {c['expected_move']:.5f}{geo_bit}."
+        f"INTRADAY {d} on {inst}: daily + {align} EMA trend; single-session "
+        f"capture ~0.35xATR ({c.get('intraday_move', 0):.5f}), flattened by "
+        f"{INTRADAY_TIME_EXIT_ET} via trailing stop. {c['atr_label']}{geo_bit}."
     )
 
 
@@ -977,7 +1139,13 @@ def render_plan(picks: List[dict], sizings: List[dict], geo: dict,
     L.append(f"- OANDA practice NAV: "
              f"{('$' + format(oanda_nav, ',.2f')) if oanda_nav else 'UNAVAILABLE'}")
     L.append(f"- Risk discipline: gross target ${TARGET_GROSS_PNL:,.0f}/trade, "
-             f"capped at <= {MAX_RISK_PCT*100:.0f}% equity risk at stop and a normal lot.")
+             f"capped at <= {MAX_RISK_PCT*100:.0f}% equity risk at stop AND "
+             f"<= {EQUITY_MAX_NOTIONAL_PCT*100:.0f}% notional/concentration (MIN of all).")
+    L.append(f"- Framework: INTRADAY is primary (held intraday, flattened "
+             f"{INTRADAY_TIME_EXIT_ET} via trailing stop ~0.35xATR, sized to $500 at "
+             f"0.35xATR); SWING (>3% stop cushion + confluence >= "
+             f"{SWING_MIN_CONFLUENCE:g}) held multi-day toward a 12% TP. "
+             f"Expected intraday move = 0.35xATR (conservative), NOT full ATR/12% TP.")
     if unavailable:
         L.append(f"- Data sources unavailable: {', '.join(unavailable)}")
     L.append("")
@@ -990,21 +1158,54 @@ def render_plan(picks: List[dict], sizings: List[dict], geo: dict,
     if not picks:
         L.append("_No qualifying setups._")
     for i, (c, s) in enumerate(zip(picks, sizings), 1):
+        klass = c.get("klass", "INTRADAY")
+        is_fx = c["kind"] != "EQUITY"
+        atr_abs = float(c.get("atr_abs", c.get("atr", 0.0)) or 0.0)
+        fmt = "{:.5f}" if is_fx else "{:.2f}"
         L.append("")
-        L.append(f"### {i}. {c['instrument']} ({c['kind']}) -- {c['direction']}")
+        L.append(f"### {i}. {c['instrument']} -- **{klass}** {c['direction']} ({c['kind']})")
+        L.append(f"- Classification: **{klass}**"
+                 + (f"  (stop cushion {c.get('stop_cushion_pct', 0):.1f}%, "
+                    f"confluence {c.get('confluence'):.2f})"
+                    if c.get("confluence") is not None else
+                    f"  (stop cushion {c.get('stop_cushion_pct', 0):.1f}%)"))
         L.append(f"- Thesis: {_thesis(c, geo)}")
-        L.append(f"- Instrument: {c['instrument']}  |  Direction: {c['direction']}")
+        L.append(f"- Direction: {c['direction']}")
         L.append(f"- Entry: {c['entry']}  ({c['entry_label']})")
-        L.append(f"- Expected move (proxy): {c['expected_move']:.5f}  -- {c['atr_label']}")
+        L.append(f"- Daily ATR(14): {fmt.format(atr_abs)}  -- {c['atr_label']}")
         L.append(f"- Position size: {s['size_desc']}")
-        L.append(f"- Stop: {c['stop']}   Target: {c['target']}")
-        L.append(f"- Expected gross P&L at target: ${s['gross_at_target']:,.0f}")
+
+        if klass == "INTRADAY":
+            move = float(c.get("intraday_move", 0.0))
+            move_favor = float(c.get("intraday_move_favor", 0.0))
+            trail = float(c.get("intraday_trail", 0.0))
+            L.append(f"- Expected intraday move (0.35xATR, conservative): "
+                     f"{fmt.format(move)}  |  favorable (0.5xATR): {fmt.format(move_favor)}")
+            L.append(f"- Primary exit: **TRAILING STOP** ~{fmt.format(trail)} (0.35xATR); "
+                     f"hard time-exit **{INTRADAY_TIME_EXIT_ET}** -- NO 12% take-profit "
+                     f"(capital not held overnight).")
+            L.append(f"- Expected gross P&L: ${s['gross_at_target']:,.0f} at 0.35xATR  |  "
+                     f"${s.get('gross_at_favor', 0):,.0f} at 0.5xATR (favorable)")
+        else:  # SWING
+            tp = float(c.get("target", 0.0))
+            L.append(f"- Stop: {c['stop']} (ATR-based)   Target: {tp:g} (entry x 1.12, 12% TP)")
+            L.append(f"- Primary exit: 12% take-profit (multi-day hold); ATR-based stop.")
+            L.append(f"- Expected gross P&L at 12% target: ${s['gross_at_target']:,.0f}  |  "
+                     f"at 0.5xATR intraday move: "
+                     f"${(s['qty'] * float(c.get('intraday_move_favor', 0.0))):,.0f}")
+
+        notional = s.get("notional", 0.0)
+        notional_pct = s.get("notional_pct", 0.0)
+        conc_flag = "  **>20% CONCENTRATION FLAG**" if notional_pct > 20.0 else ""
         L.append(f"- Risk at stop: ${s['risk_dollars']:,.0f}  "
                  f"({s['risk_pct']:.2f}% of equity)")
+        L.append(f"- Notional: ${notional:,.0f}  ({notional_pct:.1f}% of equity){conc_flag}")
         if s.get("capped_by"):
             L.append(f"- Size capped by: {', '.join(s['capped_by'])}")
         if s.get("shortfall_note"):
-            L.append(f"- ** {s['shortfall_note']} **")
+            L.append(f"- **{s['shortfall_note']}**")
+        else:
+            L.append(f"- $500 gross target REACHED ({s['size_desc']}).")
         for n in c.get("notes", []):
             L.append(f"- Note: {n}")
     L.append("")
@@ -1130,6 +1331,16 @@ def main() -> int:
             log.info("%s live-trade refresh failed: %s", c.get("instrument"), exc)
             c.setdefault("notes", []).append(
                 "live trade unavailable -> Stooq daily close (may be stale)")
+    # Classify each pick INTRADAY vs SWING (must run AFTER the live-price scaling
+    # above so stop_cushion is computed on the scaled geometry).
+    for c in picks:
+        classify_pick(c)
+        if c.get("klass") == "SWING" and _is_high_vol(c):
+            c.setdefault("notes", []).append(
+                "HEDGE REQUIRED -- 30d realized vol > 60% annualized (ATR proxy); "
+                "project hard rule mandates a protective put / defined-risk hedge "
+                "or a 50%-capped lot placed alongside this SWING entry")
+
     sizings: List[dict] = []
     # Fallback equity figure for sizing if Alpaca is down (use a conservative
     # nominal so sizing never silently uses 0 -> qty 0; labelled in plan).
@@ -1177,8 +1388,9 @@ def main() -> int:
         f"{datetime.now().isoformat(timespec='seconds')} DRY-RUN plan {date_str}: "
         f"{len(picks)} pick(s): "
         + "; ".join(
-            f"{c['instrument']}/{c['direction']}/{s['size_desc']}/"
-            f"gross${s['gross_at_target']:,.0f}/risk{s['risk_pct']:.2f}%"
+            f"{c['instrument']}/{c.get('klass','?')}/{c['direction']}/{s['size_desc']}/"
+            f"gross${s['gross_at_target']:,.0f}/risk{s['risk_pct']:.2f}%/"
+            f"notl{s.get('notional_pct',0):.0f}%"
             for c, s in zip(picks, sizings)
         )
         + (f" | unavailable: {', '.join(unavailable)}" if unavailable else "")
