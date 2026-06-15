@@ -4290,6 +4290,30 @@ and the AutoImplementer records the override in `kaizen_patches.py`.
 
 ---
 
+<!-- STANDING | 2026-06-15 -->
+## N-035: GEO SIGNAL GAP ANALYSIS — Keyword coverage, new sources, geo→trade wiring (STANDING)
+
+**Status:** STANDING — run every off-peak session. Keyword/account additions to geo_monitor.py self-apply. Geo→trade wiring changes require coordinator sign-off.
+**Owner:** Codebase agent
+**Priority:** P1
+
+**Tasks (run in order each off-peak session):**
+
+1. **Keyword gap review:** Read `geo_monitor.py` ALERT_KEYWORDS. Check logs/geo_monitor.log for any post that was logged (INFO) but NOT flagged as MATERIAL that would have been actionable. Propose additions to ALERT_KEYWORDS (e.g., "israel", "beirut", "houthi", "gaza", "syria", "taiwan", "pla", "straits", "shipping", "tanker"). Self-apply additions to geo_monitor.py directly — no sign-off needed.
+
+2. **Account audit:** Verify `BLUESKY_ACCOUNTS` still active and posting. Check if any tracked account has gone dark (no posts in 7 days). Discover new OSINT accounts (maritime, ME, geo conflict) via Bluesky follow-graph of shipwreck75.bsky.social and faytuks.bsky.social. Propose additions to BLUESKY_ACCOUNTS; self-apply if credibility is verifiable.
+
+3. **New signal source scan:** Review geo_monitor.py source list (Bluesky, straits.live, UKMTO). Assess whether any new source type has emerged: Telegram channels (high-speed, upstream of Bluesky), AIS-direct feeds, UKMTO/JMIC new endpoints, commodity desk alerts. Log findings tagged GEO_SOURCE_PROPOSAL.
+
+4. **Geo→trade wiring assessment:** Check whether any GEO_ALERT in logs/alerts.log during the past 24 hours triggered a corresponding change in open positions or entry gating. If geo alerts are firing (e.g., Israeli strike in Lebanon, new UKMTO warning) but the trading book is unchanged, log a GEO_WIRE_GAP finding. Note which positions are exposed and what a de-risk action would look like. Write to agents/agent_quant_log.md tagged GEO_WIRE_GAP.
+
+5. **Dashboard race check:** Verify geo block in BattureData.inc is being written correctly (not clobbered by the main bot's 5s full-rewrite). If geo fields are stale relative to geo_status.json, log as GEO_DISPLAY_BUG and propose atomic-merge fix.
+
+**Output:** Log all findings to `agents/agent_quant_log.md` tagged `GEO_GAP_ANALYSIS`. Keyword/account additions self-apply and commit. Wiring gaps go to coordinator queue.
+**Tag:** NIGHT_GEO_GAP
+
+---
+
 ---
 <!-- PENDING_REVIEW | 2026-06-12T22:23:18.013381-04:00 -->
 ## Overnight Research Cycle
