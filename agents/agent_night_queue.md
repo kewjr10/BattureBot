@@ -4291,6 +4291,31 @@ and the AutoImplementer records the override in `kaizen_patches.py`.
 ---
 
 <!-- STANDING | 2026-06-15 -->
+## N-038: CONTINUOUS PERFORMANCE ATTRIBUTION — Self-directed, self-implementing (STANDING)
+
+**Status:** STANDING — run every off-peak session without being asked. Findings self-implement when backtested. This task exists because the user should never have to identify performance problems — the system should find them first.
+**Owner:** quant-analyst
+**Priority:** P0
+
+**Run every session, no prompting required:**
+
+1. **MFE vs exit analysis.** For all closed trades in data/trade_log.jsonl: compute MFE (max favorable excursion) for each trade using intraday OHLC from data/ CSVs. Compare MFE to actual exit P&L. Sum the gap = dollars left on the table. If gap > $500 cumulative, find the trailing stop level (test 10/15/20/25%) that would have captured the most profit net of slippage. Backtest it. If it improves net P&L, implement immediately.
+
+2. **P&L attribution by layer.** Break down realized P&L by SWING / FUTURES / HOLD / MOONSHOT. Compute win rate, avg win, avg loss, expectancy per layer. If any layer has negative expectancy over ≥5 trades, disable it and log the decision. No prompting required.
+
+3. **Equity curve monitoring.** Read data/equity_log.csv. Compute rolling 5-day return. If 5-day return < -3%, trigger a full strategy review: what changed, what's the root cause, what's the fix? Implement the fix the same session if backtest supports it.
+
+4. **OCO / exit logic audit.** Verify that take-profit levels on all open positions are set correctly (entry * FULL_TARGET, not entry + 2*stop_dist). If any are miscalculated, cancel and replace the OCO. Log as OCO_BUG_FIX.
+
+5. **Win rate trend.** If rolling 10-trade win rate drops below 40%, flag and investigate immediately. Check if it's entry timing, signal quality, or market regime. Propose and backtest a fix. Implement if validated.
+
+6. **Self-implement findings.** Every finding that passes backtest gets implemented the same session. Write to agents/agent_quant_log.md tagged PERF_ATTR. No analysis without action.
+
+**Tag:** NIGHT_PERF_ATTR
+
+---
+
+<!-- STANDING | 2026-06-15 -->
 ## N-037: DAILY TRADING PLAN — Thesis, watchlist, entries, exits before market open (STANDING)
 
 **Status:** STANDING — run every night, complete by 09:00 ET. Output written to `plans/trading_plan_YYYY-MM-DD.md` (create `plans/` dir if needed).
