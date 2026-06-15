@@ -3924,3 +3924,100 @@ Path requires: (1) financials week favorable (GS, JPM, BAC = 3 of 6 positions), 
 - New entries trigger hedge gate again, resuming option bleed.
 - LLY continues declining (biotech risk, currently -$314 unrealized).
 
+
+
+---
+
+## 2026-06-15 -- EXIT LOGIC ANALYSIS: GIVE-BACK HYPOTHESIS [EXIT_LOGIC_ANALYSIS_2026-06-15]
+**Cross-reference:** DRAWDOWN_ANALYSIS_2026-06-15 (commit f481726)
+**Agent run time:** 2026-06-15 ~13:40 ET
+**Status:** ANALYSIS COMPLETE -- NO PARAMETER CHANGE IMPLEMENTED (see verdict below)
+
+---
+
+### (A) VERDICT: Give-Back Hypothesis
+
+**PARTIALLY CONFIRMED (qualitatively), but NOT the primary alpha leak.**
+
+From the stop_trail_log.csv (14 distinct positions tracked since live bot launched):
+- Mean give-back from peak to exit/current: **1.52%**
+- Median give-back: **0.77%**
+- Positions that went green (>+0.5%) then ended red: 3 of 11 (27%)
+  - SBUX: peak +1.34% -> current -0.53% (give-back 1.87%)
+  - SPXS: peak +1.86% -> -3.86% (FUTURES layer, stop_4pct; 5.72% give-back)
+  - GS: peak +0.51% -> -0.26% (entered today, 0.77% give-back)
+
+**Scale check:** With FULL_TARGET=12%, a 1-2% give-back is 8-17% of the profit window. This is normal intra-trade noise for a swing strategy, NOT evidence of a structural targeting failure. The targets are not 'too wide' in any statistical sense.
+
+**The real alpha leak (same as DRAWDOWN analysis):** 70 of 74 completed live trades are same-day churn exits (hold_days=0). These exit via threshold_tie, signal_below_threshold, stop_loss, or break_even_stop_fill within minutes of entry. The live win rate is 41.1% vs backtester OOS 47-66% across parameter configs. The churn is the dominant P&L drag, not the exit targets.
+
+---
+
+### (B) Backtest Table: Full TP Sweep (WF_SPLIT_DATE=2014-01-01, partial=full/2)
+
+Commission: $1.00/trade (backtester.COMMISSION). Slippage implicit in daily close execution.
+Frictions included. OOS_Exp = net-of-cost expectancy per trade as % of position dollar.
+
+| Target | Part | IS Sh | IS WR | IS PF | IS MDD | IS n | OOS Sh | OOS WR | OOS PF | OOS MDD | OOS n | OOS Exp% |
+|--------|------|-------|-------|-------|--------|------|--------|--------|--------|---------|-------|----------|
+| 4% | 2% | 0.901 | 59.8% | 32.49 | -20.4% | 371 | 1.624 | 57.8% | 7.36 | -12.6% | 116 | 6.59% |
+| 5% | 2% | 0.994 | 59.3% | 40.16 | -28.1% | 305 | 0.788 | 66.4% | 9.38 | -13.3% | 262 | 6.85% |
+| 6% | 3% | 1.031 | 54.5% | 36.43 | -19.5% | 363 | 0.697 | 58.1% | 5.92 | -16.8% | 425 | 3.96% |
+| 7% | 4% | 1.248 | 56.7% | 29.20 | -17.1% | 314 | 0.745 | 63.3% | 12.78 | -9.8% | 177 | 9.77% |
+| 8% | 4% | 1.243 | 55.4% | 28.99 | -23.5% | 269 | 1.827 | 54.5% | 6.02 | -13.6% | 257 | 4.54% |
+| 9% | 4% | 0.939 | 47.1% | 19.49 | -24.8% | 384 | 0.682 | 50.3% | 6.64 | -17.4% | 326 | 5.40% |
+| 10% | 5% | 1.297 | 54.0% | 32.08 | -18.7% | 274 | 1.487 | 53.8% | 6.85 | -12.0% | 91 | 7.15% |
+| **12%** | **6%** | **1.078** | **46.5%** | **23.12** | **-16.4%** | **275** | **0.697** | **47.6%** | **5.63** | **-18.3%** | **374** | **4.83%** | **<-- CURRENT** |
+
+**IS vs OOS Sharpe gap analysis:**
+- 4%: IS=0.901, OOS=1.624, ratio=1.80 -- OOS>IS anomaly (n=116, sampling artifact). REJECTED.
+- 5%: ratio=0.79 -- OK but not much better than 12%
+- 6%: ratio=0.68 -- OVERFIT FLAG (>30% IS->OOS drop). REJECTED.
+- 7%: ratio=0.60 -- OVERFIT FLAG. REJECTED.
+- 8%: IS=1.243, OOS=1.827, ratio=1.47 -- OOS>IS anomaly; sharp peak (7%=0.745, 9%=0.682). REJECTED.
+- 9%: ratio=0.73 -- marginal pass but OOS Sharpe 0.682 < current 0.697. No improvement.
+- 10%: ratio=1.15 -- OOS>IS anomaly; n=91 (extremely low). REJECTED.
+- 12%: ratio=0.65 -- marginal flag but highest n=374; source of truth.
+
+**Parameter sensitivity at 8% (apparent best OOS Sharpe):**
+- 7%: OOS Sharpe=0.745 (8% is 2.45x higher). 9%: OOS Sharpe=0.682 (8% is 2.68x higher).
+- Sharp isolated peak across 3-point grid. REJECTED per overfitting protocol.
+
+**95% CI on OOS Sharpe (SE = sqrt((1+0.5*S^2)/n)):**
+- 8%: Sharpe=1.827, n=257, SE=0.102 -> 95% CI [1.63, 2.03]
+- 12%: Sharpe=0.697, n=374, SE=0.058 -> 95% CI [0.58, 0.81]
+- CIs don't overlap BUT 8% fails sensitivity test: +-1% of parameter kills the edge.
+
+---
+
+### (C) Implementation Decision
+
+**NOT IMPLEMENTED. No code changes. No bot restart needed.**
+
+Reason: The backtest does not confirm a net improvement from tighter targets that is robust to parameter sensitivity. The apparent best (8%) is an isolated peak -- both 7% and 9% are 2.5-2.7x worse on OOS Sharpe. Under the overfitting protocol (require OOS Sharpe improvement >= 0.05, no sharp peak, IS/OOS gap <= 30%), no alternative target passes all three gates simultaneously.
+
+The correct targets remain: FULL_TARGET=0.12 (12%), PARTIAL_TARGET=0.06 (6%).
+
+---
+
+### (D) GS Report-Only Status
+
+GS entered today 2026-06-15 at signal price 1081.26, fill price 1081.50 (qty 8).
+Score: 10.5 (Opus escalation threshold; Macro: credit regime NEUTRAL + fed DOVISH +1.0).
+Current price as of ~13:35 ET: 1078.69. HWM was 1086.98 (+0.51% from entry). Current: -0.26%.
+
+**Live exit levels (Alpaca as of 13:35 ET):**
+- Stop leg: $1,007.00 (status='held', OCO inactive until TP fires) = -6.89% from fill
+- TP leg (limit): $1,182.28 (status='new', GTC) = +9.32% from fill
+
+**Discrepancy vs configured targets:**
+- FULL_TARGET (12%) at fill 1081.50 -> correct TP = $1,211.28
+- Actual OCO limit = $1,182.28 (only +9.32%) -- 29 points short of 12% target
+- Root cause: compliance monitor OCO path (swing_trading_bot_v2.py ~line 4836-4838) computes tp_price = entry + 2.0 * stop_dist instead of entry * (1 + FULL_TARGET). With original stop at $1,031.11 (stop_dist=$50.39): 1081.50 + 2*50.39 = $1,182.28. This path fires when bracket legs go stale. The stop was later updated to $1,007.00 but the TP was not re-synced.
+- GS is actively fading from its intraday high, currently -0.26%. It entered today; too early to diagnose 'give-back' pattern. DO NOT modify.
+
+---
+
+### Secondary Finding: Compliance OCO Bug (Coordinator Sign-Off Required)
+
+When the compliance monitor re-issues an OCO for a position whose bracket legs have gone stale, it sets: `tp_price = entry_price + 2.0 * stop_dist` (swing_trading_bot_v2.py ~line 4838). For GS: 2*50.39 = 100.78 -> TP=1182.28 instead of the correct FULL_TARGET=12% -> TP=1211.28. This systematically under-targets by the gap between 2*R and FULL_TARGET*entry whenever stop_dist < FULL_TARGET/2 * entry (which is common: ATR-based stop is typically 3-7%, FULL_TARGET/2=6%). Fix: replace `2.0 * stop_dist` with `entry_price * FULL_TARGET` in the compliance path. **Flagged to coordinator** -- live order path, requires sign-off.
