@@ -257,3 +257,44 @@ All three are deploy-time-risky for the same reason as the forex weekly_trend fi
 the live NSSM services loaded the old code at startup, so applying #B/#C means
 recycling an order-path service. Recommend bundling with the next controlled
 restart-when-flat.
+
+---
+## 2026-06-15 — COORDINATOR DECISION REQUIRED: revisit the C1 deploy thesis (Opus 4.8 overnight)
+
+**TL;DR: the C1 deploy ("deploying now" per agent_strategy_candidate.md) was optimized on
+the wrong metric. Implementing the proper portfolio equity-curve Sharpe (the candidate's own
+§5 recommendation) shows C1 is the WORST account-level config tested.**
+
+What changed: backtester now has `portfolio_curve_metrics()` (true daily mark-to-market
+account equity curve) + `swing_value` (exact SWING-sleeve curve). Committed cycle-6/7.
+Re-running C1 vs prod on it (OOS 2014-2026):
+
+| Config            | SWING-sleeve Sharpe | FULL-ACCOUNT Sharpe | Account CAGR |
+|-------------------|---------------------|---------------------|--------------|
+| A0 baseline       | 0.67                | 0.72                | 10.3%        |
+| C1 (deploying)    | 2.38                | **0.29**            | **2.0%**     |
+
+- C1's headline 2.38 sleeve Sharpe is a VARIANCE-MINIMIZATION artifact: staged exits bank +6%
+  on half and trail the rest to break-even, so winners are capped. 90% WR, tiny gains.
+- On the honest ACCOUNT curve C1 scores 0.29 (vs baseline 0.72) and compounds 5x SLOWER
+  (2.0% vs 10.3% CAGR). For a COMPOUNDING system that is the wrong objective.
+- The candidate §5 claim "under a correct portfolio metric C1 clears 3.0" is REFUTED
+  (proper sleeve = 2.38 ~ trade-level 2.13; the ~4.4 estimate was a within-year averaging artifact).
+  Full correction in agent_strategy_candidate.md §8.
+
+Better stack found (all opt-in, default-off flags; backtest only, NOT yet wired live):
+- forex own-regime gate (unblocks forex, 0->12 OOS trades) + VIX-proxy sizing, on the BASELINE
+  (winners-run) entries => account Sharpe 0.82, vs C1 0.29. "A0 staged+FX+vol-target" = 0.80
+  account Sharpe / -29.5% MDD / 80% WR.
+
+**DECISION NEEDED:**
+1. Is the deploy objective SWING-sleeve risk-adjusted return (C1 wins) or ACCOUNT compounding /
+   account Sharpe (C1 is worst; baseline + forex/vol-target wins)? The system's stated purpose is
+   "three-layer COMPOUNDING" — which argues against C1's winner-capping.
+2. If C1 is already live-wired (SWING_VOL_FILTER/PF flags flipped), recommend HOLDING the deploy
+   pending this decision. If not yet flipped, recommend NOT flipping until resolved.
+3. Account Sharpe is HOLD/MOON-dominated (they set the ~0.7 floor). The largest remaining lever is
+   the HOLD/MOON layers, not SWING — proposed next research target.
+
+No live changes made. All new sim flags default-off; A0/C1 reproduce exactly. Repro: _wf_portfolio.py,
+_wf_overnight.py, _wf_final.py.

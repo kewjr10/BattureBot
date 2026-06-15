@@ -217,3 +217,34 @@ return*. If the objective is account CAGR / terminal wealth, C1 is a regression 
 the choice should be revisited (Sharpe-vs-CAGR is a real objective decision for the
 coordinator). The live-wiring gating in §6 stands; this addendum only corrects the
 metric narrative, not the deploy checklist.
+
+## 9. ADDENDUM — account-Sharpe optimization (2026-06-15 cycle 7)
+
+Three new opt-in, default-OFF backtester levers were added and swept on the account
+metric (OOS 2014-2026, `_wf_overnight.py` / `_wf_final.py`):
+- `forex_own_regime` — forex gates on its OWN EMA/MACD/ADX trend (not SPY), with a
+  daily forex entry pass independent of `spy_bull` (cap `FOREX_SWING_MAX`). Unblocks
+  forex: 0 → 10-12 OOS trades. + `fx_tp_scale` to shrink the 6/12% TP for FX.
+- `vol_target_sizing` — scale the SWING base lot by clip(`vol_target`/SPY_rvol, lo, hi)
+  (VIX-proxy: lower vol → bigger lot).
+
+Best ACCOUNT-Sharpe stacks found:
+
+| Config                       | sleeve | **account** | acct MDD | WR    | n   |
+|------------------------------|--------|-------------|----------|-------|-----|
+| A0 + FX + vol-target         | 0.93   | **0.82**    | -35.7%   | 81.3% | 123 |
+| A0 staged + FX + vol-target  | 0.95   | 0.80        | -29.5%   | 80.2% | 86  |
+| A0 baseline                  | 0.67   | 0.72        | -29.1%   | 75.6% | 164 |
+| C1 + FX + vol-target         | 1.42   | 0.49        | -31.6%   | 70.6% | 68  |
+
+- The honest account-Sharpe ceiling found is **~0.82** — the "≥ 3.0" mission target is
+  **unreachable** on the correct metric (it was anchored to a phantom baseline). 3.0 was
+  always a phantom-era portfolio number, not achievable as a SWING strategy change.
+- Best account stack = **baseline (winners-run) entries + forex own-regime + VIX-proxy
+  sizing** = 0.82, **2.8× C1's account 0.29**. Stacking forex+vol-target on C1 only reaches
+  0.49 — the staged-exit winner-cap is the binding drag.
+- Account Sharpe is HOLD/MOON-dominated (they set the ~0.7 floor, constant across all SWING
+  configs). The biggest remaining lever is the HOLD/MOON layers — next research target.
+
+Coordinator decision flagged in `agent_coordinator_log.md` (2026-06-15): revisit the C1
+deploy objective (sleeve-Sharpe vs account-compounding) before flipping live flags.

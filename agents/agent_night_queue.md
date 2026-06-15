@@ -7697,3 +7697,1028 @@ as the real path to a correctly-measured 3.0+. Committed b0060e7. Live wiring GA
 (agent_strategy_candidate.md sec.6). Reaching 3.0 on the OFFICIAL metric would
 require either overfitting (rejected per standing instructions) or a new
 higher-frequency uncorrelated strategy sleeve (a separate research program).
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T01:40:47.628327-04:00 -->
+## Pre-Earnings Signal Surfacing
+Generated: 2026-06-15T01:40:47.628021-04:00
+
+_Detection-only signals — these flag candidates worth scoring, not trades._
+
+- **ALMS** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=169.7%, reddit=bearish_and_quiet)
+- **AMA** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=97.9%, reddit=bearish_and_quiet)
+- **AMD** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=128.9%, reddit=bearish_and_quiet)
+- **AMDL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=292.3%, reddit=bearish_and_quiet)
+- **ARM** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=231.9%, reddit=bearish_and_quiet)
+- **BAC** → SURFACE_TO_WATCHLIST
+  - analyst cluster (2 raises, max PT raise=0.0%)
+- **CBRL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=76.6%, reddit=bearish_and_quiet)
+- **CIEN** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=81.2%, reddit=bearish_and_quiet)
+- **CRDO** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=75.1%, reddit=bearish_and_quiet)
+- **DELL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=211.8%, reddit=bearish_and_quiet)
+- **FATE** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=108.1%, reddit=bearish_and_quiet)
+- **FLEX** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=135.1%, reddit=bearish_and_quiet)
+- **GLW** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=98.3%, reddit=bearish_and_quiet)
+- **HPE** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=100.6%, reddit=bearish_and_quiet)
+- **MEDP** → SURFACE_TO_WATCHLIST
+  - IV spike (iv=1.003 vs proxy=0.566, breach=77.2%)
+- **MRVL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=213.3%, reddit=bearish_and_quiet)
+- **MU** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=211.3%, reddit=bearish_and_quiet)
+- **NBIS** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=158.3%, reddit=bearish_and_quiet)
+- **NOK** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=127.3%, reddit=bearish_and_quiet)
+- **OBE** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=75.8%, reddit=bearish_and_quiet)
+- **ON** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=106.0%, reddit=bearish_and_quiet)
+- **SNDK** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=619.4%, reddit=bearish_and_quiet)
+- **SNXX** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=996.6%, reddit=bearish_and_quiet)
+- **USO** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=81.9%, reddit=bearish_and_quiet)
+
+_PENDING_REVIEW — coordinator must approve before adding to watchlist.json._
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T01:41:56.620756-04:00 -->
+## Overnight Research Cycle
+Generated: 2026-06-15T01:41:56.620109-04:00
+
+### Bluesky Mentions
+- **AAPL**  10 post(s)
+  - \U0001f525 Top 10 APPS Leadership Stocks! LIF (+144.9%), AAPL (+88.5%), NFLX (+71.4%) leading the ch
+  - Apple\u2019s (NASDAQ: AAPL) Weak WWDC Response Suggests Berkshire Hathaway (NYSE: BRK.B) Was Right T
+- **CSGP**  10 post(s)
+  - youtube.com/watch?v=cSGp...
+
+Such a great song\u2026
+  - "Google\u2019s $GOOG Home Listings Will Now Be Widely Available" (Barron's)
+
+"Rolling out home listi
+- **MSFT**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Microsoft (MSFT)\u2019s LinkedIn Launches BrandWorks, Targets $100 Million Annualized Rev
+- **NVDA**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - OpenAI has locked in 10 gigawatts of AI computing capacity, a milestone it once aimed to reach in 20
+- **GOOGL**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Alphabet (GOOGL) Places An Order With Intel To Manufacture More Than Three Million Tensor
+- **AMZN**  10 post(s)
+  - \u3072\u3055\u3073\u3055\u306bamzn\u4f7f\u3063\u305f\u3089\u6642\u9593\u6307\u5b9a\u3067\u304d\u306a
+  - Ratios for the cute new Tom & Jerry Gokko Funko Mystery Minis! Available below ~
+
+   EE ~ fnkpp.com/
+- **META**  10 post(s)
+  - Gehirntennis. \U0001f92f
+@meta-bene.bsky.social
+  - In 2024, after the election, Mark Zuckerberg met with Stephen Miller to assure him that Meta/Faceboo
+- **TSLA**  9 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - #SpaceX a pulv\xe9ris\xe9 les records de son introduction en bourse. 
+SpaceX's $1.8T debut tops Tesl
+- **JPM**  10 post(s)
+  - JPMorgan Chase & Co. (JPM) CEO Marianne Lake Expects 2026 Loan Growth To Exceed The Industry Average
+  - In reality, JPM have been trying to hire software engineers on Hackajob for months\u2026 I get spamm
+- **GS**  10 post(s)
+  - not to otome on main too much but like tokimemo gs is a very fun resource management sim game that I
+  - I was just telling a friend that I came out west as a 19 yr old to marry a cowboy. I was working a s
+- **BAC**  10 post(s)
+  - Bac de philosophie 2026\xa0: d\xe9couvrez les sujets officiels pour les \xe9l\xe8ves de terminale de
+  - 
+
+Bac technologique 2026\xa0: d\xe9couvrez les sujets officiels de l\u2019\xe9preuve de philosophie 
+- **XLF**  10 post(s)
+  - HELOC rates stay steady, yet the upcoming Fed meeting sparks worries of higher rates. Bank stocks an
+  - Le nuove quotazioni HELOC rimangono stabili, ma l'avvicinarsi della riunione della Fed fa temere un 
+- **XOM**  10 post(s)
+  - "T\xf4i l\xean S\xe0i G\xf2n n\u0103m 24 tu\u1ed5i. Thu\xea ph\xf2ng 5 tri\u1ec7u m\u1ed9t th\xe1ng 
+  - vwr banana fish xom papai ele nunca assistiu
+- **CVX**  9 post(s)
+  - Back to the CVX grind!
+twitch.tv/maxylobes
+  - Breaking news | Jun 14, 2026 | 20:00 ET
+
+CVX (CHEVRON CORP)
+Oil Executives Sound Alarm on Dwindling 
+- **XLE**  10 post(s)
+  - Energy Refuses to Quit: XLE Up 29% YTD as Oil Stocks Wake Up \u2014 Yahoo Finance
+
+https://finance.y
+  - this one's for all them bible thumping white christian nationalist at the party!
+
+Happy Pride Kittie
+- **UNH**  10 post(s)
+  - "Fugo isn't here. Where is he?" Volpe asked. He'd torn the roof off the car, and was looking down at
+  - \U0001f5c4\ufe0f\U0001f4e6Weather:p8800 #randomdb #rdb_p #rdb_p_8800 #rdb_p_b68 #rdb_db_weather\u270
+- **LLY**  10 post(s)
+  - Amazing. First class stuff all around. But you expect this when all your information is Recto-lly so
+  - \u201cREA~LLY STRONG\u201d IS KILLING ME
+- **XLV**  10 post(s)
+  - Now playing on \u2764\ufe0f\U0001f49b\U0001f49a Joint Radio Reggae:
+\U0001f3b5 007FM by Ruffneck Smi
+  - XLV aniversario de la AC Santa Mar\xeda de Tor\xe1s, en A Laracha
+- **AMD**  10 post(s)
+  - The stable Linux 7.1 kernel release brings massive performance enhancements for upcoming Intel and A
+  - Die ePetition 197449 an den Bundestag aus dem Bereich Zuzahlungen mit dem Titel
+
+Verpflichtende \xdc
+- **AVGO**  10 post(s)
+  - Broadcom (AVGO) Expands Spring Security With Largest Open-Source Update in 23-Year History
+  - The bottleneck for AI is shifting from models to megawatts. OpenAI is moving toward its first custom
+
+_All entries are PENDING_REVIEW — coordinator must approve before any action._
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T02:25:44.229069-04:00 -->
+## Pre-Earnings Signal Surfacing
+Generated: 2026-06-15T02:25:44.228772-04:00
+
+_Detection-only signals — these flag candidates worth scoring, not trades._
+
+- **ALMS** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=169.7%, reddit=bearish_and_quiet)
+- **AMA** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=97.9%, reddit=bearish_and_quiet)
+- **AMD** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=128.9%, reddit=bearish_and_quiet)
+- **AMDL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=292.3%, reddit=bearish_and_quiet)
+- **ARM** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=231.9%, reddit=bearish_and_quiet)
+- **BAC** → SURFACE_TO_WATCHLIST
+  - analyst cluster (2 raises, max PT raise=0.0%)
+- **CBRL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=76.6%, reddit=bearish_and_quiet)
+- **CIEN** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=81.2%, reddit=bearish_and_quiet)
+- **CRDO** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=75.1%, reddit=bearish_and_quiet)
+- **DELL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=211.8%, reddit=bearish_and_quiet)
+- **FATE** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=108.1%, reddit=bearish_and_quiet)
+- **FLEX** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=135.1%, reddit=bearish_and_quiet)
+- **GLW** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=98.3%, reddit=bearish_and_quiet)
+- **HPE** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=100.6%, reddit=bearish_and_quiet)
+- **INTC** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=216.3%, reddit=bearish_and_quiet)
+- **MEDP** → SURFACE_TO_WATCHLIST
+  - IV spike (iv=1.003 vs proxy=0.566, breach=77.2%)
+- **MRVL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=213.3%, reddit=bearish_and_quiet)
+- **MU** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=211.3%, reddit=bearish_and_quiet)
+- **NBIS** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=158.3%, reddit=bearish_and_quiet)
+- **NOK** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=127.3%, reddit=bearish_and_quiet)
+- **OBE** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=75.8%, reddit=bearish_and_quiet)
+- **ON** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=106.0%, reddit=bearish_and_quiet)
+- **SNDK** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=619.4%, reddit=bearish_and_quiet)
+- **SNXX** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=996.6%, reddit=bearish_and_quiet)
+- **USO** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=81.9%, reddit=bearish_and_quiet)
+
+_PENDING_REVIEW — coordinator must approve before adding to watchlist.json._
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T02:27:04.376992-04:00 -->
+## Overnight Research Cycle
+Generated: 2026-06-15T02:27:04.376368-04:00
+
+### Bluesky Mentions
+- **AAPL**  10 post(s)
+  - \U0001f525 Top 10 APPS Leadership Stocks! LIF (+144.9%), AAPL (+88.5%), NFLX (+71.4%) leading the ch
+  - Apple\u2019s (NASDAQ: AAPL) Weak WWDC Response Suggests Berkshire Hathaway (NYSE: BRK.B) Was Right T
+- **CSGP**  10 post(s)
+  - youtube.com/watch?v=cSGp...
+
+Such a great song\u2026
+  - "Google\u2019s $GOOG Home Listings Will Now Be Widely Available" (Barron's)
+
+"Rolling out home listi
+- **MSFT**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Microsoft (MSFT)\u2019s LinkedIn Launches BrandWorks, Targets $100 Million Annualized Rev
+- **NVDA**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - OpenAI has locked in 10 gigawatts of AI computing capacity, a milestone it once aimed to reach in 20
+- **GOOGL**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Alphabet (GOOGL) Places An Order With Intel To Manufacture More Than Three Million Tensor
+- **AMZN**  10 post(s)
+  - \u3072\u3055\u3073\u3055\u306bamzn\u4f7f\u3063\u305f\u3089\u6642\u9593\u6307\u5b9a\u3067\u304d\u306a
+  - Ratios for the cute new Tom & Jerry Gokko Funko Mystery Minis! Available below ~
+
+   EE ~ fnkpp.com/
+- **META**  10 post(s)
+  - Gehirntennis. \U0001f92f
+@meta-bene.bsky.social
+  - In 2024, after the election, Mark Zuckerberg met with Stephen Miller to assure him that Meta/Faceboo
+- **TSLA**  9 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - #SpaceX a pulv\xe9ris\xe9 les records de son introduction en bourse. 
+SpaceX's $1.8T debut tops Tesl
+- **JPM**  10 post(s)
+  - JPMorgan Chase & Co. (JPM) CEO Marianne Lake Expects 2026 Loan Growth To Exceed The Industry Average
+  - In reality, JPM have been trying to hire software engineers on Hackajob for months\u2026 I get spamm
+- **GS**  10 post(s)
+  - not to otome on main too much but like tokimemo gs is a very fun resource management sim game that I
+  - I was just telling a friend that I came out west as a 19 yr old to marry a cowboy. I was working a s
+- **BAC**  10 post(s)
+  - HAA c'est aujourd'hui le bac philo...
+  - \U0001f628\U0001f913\U0001f616 Les cancres face \xe0 l'\xe9preuve de philo du bac ? www.franceinfo.f
+- **XLF**  10 post(s)
+  - HELOC rates stay steady, yet the upcoming Fed meeting sparks worries of higher rates. Bank stocks an
+  - Le nuove quotazioni HELOC rimangono stabili, ma l'avvicinarsi della riunione della Fed fa temere un 
+- **XOM**  10 post(s)
+  - "T\xf4i l\xean S\xe0i G\xf2n n\u0103m 24 tu\u1ed5i. Thu\xea ph\xf2ng 5 tri\u1ec7u m\u1ed9t th\xe1ng 
+  - vwr banana fish xom papai ele nunca assistiu
+- **CVX**  9 post(s)
+  - Back to the CVX grind!
+twitch.tv/maxylobes
+  - Breaking news | Jun 14, 2026 | 20:00 ET
+
+CVX (CHEVRON CORP)
+Oil Executives Sound Alarm on Dwindling 
+- **XLE**  10 post(s)
+  - Energy Refuses to Quit: XLE Up 29% YTD as Oil Stocks Wake Up \u2014 Yahoo Finance
+
+https://finance.y
+  - this one's for all them bible thumping white christian nationalist at the party!
+
+Happy Pride Kittie
+- **UNH**  10 post(s)
+  - "Fugo isn't here. Where is he?" Volpe asked. He'd torn the roof off the car, and was looking down at
+  - \U0001f5c4\ufe0f\U0001f4e6Weather:p8800 #randomdb #rdb_p #rdb_p_8800 #rdb_p_b68 #rdb_db_weather\u270
+- **LLY**  10 post(s)
+  - Amazing. First class stuff all around. But you expect this when all your information is Recto-lly so
+  - \u201cREA~LLY STRONG\u201d IS KILLING ME
+- **XLV**  10 post(s)
+  - Now playing on \u2764\ufe0f\U0001f49b\U0001f49a Joint Radio Reggae:
+\U0001f3b5 007FM by Ruffneck Smi
+  - XLV aniversario de la AC Santa Mar\xeda de Tor\xe1s, en A Laracha
+- **AMD**  10 post(s)
+  - i ate. too much pizza amd alfredo   \u2800 \u2800 my tummyh
+  - Placa de V\xeddeo RX 6750XT Gaming XFX Graphics Card AMD Radeon, 12GB GDDR6, Ray tracing, Fidelity F
+- **AVGO**  10 post(s)
+  - OpenAI has locked in 10 gigawatts of AI computing capacity, a milestone it once aimed to reach in 20
+  - Broadcom (AVGO) Expands Spring Security With Largest Open-Source Update in 23-Year History
+
+_All entries are PENDING_REVIEW — coordinator must approve before any action._
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T03:12:47.485815-04:00 -->
+## Overnight Research Cycle
+Generated: 2026-06-15T03:12:47.484850-04:00
+
+### Bluesky Mentions
+- **AAPL**  10 post(s)
+  - Elon Musk Gets Shout Out From Strategy's Michael Saylor For 'Historic' SpaceX IPO: '25% Of The Mag8 
+  - \U0001f525 Top 10 APPS Leadership Stocks! LIF (+144.9%), AAPL (+88.5%), NFLX (+71.4%) leading the ch
+- **CSGP**  10 post(s)
+  - youtube.com/watch?v=cSGp...
+
+Such a great song\u2026
+  - "Google\u2019s $GOOG Home Listings Will Now Be Widely Available" (Barron's)
+
+"Rolling out home listi
+- **MSFT**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Microsoft (MSFT)\u2019s LinkedIn Launches BrandWorks, Targets $100 Million Annualized Rev
+- **NVDA**  10 post(s)
+  - Supply chain depth matters \u2014 precision current sensing is critical for GPU power delivery. NVDA
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+- **GOOGL**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Alphabet (GOOGL) Places An Order With Intel To Manufacture More Than Three Million Tensor
+- **AMZN**  10 post(s)
+  - \u3072\u3055\u3073\u3055\u306bamzn\u4f7f\u3063\u305f\u3089\u6642\u9593\u6307\u5b9a\u3067\u304d\u306a
+  - Ratios for the cute new Tom & Jerry Gokko Funko Mystery Minis! Available below ~
+
+   EE ~ fnkpp.com/
+- **META**  10 post(s)
+  - \u73cd\u60dc\u751f\u547d\uff0c\u9060\u96e2 Meta
+
+\u300c\u544a\u8a34\u4ed6\uff0c\u4ed6\u5c31\u662f\u5
+  - This is not the kind of discussion I had expected to be having during weekend testing Ray-Ban Meta A
+- **TSLA**  10 post(s)
+  - Elon Musk Rejects Claims Government Support Built TSLA And SPCX \u2014 Says Trump\u2019s EV Credit C
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+- **JPM**  10 post(s)
+  - JPMorgan Chase & Co. (JPM) CEO Marianne Lake Expects 2026 Loan Growth To Exceed The Industry Average
+  - In reality, JPM have been trying to hire software engineers on Hackajob for months\u2026 I get spamm
+- **GS**  10 post(s)
+  - \u0110\u1ed3ng h\u1ed3 \u0111eo tay Mibro GS Explorer S Titanium l\xe0 m\xf3n qu\xe0 \xfd ngh\u0129a
+  - /1
+Tag 1\u2019573
+Lagebericht \U0001f1fa\U0001f1e6 GS, 15.06.26, 08:00 Uhr
+
+Gefechte: 213
+\U0001f1fa
+- **BAC**  10 post(s)
+  - HAA c'est aujourd'hui le bac philo...
+  - \U0001f628\U0001f913\U0001f616 Les cancres face \xe0 l'\xe9preuve de philo du bac ? www.franceinfo.f
+- **XLF**  10 post(s)
+  - HELOC rates stay steady, yet the upcoming Fed meeting sparks worries of higher rates. Bank stocks an
+  - Le nuove quotazioni HELOC rimangono stabili, ma l'avvicinarsi della riunione della Fed fa temere un 
+- **XOM**  10 post(s)
+  - "T\xf4i l\xean S\xe0i G\xf2n n\u0103m 24 tu\u1ed5i. Thu\xea ph\xf2ng 5 tri\u1ec7u m\u1ed9t th\xe1ng 
+  - vwr banana fish xom papai ele nunca assistiu
+- **CVX**  9 post(s)
+  - Back to the CVX grind!
+twitch.tv/maxylobes
+  - Breaking news | Jun 14, 2026 | 20:00 ET
+
+CVX (CHEVRON CORP)
+Oil Executives Sound Alarm on Dwindling 
+- **XLE**  10 post(s)
+  - Energy Refuses to Quit: XLE Up 29% YTD as Oil Stocks Wake Up \u2014 Yahoo Finance
+
+https://finance.y
+  - this one's for all them bible thumping white christian nationalist at the party!
+
+Happy Pride Kittie
+- **UNH**  10 post(s)
+  - "Fugo isn't here. Where is he?" Volpe asked. He'd torn the roof off the car, and was looking down at
+  - \U0001f5c4\ufe0f\U0001f4e6Weather:p8800 #randomdb #rdb_p #rdb_p_8800 #rdb_p_b68 #rdb_db_weather\u270
+- **LLY**  10 post(s)
+  - Amazing. First class stuff all around. But you expect this when all your information is Recto-lly so
+  - \u201cREA~LLY STRONG\u201d IS KILLING ME
+- **XLV**  10 post(s)
+  - Now playing on \u2764\ufe0f\U0001f49b\U0001f49a Joint Radio Reggae:
+\U0001f3b5 007FM by Ruffneck Smi
+  - XLV aniversario de la AC Santa Mar\xeda de Tor\xe1s, en A Laracha
+- **AMD**  10 post(s)
+  - i ate. too much pizza amd alfredo   \u2800 \u2800 my tummyh
+  - Placa de V\xeddeo RX 6750XT Gaming XFX Graphics Card AMD Radeon, 12GB GDDR6, Ray tracing, Fidelity F
+- **AVGO**  10 post(s)
+  - OpenAI has locked in 10 gigawatts of AI computing capacity, a milestone it once aimed to reach in 20
+  - Broadcom (AVGO) Expands Spring Security With Largest Open-Source Update in 23-Year History
+
+_All entries are PENDING_REVIEW — coordinator must approve before any action._
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T03:58:28.856981-04:00 -->
+## Overnight Research Cycle
+Generated: 2026-06-15T03:58:28.856278-04:00
+
+### Bluesky Mentions
+- **AAPL**  10 post(s)
+  - Elon Musk Gets Shout Out From Strategy's Michael Saylor For 'Historic' SpaceX IPO: '25% Of The Mag8 
+  - \U0001f525 Top 10 APPS Leadership Stocks! LIF (+144.9%), AAPL (+88.5%), NFLX (+71.4%) leading the ch
+- **CSGP**  10 post(s)
+  - youtube.com/watch?v=cSGp...
+
+Such a great song\u2026
+  - "Google\u2019s $GOOG Home Listings Will Now Be Widely Available" (Barron's)
+
+"Rolling out home listi
+- **MSFT**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Microsoft (MSFT)\u2019s LinkedIn Launches BrandWorks, Targets $100 Million Annualized Rev
+- **NVDA**  10 post(s)
+  - Supply chain depth matters \u2014 precision current sensing is critical for GPU power delivery. NVDA
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+- **GOOGL**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Alphabet (GOOGL) Places An Order With Intel To Manufacture More Than Three Million Tensor
+- **AMZN**  10 post(s)
+  - \u3072\u3055\u3073\u3055\u306bamzn\u4f7f\u3063\u305f\u3089\u6642\u9593\u6307\u5b9a\u3067\u304d\u306a
+  - Ratios for the cute new Tom & Jerry Gokko Funko Mystery Minis! Available below ~
+
+   EE ~ fnkpp.com/
+- **META**  10 post(s)
+  - \u73cd\u60dc\u751f\u547d\uff0c\u9060\u96e2 Meta
+
+\u300c\u544a\u8a34\u4ed6\uff0c\u4ed6\u5c31\u662f\u5
+  - This is not the kind of discussion I had expected to be having during weekend testing Ray-Ban Meta A
+- **TSLA**  10 post(s)
+  - Elon Musk Rejects Claims Government Support Built TSLA And SPCX \u2014 Says Trump\u2019s EV Credit C
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+- **JPM**  10 post(s)
+  - JPMorgan Chase & Co. (JPM) CEO Marianne Lake Expects 2026 Loan Growth To Exceed The Industry Average
+  - In reality, JPM have been trying to hire software engineers on Hackajob for months\u2026 I get spamm
+- **GS**  10 post(s)
+  - \u0110\u1ed3ng h\u1ed3 \u0111eo tay Mibro GS Explorer S Titanium l\xe0 m\xf3n qu\xe0 \xfd ngh\u0129a
+  - /1
+Tag 1\u2019573
+Lagebericht \U0001f1fa\U0001f1e6 GS, 15.06.26, 08:00 Uhr
+
+Gefechte: 213
+\U0001f1fa
+- **BAC**  10 post(s)
+  - 
+Bluesky's Top 10 Trending Words (past 10min):
+\U0001f4a8x1* - iran \U0001f513
+\U0001f4a8x1* - ukrai
+  - JustWallpapers x HomiesHouse \xb7 2560x1600 \xb7 #bacmono #racecars #studio #whitecars #simplebackgr
+- **XLF**  10 post(s)
+  - HELOC rates stay steady, yet the upcoming Fed meeting sparks worries of higher rates. Bank stocks an
+  - Le nuove quotazioni HELOC rimangono stabili, ma l'avvicinarsi della riunione della Fed fa temere un 
+- **XOM**  10 post(s)
+  - "T\xf4i l\xean S\xe0i G\xf2n n\u0103m 24 tu\u1ed5i. Thu\xea ph\xf2ng 5 tri\u1ec7u m\u1ed9t th\xe1ng 
+  - vwr banana fish xom papai ele nunca assistiu
+- **CVX**  9 post(s)
+  - Back to the CVX grind!
+twitch.tv/maxylobes
+  - Breaking news | Jun 14, 2026 | 20:00 ET
+
+CVX (CHEVRON CORP)
+Oil Executives Sound Alarm on Dwindling 
+- **XLE**  10 post(s)
+  - Energy Refuses to Quit: XLE Up 29% YTD as Oil Stocks Wake Up \u2014 Yahoo Finance
+
+https://finance.y
+  - this one's for all them bible thumping white christian nationalist at the party!
+
+Happy Pride Kittie
+- **UNH**  10 post(s)
+  - \U0001f4c8 Top 10 HEALTH Sector Leaders:
+
+\U0001f50d https://www.insiderdashboard.com/sector/health
+
+  - "Fugo isn't here. Where is he?" Volpe asked. He'd torn the roof off the car, and was looking down at
+- **LLY**  10 post(s)
+  - Amazing. First class stuff all around. But you expect this when all your information is Recto-lly so
+  - \u201cREA~LLY STRONG\u201d IS KILLING ME
+- **XLV**  10 post(s)
+  - Now playing on \u2764\ufe0f\U0001f49b\U0001f49a Joint Radio Reggae:
+\U0001f3b5 007FM by Ruffneck Smi
+  - XLV aniversario de la AC Santa Mar\xeda de Tor\xe1s, en A Laracha
+- **AMD**  10 post(s)
+  - One of the most prevailing scenes from the show is Michael showing kindness amd encouragement toward
+  - ... il faut faire comme la Chine, s'ils d\xe9cident de mettre 100% sur les vins nous allons mettre 1
+- **AVGO**  10 post(s)
+  - OpenAI has locked in 10 gigawatts of AI computing capacity, a milestone it once aimed to reach in 20
+  - Broadcom (AVGO) Expands Spring Security With Largest Open-Source Update in 23-Year History
+
+_All entries are PENDING_REVIEW — coordinator must approve before any action._
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T04:44:34.794844-04:00 -->
+## Overnight Research Cycle
+Generated: 2026-06-15T04:44:34.794258-04:00
+
+### Bluesky Mentions
+- **AAPL**  10 post(s)
+  - Elon Musk Gets Shout Out From Strategy's Michael Saylor For 'Historic' SpaceX IPO: '25% Of The Mag8 
+  - \U0001f525 Top 10 APPS Leadership Stocks! LIF (+144.9%), AAPL (+88.5%), NFLX (+71.4%) leading the ch
+- **CSGP**  10 post(s)
+  - youtube.com/watch?v=cSGp...
+
+Such a great song\u2026
+  - "Google\u2019s $GOOG Home Listings Will Now Be Widely Available" (Barron's)
+
+"Rolling out home listi
+- **MSFT**  10 post(s)
+  - Xbox staff are bracing for job cuts. Microsoft $MSFT plans significant layoffs in its gaming divisio
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+- **NVDA**  10 post(s)
+  - Supply chain depth matters \u2014 precision current sensing is critical for GPU power delivery. NVDA
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+- **GOOGL**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Alphabet (GOOGL) Places An Order With Intel To Manufacture More Than Three Million Tensor
+- **AMZN**  10 post(s)
+  - New listing on \U0001f449Coinstore
+Coin: #AMZN 
+Pairs:
+#AMZNUSDT quote:#USDT 
+#newcoinlisting #crypt
+  - \u3072\u3055\u3073\u3055\u306bamzn\u4f7f\u3063\u305f\u3089\u6642\u9593\u6307\u5b9a\u3067\u304d\u306a
+- **META**  10 post(s)
+  - A year after Meta tapped Alexandr Wang to build a new AI model, Zuckerberg has to sell it
+
+https://w
+  - Boycott 
+META
+FACEBOOK 
+INSTAGRAM 
+THREADS
+- **TSLA**  9 post(s)
+  - A major Reuters investigation published today reported that Tesla submitted safety statistics to Eur
+  - Elon Musk Rejects Claims Government Support Built TSLA And SPCX \u2014 Says Trump\u2019s EV Credit C
+- **JPM**  10 post(s)
+  - Keel ja Kirjandus: K\xe4rri Toomeos-Orglaan rahvam\xe4lestuste kogumisest Setomaal, Hegely Klaus 190
+  - JPMorgan Chase & Co. (JPM) CEO Marianne Lake Expects 2026 Loan Growth To Exceed The Industry Average
+- **GS**  10 post(s)
+  - \u30b9\u30a6\u30a7\u30fc\u30c7\u30f3\u521d\u6226\u52dd\u5229\u304a\u3081\u3067\u3068\u3046\uff01\u26
+  - \u4eca\u56deGS\u306f\u4e0a\u4f4d2\u56fd\u306b\u52a0\u3048\u30663\u4f4d\u306e\u56fd\u306e\u4e2d\u3067
+- **BAC**  10 post(s)
+  - 
+Bluesky's Top 10 Trending Words (past 10min):
+\U0001f4a8x1* - iran \U0001f513
+\U0001f4a8x1* - ukrai
+  - JustWallpapers x HomiesHouse \xb7 2560x1600 \xb7 #bacmono #racecars #studio #whitecars #simplebackgr
+- **XLF**  10 post(s)
+  - HELOC rates stay steady, yet the upcoming Fed meeting sparks worries of higher rates. Bank stocks an
+  - Le nuove quotazioni HELOC rimangono stabili, ma l'avvicinarsi della riunione della Fed fa temere un 
+- **XOM**  10 post(s)
+  - "T\xf4i l\xean S\xe0i G\xf2n n\u0103m 24 tu\u1ed5i. Thu\xea ph\xf2ng 5 tri\u1ec7u m\u1ed9t th\xe1ng 
+  - vwr banana fish xom papai ele nunca assistiu
+- **CVX**  9 post(s)
+  - Back to the CVX grind!
+twitch.tv/maxylobes
+  - Breaking news | Jun 14, 2026 | 20:00 ET
+
+CVX (CHEVRON CORP)
+Oil Executives Sound Alarm on Dwindling 
+- **XLE**  10 post(s)
+  - Energy Refuses to Quit: XLE Up 29% YTD as Oil Stocks Wake Up \u2014 Yahoo Finance
+
+https://finance.y
+  - this one's for all them bible thumping white christian nationalist at the party!
+
+Happy Pride Kittie
+- **UNH**  10 post(s)
+  - \U0001f4c8 Top 10 HEALTH Sector Leaders:
+
+\U0001f50d https://www.insiderdashboard.com/sector/health
+
+  - "Fugo isn't here. Where is he?" Volpe asked. He'd torn the roof off the car, and was looking down at
+- **LLY**  10 post(s)
+  - Amazing. First class stuff all around. But you expect this when all your information is Recto-lly so
+  - \u201cREA~LLY STRONG\u201d IS KILLING ME
+- **XLV**  10 post(s)
+  - Now playing on \u2764\ufe0f\U0001f49b\U0001f49a Joint Radio Reggae:
+\U0001f3b5 007FM by Ruffneck Smi
+  - XLV aniversario de la AC Santa Mar\xeda de Tor\xe1s, en A Laracha
+- **AMD**  10 post(s)
+  - One of the most prevailing scenes from the show is Michael showing kindness amd encouragement toward
+  - ... il faut faire comme la Chine, s'ils d\xe9cident de mettre 100% sur les vins nous allons mettre 1
+- **AVGO**  10 post(s)
+  - OpenAI has locked in 10 gigawatts of AI computing capacity, a milestone it once aimed to reach in 20
+  - Broadcom (AVGO) Expands Spring Security With Largest Open-Source Update in 23-Year History
+
+_All entries are PENDING_REVIEW — coordinator must approve before any action._
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T05:30:18.529807-04:00 -->
+## Overnight Research Cycle
+Generated: 2026-06-15T05:30:18.529141-04:00
+
+### Bluesky Mentions
+- **AAPL**  10 post(s)
+  - Elon Musk Gets Shout Out From Strategy's Michael Saylor For 'Historic' SpaceX IPO: '25% Of The Mag8 
+  - \U0001f525 Top 10 APPS Leadership Stocks! LIF (+144.9%), AAPL (+88.5%), NFLX (+71.4%) leading the ch
+- **CSGP**  10 post(s)
+  - youtube.com/watch?v=cSGp...
+
+Such a great song\u2026
+  - "Google\u2019s $GOOG Home Listings Will Now Be Widely Available" (Barron's)
+
+"Rolling out home listi
+- **MSFT**  10 post(s)
+  - Xbox staff are bracing for job cuts. Microsoft $MSFT plans significant layoffs in its gaming divisio
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+- **NVDA**  10 post(s)
+  - Supply chain depth matters \u2014 precision current sensing is critical for GPU power delivery. NVDA
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+- **GOOGL**  10 post(s)
+  - www.investorsunderground.com/watchlist-fo...
+
+$SPY $QQQ
+
+$SPCX $SPAL $SNK
+$TSLA $RKLB $ASTS $LUNR
+
+$
+  - \U0001f6a8 Alphabet (GOOGL) Places An Order With Intel To Manufacture More Than Three Million Tensor
+- **AMZN**  10 post(s)
+  - New listing on \U0001f449Coinstore
+Coin: #AMZN 
+Pairs:
+#AMZNUSDT quote:#USDT 
+#newcoinlisting #crypt
+  - \u3072\u3055\u3073\u3055\u306bamzn\u4f7f\u3063\u305f\u3089\u6642\u9593\u6307\u5b9a\u3067\u304d\u306a
+- **META**  10 post(s)
+  - A year after Meta tapped Alexandr Wang to build a new AI model, Zuckerberg has to sell it
+
+https://w
+  - Boycott 
+META
+FACEBOOK 
+INSTAGRAM 
+THREADS
+- **TSLA**  9 post(s)
+  - A major Reuters investigation published today reported that Tesla submitted safety statistics to Eur
+  - Elon Musk Rejects Claims Government Support Built TSLA And SPCX \u2014 Says Trump\u2019s EV Credit C
+- **JPM**  10 post(s)
+  - Keel ja Kirjandus: K\xe4rri Toomeos-Orglaan rahvam\xe4lestuste kogumisest Setomaal, Hegely Klaus 190
+  - JPMorgan Chase & Co. (JPM) CEO Marianne Lake Expects 2026 Loan Growth To Exceed The Industry Average
+- **GS**  10 post(s)
+  - \u30b9\u30a6\u30a7\u30fc\u30c7\u30f3\u521d\u6226\u52dd\u5229\u304a\u3081\u3067\u3068\u3046\uff01\u26
+  - \u4eca\u56deGS\u306f\u4e0a\u4f4d2\u56fd\u306b\u52a0\u3048\u30663\u4f4d\u306e\u56fd\u306e\u4e2d\u3067
+- **BAC**  10 post(s)
+  - 
+Bluesky's Top 10 Trending Words (past 10min):
+\U0001f4a8x1* - iran \U0001f513
+\U0001f4a8x1* - ukrai
+  - Enhance Your Website\u2019s Rankings with SEO Rocket Backlinks from Asia Virtual Solutions Enhance Y
+- **XLF**  10 post(s)
+  - HELOC rates stay steady, yet the upcoming Fed meeting sparks worries of higher rates. Bank stocks an
+  - Le nuove quotazioni HELOC rimangono stabili, ma l'avvicinarsi della riunione della Fed fa temere un 
+- **XOM**  10 post(s)
+  - "T\xf4i l\xean S\xe0i G\xf2n n\u0103m 24 tu\u1ed5i. Thu\xea ph\xf2ng 5 tri\u1ec7u m\u1ed9t th\xe1ng 
+  - vwr banana fish xom papai ele nunca assistiu
+- **CVX**  9 post(s)
+  - Back to the CVX grind!
+twitch.tv/maxylobes
+  - Breaking news | Jun 14, 2026 | 20:00 ET
+
+CVX (CHEVRON CORP)
+Oil Executives Sound Alarm on Dwindling 
+- **XLE**  10 post(s)
+  - howdy xle \u263a\ufe0f
+  - Energy Refuses to Quit: XLE Up 29% YTD as Oil Stocks Wake Up \u2014 Yahoo Finance
+
+https://finance.y
+- **UNH**  10 post(s)
+  - \U0001f4c8 Top 10 HEALTH Sector Leaders:
+
+\U0001f50d https://www.insiderdashboard.com/sector/health
+
+  - "Fugo isn't here. Where is he?" Volpe asked. He'd torn the roof off the car, and was looking down at
+- **LLY**  10 post(s)
+  - Amazing. First class stuff all around. But you expect this when all your information is Recto-lly so
+  - \u201cREA~LLY STRONG\u201d IS KILLING ME
+- **XLV**  10 post(s)
+  - POR FIN !!
+ESTA SEMANA ... #JornadasAES !!
+
+17 al 19 de junio de 2026: #Sevilla @unisevilla
+
+XLV edi
+  - Now playing on \u2764\ufe0f\U0001f49b\U0001f49a Joint Radio Reggae:
+\U0001f3b5 007FM by Ruffneck Smi
+- **AMD**  10 post(s)
+  - AMD \u0448\u043a\u043e\u0434\u0430 \u043a\u0430\u043d\u0454\u0447\u043d\u043e, \u0449\u043e \u0446\u
+  - Linus #Torvalds hat #Linux 7.1 freigegeben. Das #Update f\xfcr den #Kernel bringt einen verbesserten
+- **AVGO**  10 post(s)
+  - OpenAI has locked in 10 gigawatts of AI computing capacity, a milestone it once aimed to reach in 20
+  - Broadcom (AVGO) Expands Spring Security With Largest Open-Source Update in 23-Year History
+
+_All entries are PENDING_REVIEW — coordinator must approve before any action._
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T06:15:05.494568-04:00 -->
+## Overnight Research Cycle
+Generated: 2026-06-15T06:15:05.494054-04:00
+
+### Bluesky Mentions
+- **AAPL**  10 post(s)
+  - Elon Musk Gets Shout Out From Strategy's Michael Saylor For 'Historic' SpaceX IPO: '25% Of The Mag8 
+  - \U0001f525 Top 10 APPS Leadership Stocks! LIF (+144.9%), AAPL (+88.5%), NFLX (+71.4%) leading the ch
+- **CSGP**  10 post(s)
+  - youtube.com/watch?v=cSGp...
+
+Such a great song\u2026
+  - "Google\u2019s $GOOG Home Listings Will Now Be Widely Available" (Barron's)
+
+"Rolling out home listi
+- **MSFT**  10 post(s)
+  - Crypto Fan (https://urlz.fr/vaKy) 15/06. (https://blockonomi.com/microsoft-msft-stock-drops-17-as-cm
+  - Xbox staff are bracing for job cuts. Microsoft $MSFT plans significant layoffs in its gaming divisio
+- **NVDA**  10 post(s)
+  - A veces usar nano es un infierno, NVDA empieza a leer cosas raras. \xbfSoluci\xf3n? nano -0 archivo
+
+  - Supply chain depth matters \u2014 precision current sensing is critical for GPU power delivery. NVDA
+- **GOOGL**  10 post(s)
+  - dans mon cas je fais les recherches directement dans la barre d'adresse avec le !bang appropri\xe9 e
+  - Google testet neue Anzeigenformate in der KI-Suche. Gemini soll Werbung erkl\xe4ren, empfehlen und d
+- **AMZN**  10 post(s)
+  - New listing on \U0001f449Coinstore
+Coin: #AMZN 
+Pairs:
+#AMZNUSDT quote:#USDT 
+#newcoinlisting #crypt
+  - \u3072\u3055\u3073\u3055\u306bamzn\u4f7f\u3063\u305f\u3089\u6642\u9593\u6307\u5b9a\u3067\u304d\u306a
+- **META**  10 post(s)
+  - VTuber Agency New Meta Debuts Otobana Yuuri on June 23
+
+VTuber agency New Meta debuts Otobana Yuuri,
+  - \u662f\u8aaa\u8b1b\u5230\u7fd2\u5e1d\u751f\u65e5\u5927\u79ae\u5305\uff0c\u6211\u5c31\u56de\u60f3\u8d
+- **TSLA**  9 post(s)
+  - A major Reuters investigation published today reported that Tesla submitted safety statistics to Eur
+  - Elon Musk Rejects Claims Government Support Built TSLA And SPCX \u2014 Says Trump\u2019s EV Credit C
+- **JPM**  10 post(s)
+  - \u30ec\u30fc\u30c6\u30a3\u30f3\u30b0\u5909\u66f4\u60c5\u5831 \u2460(06/15)
+
+\u3010JPM\u3011
+\uff34\u
+  - Keel ja Kirjandus: K\xe4rri Toomeos-Orglaan rahvam\xe4lestuste kogumisest Setomaal, Hegely Klaus 190
+- **GS**  10 post(s)
+  - Der einzige Unterschied zwischen GS und BGE w\xe4re der Antragstellungswegfall und der damit verbund
+  - My son asked, \u201cCan you make a living being a really good guy and writing well?\u201d And I answ
+- **BAC**  10 post(s)
+  - 
+Bluesky's Top 10 Trending Words (past 10min):
+\U0001f4a8x1* - iran \U0001f513
+\U0001f4a8x1* - ukrai
+  - Enhance Your Website\u2019s Rankings with SEO Rocket Backlinks from Asia Virtual Solutions Enhance Y
+- **XLF**  10 post(s)
+  - HELOC rates stay steady, yet the upcoming Fed meeting sparks worries of higher rates. Bank stocks an
+  - Le nuove quotazioni HELOC rimangono stabili, ma l'avvicinarsi della riunione della Fed fa temere un 
+- **XOM**  10 post(s)
+  - "T\xf4i l\xean S\xe0i G\xf2n n\u0103m 24 tu\u1ed5i. Thu\xea ph\xf2ng 5 tri\u1ec7u m\u1ed9t th\xe1ng 
+  - vwr banana fish xom papai ele nunca assistiu
+- **CVX**  9 post(s)
+  - Back to the CVX grind!
+twitch.tv/maxylobes
+  - Breaking news | Jun 14, 2026 | 20:00 ET
+
+CVX (CHEVRON CORP)
+Oil Executives Sound Alarm on Dwindling 
+- **XLE**  10 post(s)
+  - howdy xle \u263a\ufe0f
+  - Energy Refuses to Quit: XLE Up 29% YTD as Oil Stocks Wake Up \u2014 Yahoo Finance
+
+https://finance.y
+- **UNH**  10 post(s)
+  - \U0001f4c8 Top 10 HEALTH Sector Leaders:
+
+\U0001f50d https://www.insiderdashboard.com/sector/health
+
+  - "Fugo isn't here. Where is he?" Volpe asked. He'd torn the roof off the car, and was looking down at
+- **LLY**  10 post(s)
+  - Amazing. First class stuff all around. But you expect this when all your information is Recto-lly so
+  - \u201cREA~LLY STRONG\u201d IS KILLING ME
+- **XLV**  10 post(s)
+  - POR FIN !!
+ESTA SEMANA ... #JornadasAES !!
+
+17 al 19 de junio de 2026: #Sevilla @unisevilla
+
+XLV edi
+  - Now playing on \u2764\ufe0f\U0001f49b\U0001f49a Joint Radio Reggae:
+\U0001f3b5 007FM by Ruffneck Smi
+- **AMD**  10 post(s)
+  - AMD \u0448\u043a\u043e\u0434\u0430 \u043a\u0430\u043d\u0454\u0447\u043d\u043e, \u0449\u043e \u0446\u
+  - Linus #Torvalds hat #Linux 7.1 freigegeben. Das #Update f\xfcr den #Kernel bringt einen verbesserten
+- **AVGO**  10 post(s)
+  - OpenAI has locked in 10 gigawatts of AI computing capacity, a milestone it once aimed to reach in 20
+  - Broadcom (AVGO) Expands Spring Security With Largest Open-Source Update in 23-Year History
+
+_All entries are PENDING_REVIEW — coordinator must approve before any action._
+
+---
+<!-- STRATEGY_RESEARCH | 2026-06-15 overnight Sharpe mission cycle 6 (Opus 4.8) -->
+## Overnight Strategy Research — Portfolio Sharpe metric (P1) + Pairs (P4)
+
+### P1 — Proper portfolio equity-curve Sharpe implemented (backtester.py)
+Added `portfolio_curve_metrics(daily_equity, since, until)` (TDD, tests/test_portfolio_sharpe.py, 6/6 green)
+and wired a TRUE daily mark-to-market capture into `_simulate_one`:
+- `daily_equity` = realized cash + unrealized open-position P&L, marked at each day's close (whole account).
+- `swing_value` = SWING-sleeve realized+unrealized $ value (exact, uses real fills/partials).
+Sleeve Sharpe = daily change in swing_value / prior total equity (Sharpe is scale-invariant to base).
+
+**Re-ran C1 vs prod on the new metric (OOS 2014-2026), _wf_portfolio.py:**
+| Config | trade-lvl | SWING-sleeve | full-account | acct CAGR | n |
+|--------|-----------|--------------|--------------|-----------|---|
+| A0 baseline (volF=T)              | 0.64 | 0.67 | 0.72 | 10.3% | 164 |
+| TRUE prod (volF=T staged+atr+sz)  | 0.66 | 0.58 | 0.43 |  5.9% | 373 |
+| C1 (noVF + staged only)           | 2.13 | **2.38** | **0.29** | 2.0% | 154 |
+
+**Findings (correct two prior-session claims):**
+1. The official metric is NOT "~2x biased low." Proper SWING-sleeve portfolio Sharpe (2.38) ~= trade-level
+   (2.13). The candidate's per-year-avg ~4.4 / portfolio ~4.37 estimate was an ARTIFACT of within-year
+   averaging (short series have fewer zero-gap stretches). C1 is a genuinely strong SWING sleeve
+   (2.38 vs 0.67 baseline) — confirmed on a real equity curve, not just exit-day-sum.
+2. On the HONEST full-account curve, C1 does NOT clear 3.0 — it is 0.29, WORSE than baseline (0.72), and
+   account CAGR collapses 10.3% -> 2.0%. The account is HOLD/MOON-dominated; C1's SWING-sleeve optimization
+   does not lift account-level return (shared-capital interaction). => The real lever for ACCOUNT Sharpe is
+   the HOLD/MOON layers, not SWING. C1 remains the best SWING *sleeve* config; deploy decision unchanged but
+   the "clears 3.0 under correct metric" narrative is RETRACTED.
+3. Decision metric going forward: SWING-sleeve portfolio Sharpe (isolates the strategy, matches the candidate's
+   intent, validated against trade-level). Account Sharpe tracked as the honest blended-system number.
+
+### P4 — Cointegration pairs (MOONSHOT), _p4_pairs.py — REJECTED
+Manual Engle-Granger (no statsmodels): OLS hedge ratio + Dickey-Fuller t on IS spread; top-5 by stationarity,
+z-score MR backtest OOS (enter |z|>2, exit |z|<0.5), beta fixed from IS (no lookahead).
+Top "cointegrated" pairs (JPM/NOC, VLO/AXON, JPM/LHX...) have strong IS DF-t (<-4.4) but are spurious:
+**OOS top-5 equal-weight portfolio Sharpe = -0.07 (negative), MDD -23.3%, corr to SPY +0.28.**
+No OOS mean-reversion edge — confirms prior research ("pairs edge thin, not factor-alpha"). Not pursued.
+
+---
+<!-- STRATEGY_RESEARCH | 2026-06-15 overnight Sharpe mission cycle 7 (Opus 4.8) -->
+## Overnight Strategy Research — P2 forex, P3 frequency, P5 VIX-sizing, + account optimization
+
+All judged on the CORRECTED metrics from cycle 6 (SWING-sleeve & full-account portfolio Sharpe).
+Source: _wf_overnight.py (P2/P3/P5) and _wf_final.py (account stack). C1 baseline reproduced
+exactly (2.13/2.38/0.29) => P2/P5 sim edits are regression-clean. All new flags default-off.
+
+### P2 — Forex sleeve OWN regime gate (N-037) — POSITIVE on account metric
+New opt-in `forex_own_regime` flag: forex gates on its OWN EMA/MACD/ADX trend (not SPY is_bull/is_bear),
+and a separate forex entry pass runs every day regardless of spy_bull (cap FOREX_SWING_MAX=2). Plus
+`fx_tp_scale` to shrink the 6/12% TP for FX. **Unblocks forex: 0 -> 10-12 OOS trades.**
+On C1: sleeve Sharpe 2.38 -> 1.4-1.8 (forex dilutes the ultra-selective equity sleeve) BUT
+full-account Sharpe 0.29 -> 0.54 and account MDD -35.5% -> -22.1%. Real diversification.
+
+### P3 — Frequency levers — NEGATIVE (confirms cycle-5)
+SWING_MAX 4/5: identical, sleeve 1.79 < 2.38, account 0.28 ~ baseline. Raising concurrency reduces
+trades (capital tie-up breaks staged recycling). MIN_SCORE 7.0/6.5: sleeve 1.66 (worse) but account
+0.66 (better). No second-tier benefit on the sleeve; 3-slot / 7.5-score cap remains best for the sleeve.
+
+### P5 — Regime-adaptive VIX-proxy sizing (N-038) — POSITIVE on account metric
+New opt-in `vol_target_sizing`: scale SWING base lot by clip(target_vol / SPY_rvol, lo, hi). On C1
+[0.5,1.5]: sleeve 2.38 -> 1.63 but account Sharpe 0.29 -> 0.68 (best single-lever account result).
+[0.5,2.0] worse. Lower vol -> bigger lot lifts account risk-adjusted return + cuts MDD.
+
+### FINAL — account-Sharpe optimization (_wf_final.py), OOS 2014-2026
+| Config                         | Sleeve | ACCOUNT | Acct MDD | WR    | n   | fx |
+|--------------------------------|--------|---------|----------|-------|-----|----|
+| A0 + FX + vol-target           | 0.93   | **0.82**| -35.7%   | 81.3% | 123 | 12 |
+| A0 staged + FX + vol-target    | 0.95   | 0.80    | -29.5%   | 80.2% | 86  | 11 |
+| A0 baseline (volF=T)           | 0.67   | 0.72    | -29.1%   | 75.6% | 164 |  2 |
+| A0 + vol-target sizing         | 1.02   | 0.64    | -21.8%   | 70.3% | 64  |  1 |
+| A0 + FX own-regime             | 1.15   | 0.52    | -41.4%   | 79.5% | 88  |  4 |
+| C1 + FX + vol-target           | 1.42   | 0.49    | -31.6%   | 70.6% | 68  |  4 |
+
+**Headline conclusions:**
+1. The "OOS Sharpe >= 3.0" mission target is UNREACHABLE on the correct portfolio (account) metric —
+   it was anchored to a phantom baseline. The honest account-Sharpe ceiling found is ~0.82.
+2. Best ACCOUNT-Sharpe stack = baseline entries (vol_filter=True, winners RUN — no staged exits) +
+   forex own-regime + VIX-proxy sizing = 0.82, vs C1's 0.29. The "A0 staged+FX+vol-target" variant
+   = 0.80 account Sharpe with -29.5% MDD / 80% WR (best risk balance).
+3. **C1 (the config "deploying now") is the WORST account config tested (0.29) and collapses CAGR
+   10.3% -> 2.0%.** Its 2.38 sleeve Sharpe is variance-minimization (staged exits cap winners), which is
+   exactly wrong for a COMPOUNDING system. => C1 deploy decision should be revisited (see coordinator flag).
+4. The account Sharpe is HOLD/MOON-dominated (they set the ~0.7 floor, constant across all SWING configs).
+   The biggest remaining lever for account Sharpe is the HOLD/MOON layers — next cycle's target.
+
+Code committed (cycle 6+7): backtester.py (portfolio_curve_metrics + daily_equity/swing_value capture +
+opt-in forex_own_regime / vol_target_sizing / fx_tp_scale flags, all default-off), tests/test_portfolio_sharpe.py,
+_wf_portfolio.py / _wf_overnight.py / _wf_final.py / _p4_pairs.py. No config.py or live-order-path changes.
