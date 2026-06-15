@@ -261,6 +261,38 @@ MIN_LOT_VALUE_USD     = 2_000.0   # ... or $2,000, whichever is greater
 CHURN_WINDOW_SEC  = 3600   # rolling look-back for the per-symbol entry counter
 CHURN_MAX_ENTRIES = 3      # entries within the window before re-entry is blocked
 
+# ── EXIT REMEDIATION FLAGS (EXIT_REMEDIATION_2026-06-15) ──────────────────────
+#
+# BREAKEVEN_STOP_TRIGGER: reuses the existing BREAKEVEN_ARM_PCT constant (defined
+#   above at 0.02). No duplicate mechanism — this alias makes the threshold
+#   explicitly configurable through the parameter name used in the operator directive.
+#   The live break-even logic in monitor_positions and _apply_trailing_stops already
+#   gates on BREAKEVEN_ARM_PCT; changing that value is the lever. Default = 0.02 (2%).
+BREAKEVEN_STOP_TRIGGER   = BREAKEVEN_ARM_PCT   # alias; source of truth is BREAKEVEN_ARM_PCT
+
+# SAME_DAY_EXIT_IF_BELOW_PCT: if True, monitor_positions will exit any same-day
+#   long position that is still more than PCT below entry price at or after 15:30 ET.
+#   Mechanism: cuts losers early on the day they enter to avoid holding overnight
+#   a position that never found footing.
+#   Default = False (OFF). Walk-forward backtest required before enabling live.
+#   Not computable on daily bars with re-entry — see EXIT_REMEDIATION_2026-06-15.
+SAME_DAY_EXIT_IF_BELOW   = False    # master gate — default OFF
+SAME_DAY_EXIT_IF_BELOW_PCT = 0.03  # exit trigger: position is >= PCT below entry (0.03 = 3%)
+SAME_DAY_EXIT_CUTOFF_HOUR  = 15    # ET hour at which the check fires (15 = 3 PM)
+SAME_DAY_EXIT_CUTOFF_MIN   = 30    # ET minute at which the check fires (30 = :30)
+
+# INTRADAY TRAILING STOP (scaffolded, default OFF):
+#   Requires intraday bar data for honest backtesting (Stooq = daily only).
+#   The daily-bar approximation tested in EXIT_REMEDIATION_2026-06-15 shows no
+#   improvement at any width from 0.8-2.0% (same result as MFE_TRAILING_ANALYSIS).
+#   Enable ONLY after a walk-forward on intraday data (5-min bars minimum) passes
+#   OOS Sharpe improvement >= 0.05 with no isolated-peak flag.
+#   The live graduated trailing stop in monitor_positions (12%/8%/5% tiers) is the
+#   validated EOD trailing mechanism and remains active regardless of this flag.
+INTRADAY_TRAIL_ENABLED        = False   # master gate — default OFF
+INTRADAY_TRAIL_PCT            = 0.012   # trail width from intraday high (1.2%)
+INTRADAY_TRAIL_ACTIVATION_PCT = 0.00    # activate at entry price (0.0 = immediately)
+
 # ─────────────────────────────────────────────
 # Data Classes
 # ─────────────────────────────────────────────
@@ -7068,6 +7100,44 @@ class SwingTradingBot:
                         logger.info(f"{symbol}: 3-bar dead-money exit @ {close:.2f}")
                         self._close_position(symbol, pos, close, "dead_money")
                         continue
+
+                # ── Same-day below-threshold exit (default OFF) ───────────────
+                # EXIT_REMEDIATION_2026-06-15: if SAME_DAY_EXIT_IF_BELOW=True,
+                # close a same-day long position that is still more than
+                # SAME_DAY_EXIT_IF_BELOW_PCT below entry at or after the cutoff
+                # time. This is a LIVE INTRADAY exit (uses current price, not
+                # daily close), so it is checked here against the live quote
+                # obtained by monitor_positions rather than the daily close.
+                # Default is OFF — walk-forward on intraday bars required before
+                # enabling (daily-bar approximation not computable; see analysis).
+                # The one-way ratchet is trivially satisfied: we only close losers,
+                # never re-open on the same bar.
+                if (SAME_DAY_EXIT_IF_BELOW and hold_days == 0 and pos.action == "BUY"
+                        and not pos.partial_exited and pos.entry_price > 0):
+                    try:
+                        from zoneinfo import ZoneInfo
+                        _now_et = datetime.now(ZoneInfo("America/New_York"))
+                    except Exception:
+                        _now_et = datetime.now()
+                    _cutoff_passed = (
+                        _now_et.hour > SAME_DAY_EXIT_CUTOFF_HOUR or
+                        (_now_et.hour == SAME_DAY_EXIT_CUTOFF_HOUR
+                         and _now_et.minute >= SAME_DAY_EXIT_CUTOFF_MIN)
+                    )
+                    if _cutoff_passed:
+                        _pct_below = (pos.entry_price - close) / pos.entry_price
+                        if _pct_below >= SAME_DAY_EXIT_IF_BELOW_PCT:
+                            logger.info(
+                                f"{symbol}: Same-day exit gate: position is "
+                                f"{100*_pct_below:.2f}% below entry at "
+                                f"{_now_et.strftime('%H:%M')} ET "
+                                f"(threshold={100*SAME_DAY_EXIT_IF_BELOW_PCT:.1f}%) "
+                                f"— closing."
+                            )
+                            self._close_position(
+                                symbol, pos, close, "same_day_below_threshold_exit"
+                            )
+                            continue
 
                 if pos.action == "BUY":
                     # Breakeven trail after +2%

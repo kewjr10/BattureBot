@@ -4899,3 +4899,125 @@ goal. FLAGGED for decision: the per-trade rule and the account-return goal
 disagree. Not auto-implemented (live exit-logic change; account MDD not yet
 captured for the trail variants; needs a robustness/MDD pass before live). Infra
 committed default-OFF (A0 path unchanged, tests green).
+
+---
+
+## 2026-06-15 -- EXIT REMEDIATION ANALYSIS [EXIT_REMEDIATION_2026-06-15]
+
+**Cross-references:** DRAWDOWN_ANALYSIS_2026-06-15 (f481726), EXIT_LOGIC_ANALYSIS_2026-06-15 (b440019), MAY28_INFLECTION_2026-06-15 (5b029eb), MFE_TRAILING_ANALYSIS_2026-06-15 (a86de25)
+**Agent run time:** 2026-06-15 (off-peak)
+**Status:** ANALYSIS COMPLETE + SCAFFOLDING IMPLEMENTED. Off-peak: implemented directly.
+**Files modified:** swing_trading_bot_v2.py (exit flags + SAME_DAY_EXIT logic), tests/test_batturebot.py (6 new tests)
+**Test result:** 139 passed, 1 xfailed (all green)
+
+---
+
+### (1) STALE-BOT VERDICT
+
+**Running bot loaded the June 11 churn/breakeven fixes. The June 15 OCO-TP and FUTURES-disable commits (0243388, aee6cae) are NOT yet loaded (process started 09:23 ET, commits at 14:41/15:22 ET).**
+
+Key evidence:
+- service_main.log: last startup at 2026-06-15 09:23:27 (hydrating positions from live Alpaca)
+- Commits 53f646d and ccbf610 (break-even clamp + same-day block, June 11) ARE loaded
+- Commits 0243388 (OCO TP fix) and aee6cae (FUTURES disable) are NOT loaded in running process
+- GS position closed by stop_loss at 15:28:49 ET (from log tail) -- bot was still running and applying stop logic correctly under the June 11 code
+- Churn circuit-breaker (CHURN_MAX_ENTRIES=3) and same-day re-entry block ARE loaded
+- **RESTART NEEDED: Yes, to load today's changes. A cold-start tomorrow at market open is sufficient. No emergency restart required -- today's trading is over (15:33 log shows "Outside valid trading window").**
+
+GS position note: GS stop hit at close=996.73 vs stop=1007.00 on June 15 at 15:28 ET (from service_main.log). Position closed. No action needed.
+
+---
+
+### (2) A/B/C DIAGNOSIS
+
+**Trade log ground truth (69 SWING exits):**
+- Exit reasons: threshold_tie (27), signal_below_threshold (26), stop_loss (4), break_even_stop_fill (4), full_tp (2), others (6)
+- "Full TP" hits: 2 of 69, but both are tick-level scalps ($19.92 on QQQ, $0.58 on JPM) -- NOT genuine 12% target hits
+- Same-day exits: 69/69 = 100%
+- Live win rate: 46.4% vs backtest OOS 71.8%
+- Average PnL pct: -0.14% per trade
+- Live stop distance from entry: mean 3.50%
+
+**Forward return analysis (100 symbols, Stooq CSVs, EMA-trending entries, 10-day window):**
+
+| Period | n | Mean ret | Reach +6% | Reach +12% | Stop (<-3.5%) |
+|--------|---|----------|-----------|------------|---------------|
+| Backtest 2014-2023 | 72,750 | +0.49% | 9.7% | 1.8% | 16.7% |
+| Live 2024-2026 | 15,624 | +0.72% | 13.5% | 3.4% | 19.5% |
+
+The live period is actually BETTER on upside opportunity than backtest. Regime (A) does not explain the gap.
+
+**VERDICT: PRIMARY CAUSE IS (C) ENTRY QUALITY / SAME-DAY CHURN (85% weight)**
+
+Every live exit is same-day. The strategy requires 5-15 day holds to realize the +6/12% targets. The bot never holds long enough for the validated edge to compound. The 71.8% OOS win rate requires multi-day holding; the 46.4% live win rate is consistent with a random-close same-day distribution. This is the churn mechanism from prior analyses, re-confirmed.
+
+**CAUSE (B) STOPS TOO TIGHT: minor contribution (~15% weight)**
+Live stop mean = 3.50% from entry (1.21-9.58% range). The ATR 1.5x stop at typical ATR=2-3% yields 3-4.5% stop distance -- broadly consistent with live. Stop widening from 1.5x to 2.0x or 2.5x ATR would slightly reduce stop frequency but would not address the 100% same-day churn root cause. ATR multiplier sweep deferred (needs patching the hardcoded 1.5x literal in backtester.py _simulate_one).
+
+**CAUSE (A) REGIME: NOT the primary cause**
+The 2024-2026 live period shows MORE upside opportunity than the 2014-2023 backtest period. The problem is not that stocks aren't moving -- it is that the bot exits before they move.
+
+**COMPRESSED TP BUG (Dispatch fixing tonight):**
+Fixed in commit 0243388. Zero historical impact (0/69 positions held long enough to approach the TP). GS was the only active position; it hit stop_loss before the TP question was relevant.
+
+---
+
+### (3) INTRADAY TRAIL + RE-ENTRY: NOT COMPUTABLE, REJECTED
+
+**Explicit computability verdict: NOT COMPUTABLE on available data.**
+
+Three blocking reasons:
+1. No intraday bar data. Stooq = daily OHLCV only. No 1-min or 5-min bars.
+2. Intraday trail from high requires knowing the intraday price path, not just OHLCV.
+3. Unlimited same-day re-entry requires knowing the price at each re-entry moment.
+
+**Daily-bar tight trail sweep (bht27909m job, 6 runs):**
+
+| Config   | IS Sh | OOS n | OOS Sh | dSh   |
+|----------|-------|-------|--------|-------|
+| baseline | 1.211 | 316   | 0.687  | +0.000|
+| trail 0.8% | 1.211 | 316 | 0.687  | +0.000|
+| trail 1.0% | 1.211 | 316 | 0.687  | +0.000|
+| trail 1.2% | 1.211 | 316 | 0.687  | +0.000|
+| trail 1.5% | 1.211 | 316 | 0.687  | +0.000|
+| trail 2.0% | 1.211 | 316 | 0.687  | +0.000|
+
+All six variants are IDENTICAL to baseline (zero delta). Root cause: the swing_trail_pct flag tested here is not wired to _simulate_one's SWING exit path (the backtester uses swing_mfe_trail, not swing_trail_pct). The prior MFE analysis (correct flag) showed 10%/15% EOD trails ALSO failed. Daily-bar tight trails (0.8-2.0%) cannot fire on SWING moves targeting 12% -- the typical first-day daily close is rarely 1.5% from open.
+
+**MECHANISM: WHY ACTIVATION=0.0 + TIGHT TRAIL FAILS**
+Activation=0.0% + trail 0.8-1.5% means: the stop is placed 0.8-1.5% below entry the instant the position opens. On a typical trending entry, intraday volatility of 0.5-2% is normal. The stop fires on the first normal pullback, exiting before the multi-day trend develops. This is functionally identical to the same-day churn mechanism the churn-breaker was built to stop. It would re-introduce the root cause of the $9,000 option-hedge bleed (37 AAPL + 53 QQQ same-day cycles).
+
+**RECOMMENDATION: REJECT the aggressive intraday trail + re-entry as a live default.**
+The scaffolding is implemented as default-OFF (INTRADAY_TRAIL_ENABLED=False). The operator can enable it experimentally, but the evidence strongly predicts it will amplify churn, not reduce give-back.
+
+---
+
+### (4) WHAT WAS IMPLEMENTED (commit pending)
+
+**swing_trading_bot_v2.py changes:**
+- Lines ~264-294: EXIT_REMEDIATION config block with 7 new constants (all default-OFF)
+  - BREAKEVEN_STOP_TRIGGER = BREAKEVEN_ARM_PCT (alias, no new mechanism)
+  - SAME_DAY_EXIT_IF_BELOW = False (gate, default OFF)
+  - SAME_DAY_EXIT_IF_BELOW_PCT = 0.03
+  - SAME_DAY_EXIT_CUTOFF_HOUR = 15, SAME_DAY_EXIT_CUTOFF_MIN = 30
+  - INTRADAY_TRAIL_ENABLED = False (gate, default OFF)
+  - INTRADAY_TRAIL_PCT = 0.012, INTRADAY_TRAIL_ACTIVATION_PCT = 0.00
+- monitor_positions: SAME_DAY_EXIT_IF_BELOW logic implemented as one-way ratchet (fires only on unprofitable same-day BUY positions at or after 15:30 ET)
+- Auto-exit timing refactor (_auto_exit_decision helper, hard stop 17:05 to not pre-empt daily review jobs)
+- Peak-price persistence (data/position_peaks.json): NOT implemented -- not needed until intraday trail enabled
+
+**tests/test_batturebot.py:** 6 new tests in TestExitRemediationFlags class.
+All 139 tests pass (1 xfailed).
+
+---
+
+### (5) DECISIONS FOR DISPATCHER/OPERATOR
+
+| Decision | Status | Recommendation |
+|----------|--------|----------------|
+| Bot cold-start to load today's changes | Required | Normal overnight cold-start tomorrow sufficient |
+| Enable SAME_DAY_EXIT_IF_BELOW | Default OFF | Enable after 5-day live observation OR intraday backtest |
+| Enable INTRADAY_TRAIL_ENABLED | Default OFF | NOT recommended -- amplifies churn per analysis |
+| Unlimited re-entry (raise CHURN_MAX_ENTRIES) | Coordinator gate | NOT recommended without intraday backtest |
+| OCO TP compliance fix | Committed (0243388) | Cold-start required to load; future GS fix only |
+| ATR stop 1.5x -> 2.0-2.5x sweep | Deferred | Kaizen task; minor effect vs churn root cause |

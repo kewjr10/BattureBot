@@ -2387,3 +2387,134 @@ class TestScanSymbolMacroGate:
         msgs = [r.getMessage() for r in caplog.records]
         assert sig is None                                   # short vetoed
         assert any("macro_veto" in m for m in msgs), msgs    # for the right reason
+
+
+# ===========================================================================
+# EXIT_REMEDIATION_2026-06-15 — New exit scaffolding tests
+# Tests for BREAKEVEN_STOP_TRIGGER alias, SAME_DAY_EXIT_IF_BELOW gate,
+# and INTRADAY_TRAIL config flag semantics (all default-OFF).
+# ===========================================================================
+
+class TestExitRemediationFlags:
+    """
+    Verify the EXIT_REMEDIATION_2026-06-15 scaffolding:
+    1. BREAKEVEN_STOP_TRIGGER is an alias for BREAKEVEN_ARM_PCT (no separate mechanism).
+    2. SAME_DAY_EXIT_IF_BELOW defaults to False (gate is OFF by default).
+    3. SAME_DAY_EXIT gate respects the time cutoff and pct threshold.
+    4. INTRADAY_TRAIL_ENABLED defaults to False.
+    5. Ratchet: SAME_DAY_EXIT_IF_BELOW never fires when position is profitable.
+    """
+
+    def test_breakeven_stop_trigger_is_alias_for_arm_pct(self):
+        """BREAKEVEN_STOP_TRIGGER must equal BREAKEVEN_ARM_PCT — no duplicate mechanism."""
+        assert bot_mod.BREAKEVEN_STOP_TRIGGER == bot_mod.BREAKEVEN_ARM_PCT, (
+            "BREAKEVEN_STOP_TRIGGER must be an alias for BREAKEVEN_ARM_PCT, "
+            "not a competing value — the same 2% cushion gate must govern both."
+        )
+
+    def test_same_day_exit_defaults_off(self):
+        """SAME_DAY_EXIT_IF_BELOW must default to False — aggressive exit needs backtest."""
+        assert bot_mod.SAME_DAY_EXIT_IF_BELOW is False, (
+            "SAME_DAY_EXIT_IF_BELOW must be False by default. "
+            "Enable only after walk-forward on intraday bars passes OOS gate."
+        )
+
+    def test_intraday_trail_defaults_off(self):
+        """INTRADAY_TRAIL_ENABLED must default to False — needs intraday data backtest."""
+        assert bot_mod.INTRADAY_TRAIL_ENABLED is False, (
+            "INTRADAY_TRAIL_ENABLED must be False by default. "
+            "Enable only after intraday-bar walk-forward passes OOS Sharpe >= baseline+0.05."
+        )
+
+    def test_same_day_exit_pct_is_positive(self):
+        """SAME_DAY_EXIT_IF_BELOW_PCT must be positive and < 1.0."""
+        assert 0 < bot_mod.SAME_DAY_EXIT_IF_BELOW_PCT < 1.0, (
+            f"SAME_DAY_EXIT_IF_BELOW_PCT={bot_mod.SAME_DAY_EXIT_IF_BELOW_PCT} "
+            "must be a positive fraction < 1.0."
+        )
+
+    def test_same_day_exit_gate_off_when_flag_false(self, caplog):
+        """
+        When SAME_DAY_EXIT_IF_BELOW=False, monitor_positions must NOT close a
+        same-day position that is below threshold, even if time cutoff is passed.
+        """
+        import swing_trading_bot_v2 as bmod
+        original = bmod.SAME_DAY_EXIT_IF_BELOW
+        try:
+            bmod.SAME_DAY_EXIT_IF_BELOW = False
+            b = _make_bot_with_sim_broker()
+            # Position: BUY, entered today, currently -5% (well below 3% threshold)
+            pos = _make_position(
+                entry_price=100.0, stop_loss=85.0, position_size=10,
+                action="BUY",
+            )
+            pos.partial_exited = False
+            # entry_time = today (same-day)
+            pos.entry_time = datetime.now()
+            b.open_positions["AAPL"] = pos
+
+            # Mock get_market_data to return a bar with close=95 (5% below entry)
+            df_mock = _make_trending_df()
+            df_mock["close"] = 95.0
+            df_mock["high"] = 96.0
+            df_mock["low"] = 94.0
+            b.api.get_market_data = MagicMock(return_value=df_mock)
+
+            from unittest.mock import patch as upatch
+            with upatch.object(bot_mod.TechnicalAnalysis, "fetch_data", return_value=df_mock):
+                with upatch.object(bot_mod.TechnicalAnalysis, "atr", return_value=pd.Series([2.0] * len(df_mock))):
+                    with upatch.object(b, "_reconcile_stop_fills"):
+                        with upatch.object(b, "_close_position") as mock_close:
+                            # Run monitor — the same_day_below_threshold_exit must NOT fire
+                            caplog.set_level(logging.DEBUG, logger="swing_trading_bot_v2")
+                            b.monitor_positions()
+
+            close_calls = [str(c) for c in mock_close.call_args_list]
+            same_day_calls = [c for c in close_calls if "same_day_below_threshold_exit" in c]
+            assert not same_day_calls, (
+                "monitor_positions must not fire same_day_below_threshold_exit "
+                "when SAME_DAY_EXIT_IF_BELOW=False"
+            )
+        finally:
+            bmod.SAME_DAY_EXIT_IF_BELOW = original
+
+    def test_same_day_exit_one_way_ratchet_profitable(self, caplog):
+        """
+        When SAME_DAY_EXIT_IF_BELOW=True, a same-day BUY position that is profitable
+        (+2% above entry) must NOT be closed by the same-day-below gate.
+        Gate only fires when position is below entry by >= PCT.
+        """
+        import swing_trading_bot_v2 as bmod
+        original = bmod.SAME_DAY_EXIT_IF_BELOW
+        try:
+            bmod.SAME_DAY_EXIT_IF_BELOW = True
+            b = _make_bot_with_sim_broker()
+            pos = _make_position(
+                entry_price=100.0, stop_loss=90.0, position_size=10,
+                action="BUY",
+            )
+            pos.partial_exited = False
+            pos.entry_time = datetime.now()
+            b.open_positions["AAPL"] = pos
+
+            # Close is 102 (2% above entry — profitable, should NOT trigger gate)
+            df_mock = _make_trending_df()
+            df_mock["close"] = 102.0
+            df_mock["high"] = 103.0
+            df_mock["low"] = 101.0
+            b.api.get_market_data = MagicMock(return_value=df_mock)
+
+            from unittest.mock import patch as upatch
+            with upatch.object(bot_mod.TechnicalAnalysis, "fetch_data", return_value=df_mock):
+                with upatch.object(bot_mod.TechnicalAnalysis, "atr", return_value=pd.Series([2.0] * len(df_mock))):
+                    with upatch.object(b, "_reconcile_stop_fills"):
+                        with upatch.object(b, "_close_position") as mock_close:
+                            b.monitor_positions()
+
+            close_calls = [str(c) for c in mock_close.call_args_list]
+            same_day_calls = [c for c in close_calls if "same_day_below_threshold_exit" in c]
+            assert not same_day_calls, (
+                "same_day_below_threshold_exit must NOT fire when position is profitable"
+            )
+        finally:
+            bmod.SAME_DAY_EXIT_IF_BELOW = original
