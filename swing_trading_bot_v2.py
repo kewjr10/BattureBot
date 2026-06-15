@@ -3031,7 +3031,8 @@ class SwingTradingBot:
         market_open = 9 * 60 + 30
         market_close = 16 * 60
 
-        too_early = total_min < market_open + 30
+        # LIVE_ATTR_2026-06-15: 10:00 entries lost -$948; 10:30+ gained +$12
+        too_early = total_min < market_open + 60
         too_late = total_min > market_close - 30
         weekend = now.weekday() >= 5
 
