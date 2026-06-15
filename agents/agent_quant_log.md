@@ -4776,3 +4776,62 @@ Two-line change needed (coordinator to implement):
 No commit or bot restart required from quant-analyst (parameter-only change, coordinator sign-off per task brief).
 
 ---
+
+---
+## 2026-06-15 — NIGHT_REVIEW N-016/N-017/N-018 (SPY-RVOL gates) — Opus 4.8
+
+**CRITICAL FRAMING: the mandate's baseline "OOS Sharpe 2.99 / WR 71.8% / 440 trades" is the
+known PHANTOM** (real source-of-truth trade-level OOS Sharpe ~0.64; proper portfolio sleeve
+~0.75). Acceptance thresholds anchored to 2.99 are unmeetable by any real config. Measured
+instead on the corrected metrics (trade-level + SWING-sleeve + full-account portfolio Sharpe,
+implemented cycle 6) vs the reproducible A0 baseline, all within ONE prep (internally consistent).
+Note: run executed 15:05 ET MID-SESSION — Stooq data updated intraday (universe 522->525 since the
+06:00 run), so the absolute baseline shifted (n 164->82). Cross-run reproducibility is broken
+during market hours; within-run gate-vs-baseline deltas are valid. Recommend an after-close re-run
+for a stable baseline before any live enablement.
+
+Reference config: A0 (vol_filter=True, no PF flags). OOS 2014-2026. Repro: _wf_rvol.py.
+
+| Config              | TL_Shrp | WR%   | Slv_Shrp | Acct_Shrp | Acct_MDD | n   | n2022 |
+|---------------------|---------|-------|----------|-----------|----------|-----|-------|
+| BASELINE A0         | 0.67    | 73.2% | 0.75     | 0.77      | -24.8%   | 82  | 5     |
+| N-016 rvol<0.20     | 0.57    | 97.3% | 0.86     | 0.79      | -36.1%   | 37  | 0     |
+| N-016 rvol<0.25     | 0.73    | 75.6% | 0.82     | **0.97**  | -31.8%   | 86  | 2     |
+| N-016 rvol<0.30     | 0.67    | 73.2% | 0.75     | 0.77      | -24.8%   | 82  | 5     |
+| N-017 rvol_pct<0.60 | 1.77    | 97.1% | **2.10** | 0.80      | -39.7%   | 69  | 0     |
+| N-017 rvol_pct<0.70 | 0.68    | 89.5% | 0.84     | 0.70      | -31.6%   | 95  | 0     |
+| N-017 rvol_pct<0.80 | 0.65    | 67.0% | 0.81     | 0.87      | -36.1%   | 106 | 2     |
+| N-018 RSI-widen     | 0.58    | 70.6% | 0.66     | 0.71      | -29.8%   | 102 | 6     |
+
+### NIGHT_REVIEW_R001 — N-016 hard SPY-RVOL gate — PARTIAL (rvol<0.25 best, NOT robust)
+- rvol<0.25 is the only variant that improves the ACCOUNT metric (0.77 -> 0.97, +26%) at a
+  comparable trade count (82->86), but MDD WORSENS (-24.8% -> -31.8%). rvol<0.30 is non-binding
+  (SPY 20d rvol rarely exceeds 30% -> identical to baseline). rvol<0.20 over-prunes (n=37, 97% WR
+  but TL drops, classic over-tight-gate variance-min, MDD -36%).
+- Does NOT meet the (phantom) 2.99 bar; does NOT clearly dominate baseline (account up, drawdown
+  down). Verdict: promising but not robust — needs stable after-close re-validation.
+
+### NIGHT_REVIEW_R002 — N-017 rolling-percentile RVOL — REJECTED as a Sharpe win
+- pct<0.60's headline sleeve 2.10 / TL 1.77 / 97% WR is the SAME variance-minimization artifact
+  C1 exhibits (tight gate -> few small consistent trades) — the ACCOUNT metric barely moves
+  (0.77->0.80) and MDD worsens to -39.7%. pct<0.80 helps account modestly (0.87) like rvol<0.25.
+- 2022 hypothesis NOT confirmed: percentile did NOT clearly out-adapt the fixed gate — pct<0.60
+  and pct<0.70 BLOCK all 2022 trades (n2022=0), same as fixed rvol<0.20. Only the loosest gates
+  (pct<0.80, rvol<0.25) keep ~2 in 2022. No percentile advantage in 2022 here.
+
+### NIGHT_REVIEW_R003 — N-018 regime-conditional RSI widening — REJECTED
+- Worse on ALL metrics (TL 0.67->0.58, sleeve 0.75->0.66, account 0.77->0.71). Widening RSI to
+  [40,75] in high-vol regimes admits lower-quality entries (n 82->102) that dilute returns.
+  Implemented opt-in in _build_swing_calendar (rvol_widen_rsi, default off); do not enable.
+
+### IMPLEMENTATION / LIVE DECISION
+- backtester.py: added SPY_RVOL_GATE / SPY_RVOL_PCT_GATE module constants (default None=OFF) wired
+  into the SWING entry scan in _simulate_one (flags override for sweeps). N-018 rvol_widen_rsi opt-in
+  in _build_swing_calendar. All DEFAULT-OFF — A0 path unchanged, full suite green (1056 passed).
+- swing_trading_bot_v2.py / morning_scan.py (LIVE): NOT changed tonight. Reasons: (1) result not
+  robust (intraday data drift broke cross-run reproducibility; only rvol<0.25 helps, with worse MDD,
+  on small samples); (2) live SWING entry-gate change is a strategy-threshold change = coordinator-
+  gated per CLAUDE.md; (3) acceptance thresholds were phantom-anchored. RECOMMENDATION to coordinator:
+  re-run _wf_rvol.py after market close (stable data) on the LIVE config (volF=T+staged+atr+sizing);
+  if rvol<0.25 still lifts account Sharpe without unacceptable MDD, enable SPY_RVOL_GATE=0.25 in
+  backtester + mirror in morning_scan._check_swing_row with sign-off.

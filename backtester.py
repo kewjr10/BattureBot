@@ -70,6 +70,12 @@ SWING_VOL_FILTER = True          # require VolRatio >= 1.0 on SWING entries (val
 SWING_RSI_BUY    = 45            # lower RSI bound for SWING buy signals (rsi >= this)  # C-P-031: was 40 (wrong)
 SWING_RSI_SELL   = 55            # upper RSI bound for SWING sell signals (rsi <= this)  # C-P-031: was 60 (wrong)
 SWING_MIN_SCORE  = 7.5           # minimum conf_score for SWING entry gate  # KAIZEN C-P-044 / C-021 — matches live MIN_SCORE_TREND
+# N-016/N-017 2026-06-15 — SPY realized-vol gate on SWING entries (NIGHT_REVIEW_R001/R002).
+# DEFAULT OFF (None) — opt-in only; flipping these changes live entries (coordinator-gated).
+# SPY_RVOL_GATE: block new SWING longs on days SPY 20d annualized rvol >= this (e.g. 0.25).
+# SPY_RVOL_PCT_GATE: block when SPY rvol 252d rolling percentile >= this (e.g. 0.80).
+SPY_RVOL_GATE     = None
+SPY_RVOL_PCT_GATE = None
 
 # Walk-forward validation split
 WF_SPLIT_DATE    = "2014-01-01"  # 63% train (1993-2013) | 37% test (2014-2026)
@@ -790,6 +796,10 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
     vol_size_lo       = flags.get("vol_size_lo", 0.5)        # min size multiplier
     vol_size_hi       = flags.get("vol_size_hi", 1.5)        # max size multiplier
     spy_rvol_map      = prep.get("spy_rvol_map", {})
+    spy_rvol_rank_map = prep.get("spy_rvol_rank_map", {})
+    # N-016/N-017: SPY realized-vol entry gates (flags override module constants).
+    spy_rvol_gate     = flags.get("spy_rvol_gate",     SPY_RVOL_GATE)
+    spy_rvol_pct_gate = flags.get("spy_rvol_pct_gate", SPY_RVOL_PCT_GATE)
     # SWING take-profit levels (fractions of entry). Defaults preserve the
     # live-bot +6% partial / +12% full structure; sweepable for Sharpe research.
     swing_partial_pct = flags.get("swing_partial_pct", 0.06)
@@ -1176,7 +1186,13 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                 wheel_open += 1
 
         # ── SWING entries (regular + dividend capture) ─────────────────────────
-        if swing_open < SWING_MAX and spy_bull:
+        # N-016/N-017: block new SWING longs in high-vol regimes (exits untouched).
+        _rvol_ok = True
+        if spy_rvol_gate is not None and spy_rvol_map.get(ts, 0.0) >= spy_rvol_gate:
+            _rvol_ok = False
+        if spy_rvol_pct_gate is not None and spy_rvol_rank_map.get(ts, 0.5) >= spy_rvol_pct_gate:
+            _rvol_ok = False
+        if swing_open < SWING_MAX and spy_bull and _rvol_ok:
             hold_moon_alloc = sum(
                 t.position_dollar for t in open_trades.values()
                 if t.layer in ("HOLD", "MOONSHOT")
