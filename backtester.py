@@ -778,6 +778,10 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
     atr_stop        = flags.get("atr_stop",        False)
     graduated_trail = flags.get("graduated_trail", False)
     score_sizing    = flags.get("score_sizing",    False)
+    # SWING take-profit levels (fractions of entry). Defaults preserve the
+    # live-bot +6% partial / +12% full structure; sweepable for Sharpe research.
+    swing_partial_pct = flags.get("swing_partial_pct", 0.06)
+    swing_full_pct    = flags.get("swing_full_pct",    0.12)
 
     tradeable    = prep["tradeable"]
     ts_idx       = prep["ts_idx"]
@@ -836,8 +840,10 @@ def _simulate_one(starting_capital: float, prep: dict, flags: dict = None) -> di
                 else:
                     # Momentum exits matching live bot: +6% partial, +12% full
                     # (replaces BB-touch exits; ADX-break exit removed — we enter ON high ADX)
-                    partial_tp = t.entry_price * (1.06 if t.direction == "BUY" else 0.94)
-                    full_tp    = t.entry_price * (1.12 if t.direction == "BUY" else 0.88)
+                    partial_tp = t.entry_price * ((1 + swing_partial_pct) if t.direction == "BUY"
+                                                  else (1 - swing_partial_pct))
+                    full_tp    = t.entry_price * ((1 + swing_full_pct) if t.direction == "BUY"
+                                                  else (1 - swing_full_pct))
 
                     if t.direction == "BUY":
                         # 3-bar dead-money exit (no favorable move after 3 bars)
