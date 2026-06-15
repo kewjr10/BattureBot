@@ -44,6 +44,8 @@ def _save(entries: list[dict]) -> None:
     tmp_path = _LEDGER_PATH + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as fh:
         json.dump(entries, fh, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())
     os.replace(tmp_path, _LEDGER_PATH)
 
 
@@ -56,6 +58,11 @@ def encumber(symbol: str, qty: float, price: float, order_id: str) -> float:
     appended. A symbol carries at most one open reservation — this is what stops
     phantom reservations from accumulating across re-placed stops."""
     notional = float(qty) * float(price)
+    # Symbol is stored verbatim (reconcile_safe matches case-insensitively), but
+    # the symbol dedup below — and symbol_encumbered — must compare case-
+    # insensitively too. Otherwise a reservation made with one casing isn't
+    # found with another, creating a second reservation for the same ticker and
+    # defeating the duplicate-entry guard.
     entry = {
         "symbol": str(symbol),
         "qty": float(qty),
@@ -64,13 +71,14 @@ def encumber(symbol: str, qty: float, price: float, order_id: str) -> float:
         "order_id": str(order_id),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+    _entry_sym_u = entry["symbol"].upper()
     with _LOCK:
         entries = _load()
         entries = [
             e
             for e in entries
             if e.get("order_id") != entry["order_id"]
-            and e.get("symbol") != entry["symbol"]
+            and str(e.get("symbol", "")).upper() != _entry_sym_u
         ]
         entries.append(entry)
         _save(entries)
@@ -180,6 +188,25 @@ def get_reservation(order_id: str) -> Optional[dict]:
         if e.get("order_id") == str(order_id):
             return e
     return None
+
+
+def symbol_encumbered(symbol: str) -> bool:
+    """True if an open BP reservation exists for `symbol`.
+
+    Read-only accessor used by the entry-side duplicate guard
+    (SwingTradingBot._duplicate_entry_blocked) to detect an in-flight bracket
+    whose order the broker's open-orders list has not yet surfaced (eventual
+    consistency, or a restart mid-flight). A symbol carries at most one open
+    reservation (see ``encumber``), so presence == an active/in-flight bracket.
+    """
+    if not symbol:
+        return False
+    target = str(symbol).upper()
+    with _LOCK:
+        entries = _load()
+    # Case-insensitive match: encumber now stores upper-case, but a pre-existing
+    # persisted ledger may hold mixed-case entries — upper-case both sides.
+    return any(str(e.get("symbol", "")).upper() == target for e in entries)
 
 
 if __name__ == "__main__":

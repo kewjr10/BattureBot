@@ -105,9 +105,37 @@ def structural_filter(candidates: List[dict]) -> List[dict]:
     return filtered
 
 
+# ── SPY market-regime (mirror backtester.compute_spy_regime) ─────────────────
+
+def _spy_regime(spy_df_precomputed: pd.DataFrame) -> tuple[Optional[bool], Optional[bool]]:
+    """Bull/bear flags for the latest SPY bar.
+
+    Mirrors backtester.compute_spy_regime: bull = Close>EMA200 & EMA20>EMA50;
+    bear = Close<EMA200. Returns (None, None) if SPY data/indicators are
+    unavailable so the SWING gate degrades to "regime unknown" rather than
+    silently suppressing every candidate.
+    """
+    if spy_df_precomputed is None or len(spy_df_precomputed) == 0:
+        return None, None
+    row = spy_df_precomputed.iloc[-1]
+    close = float(row.get("Close",  np.nan))
+    e20   = float(row.get("ema20",  np.nan))
+    e50   = float(row.get("ema50",  np.nan))
+    e200  = float(row.get("ema200", np.nan))
+    if not all(np.isfinite(v) for v in [close, e20, e50, e200]):
+        return None, None
+    bull = (close > e200) and (e20 > e50)
+    bear = close < e200
+    return bull, bear
+
+
 # ── SWING signal — most recent two bars ──────────────────────────────────────
 
-def _check_swing_row(df: pd.DataFrame) -> Optional[dict]:
+def _check_swing_row(
+    df: pd.DataFrame,
+    spy_bull: Optional[bool] = None,
+    spy_bear: Optional[bool] = None,
+) -> Optional[dict]:
     """
     Detects a SWING entry on the last completed daily bar.
 
@@ -115,8 +143,17 @@ def _check_swing_row(df: pd.DataFrame) -> Optional[dict]:
     from backtester.py. The TREND entry was confirmed better than BB band-bounce
     on the walk-forward OOS A/B (2026-06-01): OOS Sharpe 2.99 vs 2.42. The
     backtester and this live scan now share identical SWING entry logic.
+
+    SPY market-regime gate (matches backtester._build_swing_calendar lines
+    1341/1346): a BUY is only valid when SPY is in a bull regime and a SELL only
+    in a bear regime. ``spy_bull``/``spy_bear`` come from ``_spy_regime`` on the
+    SPY frame; when both are None (regime unknown) the gate is skipped so a
+    direct/unit call still works.
     """
-    if len(df) < max(MIN_BARS, 2):
+    # Warm-up: backtester sets buy_sig.iloc[:252]=False, so the first valid
+    # signal is at index 252 (the 253rd bar). Require len > MIN_BARS to match
+    # (the previous `< MIN_BARS` admitted a signal one bar too early).
+    if len(df) <= MIN_BARS:
         return None
 
     row  = df.iloc[-1]
@@ -161,6 +198,16 @@ def _check_swing_row(df: pd.DataFrame) -> Optional[dict]:
 
     if direction is None:
         return None
+
+    # SPY market-regime gate (mirror backtester._build_swing_calendar): the
+    # validated strategy only takes longs in a SPY bull regime and shorts in a
+    # bear regime. Without this the scan surfaced setups the backtest would
+    # never trade (e.g. longs in a non-bull tape). Skipped when regime unknown.
+    if spy_bull is not None or spy_bear is not None:
+        if direction == "BUY" and not spy_bull:
+            return None
+        if direction == "SELL" and not spy_bear:
+            return None
 
     close   = float(row["Close"])
     atr_val = float(row.get("atr14", np.nan))
@@ -432,6 +479,18 @@ def run_morning_scan() -> str:
     except Exception as exc:
         log.error("load_data() failed: %s", exc)
 
+    # 2b. SPY market regime (gates SWING entries to mirror the backtester)
+    spy_bull, spy_bear = None, None
+    try:
+        spy_raw = raw.get("SPY")
+        if spy_raw is not None:
+            spy_bull, spy_bear = _spy_regime(precompute(spy_raw))
+            log.info("SPY regime: bull=%s bear=%s", spy_bull, spy_bear)
+        else:
+            log.warning("SPY not in data — SWING regime gate disabled this scan")
+    except Exception as exc:
+        log.warning("SPY regime computation failed: %s — gate disabled", exc)
+
     # 3. Scan for SWING and HOLD signals
     candidates: List[dict] = []
     precompute_errors = 0
@@ -445,7 +504,7 @@ def run_morning_scan() -> str:
             log.debug("%s: precompute failed: %s", sym, exc)
             continue
 
-        swing_cand = _check_swing_row(df_p)
+        swing_cand = _check_swing_row(df_p, spy_bull=spy_bull, spy_bear=spy_bear)
         if swing_cand:
             swing_cand["symbol"] = sym
             candidates.append(swing_cand)
