@@ -1,0 +1,149 @@
+============================================================================================
+  BATTURE BOT — SCORE CALIBRATION REPORT
+  Generated for 2026-06-16 review  |  data as-of (latest Stooq bar): 2026-05-29
+  Symbols scored: 56 / 83 watchlist  |  errors: 27
+  Scorer: backtester.precompute confluence (0-10, long-only).  Threshold ref = 7.8
+============================================================================================
+  Data errors: XLF: no CSV; XLE: no CSV; XLV: no CSV; SMH: no CSV; IWM: no CSV; SNOW: no CSV; IPAR: no CSV; COTY: no CSV; USO: no CSV; RKLB: no CSV; SPCE: no CSV; XOVR: no CSV; MRVL: no CSV; VSXY: no CSV; CRDO: no CSV; TMHC: no CSV; EUAD: no CSV; SHLD: no CSV; KTOS: no CSV; AVAV: no CSV; RCAT: no CSV; JEDI: no CSV; XAR: no CSV; CVE: no CSV; CNQ: no CSV; BTE: no CSV; OBE: no CSV
+
+  *** DATA-STALENESS CAVEAT ***
+  Stooq CSVs (backtester source-of-truth) end at the latest bar 2026-05-29; GS.csv and
+  F.csv specifically end 2026-05-22. There is no full 2026-06-15 ('today') panel
+  locally, so the Task 1/2/3 windows below are anchored to the late-May tail. The
+  LIVE bot (swing_trading_bot_v2) fills the Stooq->today gap via yfinance and adds a
+  63-day-ROC (+1.0) component and up to +2.5 macro bonus, so live scores run on a
+  0-13.5 scale and can differ from the canonical 0-10 confluence by ~+/-1-2 pts.
+  Tasks 4/5 add an AUTHORITATIVE pure-yfinance (auto_adjust, 3y) 'today' recompute.
+
+  *** WATCHLIST DATA-COVERAGE GAP ***  27/83 watchlist symbols
+  have NO local Stooq CSV and are INVISIBLE to the canonical morning scan / this
+  calibration (recently-added defense + energy + small-cap names). Missing: XLF, XLE, XLV, SMH, IWM, SNOW, IPAR, COTY, USO, RKLB, SPCE, XOVR, MRVL, VSXY, CRDO, TMHC, EUAD, SHLD, KTOS, AVAV, RCAT, JEDI, XAR, CVE, CNQ, BTE, OBE
+
+============================================================================================
+  TASK 1 — SCORE DISTRIBUTION  (last 60 trading bars, ending 2026-05-29)
+============================================================================================
+  Valid (symbol,day) observations : 3360
+  Distinct trading days in window : 64
+
+  Score histogram (valid bars):
+    [ 0.0,  2.0)    1665   49.6%  ########################
+    [ 2.0,  4.0)     249    7.4%  ###
+    [ 4.0,  6.0)     792   23.6%  ###########
+    [ 6.0,  7.0)     332    9.9%  ####
+    [ 7.0,  7.8)     255    7.6%  ###
+    [ 7.8,  8.5)      26    0.8%  
+    [ 8.5,  9.0)      20    0.6%  
+    [ 9.0, 10.0)      21    0.6%  
+
+  Symbols scoring >= 7.8:  67 signal-bars over 64 days
+  ==> AVG SYMBOLS >= 7.8 PER DAY = 1.05
+
+  False-positive analysis (score >= 7.8, subsequent 5-day return):
+    signals with valid fwd return : 64
+    FALSE-POSITIVE RATE (fwd5 < 0) : 42.2%
+    win rate (fwd5 > 0)           : 57.8%
+    avg 5-day return            : +1.18%
+    median 5-day return         : +1.29%
+
+============================================================================================
+  TASK 2 — THRESHOLD SENSITIVITY  (last 90 trading bars OOS, ending 2026-05-29)
+============================================================================================
+  Window obs with valid fwd5: 4760  over 94 trading days
+  Annualization factor (252/5) = 7.10
+
+    THR  signals  sig/day    win%    avgRet    medRet  perTrSh    annSh
+  --------------------------------------------------------------------------
+   7.00      471     5.01  52.0%   +0.73%   +0.31%    0.123     0.88
+   7.50      131     1.39  55.0%   +1.25%   +0.99%    0.207     1.47
+   7.80      112     1.19  56.2%   +1.63%   +1.11%    0.268     1.90
+   8.00      112     1.19  56.2%   +1.63%   +1.11%    0.268     1.90
+   8.50       58     0.62  65.5%   +2.05%   +2.36%    0.307     2.18
+   9.00       32     0.34  59.4%   +1.28%   +1.00%    0.184     1.31
+  --------------------------------------------------------------------------
+  Sharpe-maximizing threshold in window: 8.50  (annualized Sharpe 2.18, win 65.5%, avg +2.05%, n=58)
+  Live threshold (SWING_MIN_SCORE)     : 7.80
+  ==> Optimal (8.50) DIFFERS from live (7.80).
+      Per CLAUDE.md, NOT changing live threshold. Documenting in agent_night_queue.md
+      for a full walk-forward backtest before any change.
+
+============================================================================================
+  TASK 3 — SIX-COMPONENT ATTRIBUTION  (OOS bars since 2014-01-01)
+============================================================================================
+  NOTE: confluence is additive-only; no component ever SUBTRACTS. Each component
+  either ADDS its weight or ADDS 0, and ALL are gated on the C1 bull EMA stack.
+  'Fire rate (bull)' = %% of bull bars where the component contributes its weight.
+
+  Valid (sym,day) bars since 2014-01-01 : 164138
+  Of which BULL (C1 fires)                   : 93771  (57.1% of valid)
+
+  COMPONENT          wt  fire% (bull)  fire% (valid)
+  ----------------------------------------------------
+  C1_EMAstack       2.0       100.0%          57.1%
+  C2_MACD           2.0        23.3%          13.3%
+  C3_aboveEMA50     1.5        86.3%          49.3%
+  C4_ADX30          1.0        26.9%          15.3%
+  C5_Volume         2.0         9.6%           5.5%
+  C6_RSIband        1.5        74.2%          42.4%
+
+  Single-component predictive value for 5-day forward return (within BULL universe):
+  COMPONENT         n_fire  avgFwd|fire  avgFwd|off   spread  t-stat
+  ----------------------------------------------------------------
+  C1_EMAstack        93599            -           -        -       -
+  C2_MACD            21851      +0.35%     +0.37%  -0.02%   -0.68
+  C3_aboveEMA50      80799      +0.36%     +0.46%  -0.10%   -2.39
+  C4_ADX30           25115      +0.24%     +0.42%  -0.18%   -5.82
+  C5_Volume           8984      +0.49%     +0.36%  +0.13%    2.33
+  C6_RSIband         69408      +0.37%     +0.37%  +0.01%    0.20
+  ----------------------------------------------------------------
+  ==> HIGHEST single-component predictive value: C5_Volume (fwd5 spread +0.13%, t=2.33)
+      (C1 EMA stack omitted from ranking — it defines the bull universe itself.)
+
+============================================================================================
+  TASK 4 — GS SCORE VALIDATION   (blocked by same-day re-entry block (stop_loss exit 2026-06-15))
+============================================================================================
+  As-of Stooq bar : 2026-05-22  close=996.73
+  confluence (0-10, morning_scan canonical) : 7.00   [< 7.8]
+  live technical score (0-11, +63d ROC, no macro) : 8.00 (BUY)
+    components: EMA bull stack +2.0, MACD rising +2.0, close>EMA50 +1.5, RSI 66.4 band +1.5, 63d ROC +12.3% +1.0
+  + AUTHORITATIVE fresh recompute (pure yfinance, auto_adjust, 3y) ->
+    bar 2026-06-15  close=1076.17
+    confluence (0-10) = 5.00   [< 7.8]
+    live technical (0-11) = 6.00 (BUY) :: EMA bull stack +2.0, close>EMA50 +1.5, RSI 63.4 band +1.5, 63d ROC +36.0% +1.0
+
+============================================================================================
+  TASK 5 — F SCORE VALIDATION   (morning scan reported F=9.00 for Tuesday MOO entry; NOT in watchlist.json)
+============================================================================================
+  As-of Stooq bar : 2026-05-22  close=14.93
+  confluence (0-10, morning_scan canonical) : 9.00   [>= 7.8]
+  live technical score (0-11, +63d ROC, no macro) : 10.00 (BUY)
+    components: EMA bull stack +2.0, MACD rising +2.0, close>EMA50 +1.5, vol 1.5x +2.0, RSI 69.9 band +1.5, 63d ROC +10.8% +1.0
+  + AUTHORITATIVE fresh recompute (pure yfinance, auto_adjust, 3y) ->
+    bar 2026-06-15  close=14.77
+    confluence (0-10) = 5.00   [< 7.8]
+    live technical (0-11) = 6.00 (BUY) :: EMA bull stack +2.0, close>EMA50 +1.5, RSI 52.9 band +1.5, 63d ROC +27.7% +1.0
+
+============================================================================================
+  BOTTOM LINE — KEY FINDINGS & ACTIONS
+============================================================================================
+  1. Scarcity: only ~1.0 symbol/day clears 7.8 (2.0% of valid bars land
+     at >=7.8). The 7.80 gate is genuinely selective, NOT loose.
+     FP rate at 7.80 = 42% (win 58%, avg fwd5 +1.18%) — a coin-flip-plus edge, not high-precision.
+  2. Threshold sweep (90d OOS): annualized Sharpe rises 7.0->8.5 (0.88 -> 2.18) then
+     FALLS at 9.0 (1.31). Sharpe-max = 8.50. NOT changed (needs walk-forward);
+     logged to agent_night_queue.md. Small in-window n (58) — a hypothesis, not proof.
+  3. Attribution: C5_Volume is the only ADDITIVE single-component edge (+0.13%, t=2.33).
+     C4_ADX>30 is ANTI-predictive at the 5d horizon (-0.18%, t=-5.82) and C3_aboveEMA50
+     mildly negative (t=-2.39) — late-trend/extension drag. Volume fires rarely (9.6% of
+     bull bars) yet carries the signal. Candidate (UNTESTED): down-weight/drop ADX.
+  4. GS re-entry: same-day block CLEARS at midnight (new-day reset, swing_bot:3624) so GS
+     IS eligible at the 06-16 open. BUT on fresh 06-15 data GS confluence=5.0
+     (live 6.0) < 7.8 — would NOT clear the score gate. No re-entry expected.
+  5. F (Ford) MOO: 9.00 REPRODUCES on the canonical 2026-05-22 bar (the data it was scored
+     on), but on fresh 06-15 data F confluence=5.0 (live 6.0) < 7.8.
+     >>> ACTION FOR DISPATCH: the pending Tuesday MOO F entry rests on a now-decayed signal
+     (lost MACD-rising + volume confirmation). Re-validate before the order fires. F is also
+     not in watchlist.json (scanned only because F.csv exists in data/).
+
+============================================================================================
+  END OF REPORT
+============================================================================================

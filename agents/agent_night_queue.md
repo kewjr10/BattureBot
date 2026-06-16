@@ -911,6 +911,82 @@ auto-applied.** Regenerated on a 14-day cadence.
 
 ---
 
+<!-- PENDING_BACKTEST | Score-calibration review 2026-06-16 -->
+## N-032: Walk-forward SWING_MIN_SCORE sweep — calibration flagged 8.50 > 7.80 (quant-analyst)
+
+**Status:** PENDING_BACKTEST — research/backtest only. NO `config.py`, NO orders, NO live-threshold change. **Owner: `quant-analyst` agent.**
+**Source:** `reports/score_calibration_2026-06-16.txt` (Task 2). Helper harness: `agents/scratch/score_calibration.py`.
+**Live baseline:** `SWING_MIN_SCORE = 7.80` (backtester.py:72 / live `MIN_SCORE_TREND`).
+
+**Finding (forward-return study, NOT a walk-forward):** Over the last 90 trading bars
+(ending 2026-05-29, 56/83 watchlist symbols with local CSVs), a simple confluence>=THR
+forward-return study showed annualized 5-day Sharpe rising 7.00→8.50 then falling at 9.00:
+
+| THR  | signals | sig/day | win% | avg fwd5 | annual Sharpe |
+|------|---------|---------|------|----------|---------------|
+| 7.00 | 471     | 5.01    | 52.0%| +0.73%   | 0.88          |
+| 7.50 | 131     | 1.39    | 55.0%| +1.25%   | 1.47          |
+| 7.80 | 112     | 1.19    | 56.2%| +1.63%   | 1.90          |
+| 8.00 | 112     | 1.19    | 56.2%| +1.63%   | 1.90          |
+| 8.50 | 58      | 0.62    | 65.5%| +2.05%   | **2.18**      |
+| 9.00 | 32      | 0.34    | 59.4%| +1.28%   | 1.31          |
+
+**Caveats (why this is a hypothesis, not a decision):** (1) it is a raw fwd-5d study, not
+the trade-level walk-forward engine (no stops/targets/regime gate/sizing/costs); (2) tiny
+in-window n (58 at 8.50); (3) recent-90-bar window only, not the full OOS span; (4) 27/83
+watchlist symbols lack CSVs and are excluded.
+
+**Task:** Run the canonical walk-forward (`python backtester.py --walkforward`) sweeping
+`SWING_MIN_SCORE` over 7.80 (baseline) / 8.00 / 8.20 / 8.50. Report OOS Sharpe, win rate,
+trade count, max DD, profit factor, and account-level Sharpe per value. Keep `WF_SPLIT_DATE
+= "2014-01-01"`.
+**Acceptance criteria (to recommend a raise):** OOS account Sharpe strictly > 7.80 baseline
+AND trade count n >= 200 (avoid starving the book) AND max DD not worse than baseline.
+**Output:** `agents/agent_quant_log.md` tag `NIGHT_REVIEW_MINSCORE_SWEEP`.
+
+---
+
+## N-033: Component re-weight — ADX>30 is anti-predictive at 5d (quant-analyst)
+
+**Status:** PENDING_BACKTEST — research/backtest only. NO `config.py`, NO orders. **Owner: `quant-analyst` agent.**
+**Source:** `reports/score_calibration_2026-06-16.txt` (Task 3 attribution), 164,138 OOS bars since 2014-01-01.
+
+**Finding:** Within the bull universe, single-component fwd-5d predictive value (spread =
+avg fwd5 when the component fires minus when it does not):
+- **C5 Volume (+1.5x):** +0.13%, t=+2.33 — the ONLY additive single-component edge; fires rarely (9.6% of bull bars).
+- **C4 ADX>30 (+1.0):** −0.18%, t=−5.82 — **anti-predictive** (late-trend/extension drag).
+- **C3 close>EMA50 (+1.5):** −0.10%, t=−2.39 — mildly negative.
+- C2 MACD (t=−0.68), C6 RSI band (t=+0.20): ~flat.
+
+**Hypotheses to walk-forward test (each independently, vs 7.80 baseline):**
+1. Drop the ADX>30 component from `precompute` confluence (set its weight 0) and re-test.
+2. Move ADX's 1.0 weight to Volume (Volume → 3.0) — reward the one predictive component.
+3. Combined 1+2.
+**Note:** confluence is additive-only and fully gated on the C1 bull EMA stack; no component
+subtracts today. Predictive value ≠ trade-level value (a component may still help by changing
+*which* bars clear the gate). Validate end-to-end, do not infer from the IC alone.
+**Acceptance criteria:** OOS account Sharpe > baseline AND max DD not worse. 
+**Output:** `agents/agent_quant_log.md` tag `NIGHT_REVIEW_ADX_REWEIGHT`.
+
+---
+
+## N-034: Restore missing watchlist CSVs — 27/83 symbols invisible to scan (codebase)
+
+**Status:** BUILD — data-pipeline gap. NO orders. **Owner: codebase/data agent.**
+**Source:** `reports/score_calibration_2026-06-16.txt` (coverage gap).
+
+**Finding:** 27 of 83 watchlist.json symbols have NO local Stooq CSV, so they are invisible
+to the canonical morning scan and all backtests: XLF, XLE, XLV, SMH, IWM, SNOW, IPAR, COTY,
+USO, RKLB, SPCE, XOVR, MRVL, VSXY, CRDO, TMHC, EUAD, SHLD, KTOS, AVAV, RCAT, JEDI, XAR, CVE,
+CNQ, BTE, OBE (recently-added defense/energy/small-cap names + core ETFs XLF/XLE/XLV/SMH/IWM).
+A watchlisted-but-uncovered symbol is a silent blind spot — it can never surface as a candidate.
+**Task:** Fetch/refresh Stooq (or fallback yfinance, split-adjusted) CSVs for all 27 into
+`data/`, verify `precompute` runs clean, and add a coverage check to `signal_health` that
+WARNs when a watchlist symbol lacks a fresh local CSV.
+**Output:** `agents/agent_codebase_log.md` tag `WATCHLIST_CSV_COVERAGE`.
+
+---
+
 ---
 <!-- PENDING_REVIEW | 2026-06-10T22:27:59.244221-04:00 -->
 ## Overnight Research Cycle
@@ -9102,3 +9178,170 @@ CL via XOM proxy was near-zero (0.10) -- energy equity is an imperfect crude pro
 
 **Status:** RESEARCH COMPLETE. No implementation (threshold not met). Queue for re-evaluation when
 continuous futures data is sourced or intraday infra is available.
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T22:33:23.144871-04:00 -->
+## Pre-Earnings Signal Surfacing
+Generated: 2026-06-15T22:33:23.144511-04:00
+
+_Detection-only signals — these flag candidates worth scoring, not trades._
+
+- **ALMS** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=156.8%, reddit=bearish_and_quiet)
+- **AMA** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=110.2%, reddit=bearish_and_quiet)
+- **AMD** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=144.9%, reddit=bearish_and_quiet)
+- **AMDL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=346.6%, reddit=bearish_and_quiet)
+- **ARM** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=259.6%, reddit=bearish_and_quiet)
+- **CIEN** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=88.3%, reddit=bearish_and_quiet)
+- **COTY** → SURFACE_TO_WATCHLIST
+  - IV spike (iv=2.078 vs proxy=1.365, breach=52.3%)
+- **CRDO** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=81.1%, reddit=bearish_and_quiet)
+- **DELL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=222.5%, reddit=bearish_and_quiet)
+- **FATE** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=103.0%, reddit=bearish_and_quiet)
+- **FLEX** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=134.3%, reddit=bearish_and_quiet)
+- **GLW** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=107.9%, reddit=bearish_and_quiet)
+- **HPE** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=104.1%, reddit=bearish_and_quiet)
+- **INTC** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=224.7%, reddit=bearish_and_quiet)
+- **MRVL** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=246.0%, reddit=bearish_and_quiet)
+- **MU** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=245.1%, reddit=bearish_and_quiet)
+- **NBIS** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=189.1%, reddit=bearish_and_quiet)
+- **NOK** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=127.6%, reddit=bearish_and_quiet)
+- **ON** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=122.0%, reddit=bearish_and_quiet)
+- **POET** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=94.5%, reddit=bearish_and_quiet)
+- **RKLB** → SURFACE_TO_WATCHLIST
+  - analyst cluster (4 raises, max PT raise=0.0%)
+- **SNDK** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=665.8%, reddit=bearish_and_quiet)
+- **SNXX** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=1143.3%, reddit=bearish_and_quiet)
+- **TDIC** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=440.3%, reddit=bearish_and_quiet)
+- **USO** → SURFACE_TO_WATCHLIST
+  - sentiment divergence (ytd=75.8%, reddit=bearish_and_quiet)
+
+_PENDING_REVIEW — coordinator must approve before adding to watchlist.json._
+
+---
+<!-- PENDING_REVIEW | 2026-06-15T22:35:23.878168-04:00 -->
+## Overnight Research Cycle
+Generated: 2026-06-15T22:35:23.877376-04:00
+
+### Bluesky Mentions
+- **AAPL**  10 post(s)
+  - \U0001f4c8 Heavy institution #Equity #optionsvolume!
+
+PM Top Equity Activity from \U0001f525 INSIDER
+  - Markets On Close Monday, June 15, 2026
+#DOW +0.92%
+#NASDAQ +3.07%
+#SP500 +1.65%
+#BITCOIN +1.21%
+ #NV
+- **CSGP**  9 post(s)
+  - If you are wondering how to say Aotearoa, you don't, you sing it
+
+www.youtube.com/watch?v=cSGp...
+  - (2/2) Warren Introduces Bill on Banking Exposure to AI 
+library.thecapitolforum.com/docs/9k18nuf...
+
+- **MSFT**  9 post(s)
+  - Microsoft (NASDAQ: MSFT) CEO Satya Nadella Urges Every Company To Build Token Capital And Human Capi
+  - Msft had 40x the revenue last quarter
+- **NVDA**  10 post(s)
+  - AI's impact on company earnings is clear, with many firms showing strong growth tied to AI integrati
+  - NVDA 2026.2 Beta 3 is now available for testing!
+
+Download from www.nvaccess.org/post/nvda-20...
+
+Ch
+- **GOOGL**  10 post(s)
+  - New post has dropped $QQQ $SPY $SPCX $MU $SMH $GOOGL
+open.substack.com/pub/rigatoni...
+  - #TomWhite breaks down stocks on the move and shows unusual options trades he found for all his picks
+- **AMZN**  10 post(s)
+  - #morninglistening to SeanHickey i  concertos again. A.) Because last time the text was omitted from 
+  - #GOOGL investing $1.5B to expand Alabama datacenter campus + #AMZN investing several billion dollars
+- **META**  10 post(s)
+  - Annnnd there it is
+
+gizmodo.com/meta-is-test...
+  - Ok so this popped up on Instagram
+
+"Your settings are changing
+
+The setting to disconnect your off-M
+- **JPM**  10 post(s)
+  - The nap debate is heating up again on Mastodon...
+
+@mike @jpm
+  - JPM Nasdaq Equity Premium Income Active UCITS ETF EUR Hedged Dist (JEQE #ETF) med ISIN IE0006FIW9Z0,
+- **GS**  10 post(s)
+  - More off topic, but...Title 21: They keep trying to get us to convert to it. Multiple people swore t
+  - \u26bd GOAL! Ramin Rezaeian 32'
+Iran 1\u20131 New Zealand \xb7 34'
+\U0001f535 Iran 79% \u2014 \U0001
+- **BAC**  10 post(s)
+  - C\xe1c nh\xe0 nghi\xean c\u1ee9u ch\u1ee9ng minh r\u1eb1ng s\u1eb9o l\u01b0\u1ee3ng t\u1eed nhi\u1ec
+  - There are 23 companies in the S&P 500 & NASDAQ 100 that that are Overbought based on RSI today: $AMA
+- **XLF**  10 post(s)
+  - HELOC rates stay steady, yet the upcoming Fed meeting sparks worries of higher rates. Bank stocks an
+  - Le nuove quotazioni HELOC rimangono stabili, ma l'avvicinarsi della riunione della Fed fa temere un 
+- **XOM**  10 post(s)
+  - "T\xf4i l\xean S\xe0i G\xf2n n\u0103m 24 tu\u1ed5i. Thu\xea ph\xf2ng 5 tri\u1ec7u m\u1ed9t th\xe1ng 
+  - vwr banana fish xom papai ele nunca assistiu
+- **CVX**  9 post(s)
+  - Back to the CVX grind!
+twitch.tv/maxylobes
+  - Breaking news | Jun 14, 2026 | 20:00 ET
+
+CVX (CHEVRON CORP)
+Oil Executives Sound Alarm on Dwindling 
+- **XLE**  10 post(s)
+  - howdy xle \u263a\ufe0f
+  - Energy Refuses to Quit: XLE Up 29% YTD as Oil Stocks Wake Up \u2014 Yahoo Finance
+
+https://finance.y
+- **UNH**  10 post(s)
+  - \U0001f4c8 Top 10 HEALTH Sector Leaders:
+
+\U0001f50d https://www.insiderdashboard.com/sector/health
+
+  - "Fugo isn't here. Where is he?" Volpe asked. He'd torn the roof off the car, and was looking down at
+- **LLY**  10 post(s)
+  - Amazing. First class stuff all around. But you expect this when all your information is Recto-lly so
+  - \u201cREA~LLY STRONG\u201d IS KILLING ME
+- **XLV**  10 post(s)
+  - POR FIN !!
+ESTA SEMANA ... #JornadasAES !!
+
+17 al 19 de junio de 2026: #Sevilla @unisevilla
+
+XLV edi
+  - Now playing on \u2764\ufe0f\U0001f49b\U0001f49a Joint Radio Reggae:
+\U0001f3b5 007FM by Ruffneck Smi
+- **AMD**  10 post(s)
+  - AMD \u0448\u043a\u043e\u0434\u0430 \u043a\u0430\u043d\u0454\u0447\u043d\u043e, \u0449\u043e \u0446\u
+  - Linus #Torvalds hat #Linux 7.1 freigegeben. Das #Update f\xfcr den #Kernel bringt einen verbesserten
+- **AVGO**  10 post(s)
+  - OpenAI has locked in 10 gigawatts of AI computing capacity, a milestone it once aimed to reach in 20
+  - Broadcom (AVGO) Expands Spring Security With Largest Open-Source Update in 23-Year History
+
+_All entries are PENDING_REVIEW — coordinator must approve before any action._
