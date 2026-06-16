@@ -415,6 +415,41 @@ Reason: phantom .git/index.lock (17:11 virtiofs ghost) blocks bash git ops. File
   - **Remove:** `schtasks /delete /tn "batture-overnight-scanner" /f`
 - **Outputs once live:** all alerts -> `logs/macro_overnight.log`; CRITICAL/WARNING -> a `[MACRO_OVERNIGHT]` section appended to THIS file; CRITICAL also writes `logs/macro_alert_critical.txt` (a trigger the live bot can read at next startup).
 
+### 30. CRITICAL — BattureBot-Main cannot be started by the fleet (item 11 "resolved" is STALE)
+- **Status:** OPEN
+- **Severity:** CRITICAL
+- **Category:** UAC/elevation · scheduled-task
+- **Discovered by:** session 2026-06-15 (pre-open readiness check)   **First seen:** 2026-06-15   **Last seen:** 2026-06-15
+- **Blocks:** Bot is STOPPED (expected overnight — it auto-exits after the 17:05 host-local hard stop). It MUST be running by 09:30 ET Tue 2026-06-16 or no trading occurs (GS exit + F entry both depend on it). **No non-admin path can start it.**
+- **Live evidence (ground-truthed 2026-06-15 ~20:45 ET, not inferred):**
+  - `sc.exe sdshow BattureBot-Main` DACL = `...(A;;CCLCSWLOCRRC;;;IU)...` — Interactive Users get query/status only; **no `RP` (SERVICE_START)**. Only `SY` and `BA` (admins) can start it.
+  - `batture-service-start` task runs at **RunLevel=Limited** (an IU token) → its `nssm start` is access-denied. `Get-ScheduledTaskInfo` on it returns Access Denied too.
+  - `BattureBot-StartWatcher` last result = `0x80070002` (file-not-found: action is bare `python.exe`).
+  - This session is non-elevated (`IsElevatedAdmin: False`). So `schtasks /run /tn batture-service-start` does NOT start the service — **item 11's "restart path exists" is false.**
+- **Action required (human) — IMMEDIATE (Tue 06-16 before 09:30 ET), elevated PowerShell:**
+  ```powershell
+  C:\Users\kewjr\BattureBot\tools\nssm.exe start BattureBot-Main
+  Start-Sleep 20; Get-Service BattureBot-Main   # expect Running
+  ```
+  Do NOT start it tonight — at host-local >17:05 the bot runs one after-hours scan then auto-exits (line 8303). Start it in the morning during market hours only.
+- **Action required (human) — DURABLE FIX (run once, elevated):**
+  ```powershell
+  Set-ExecutionPolicy RemoteSigned -Scope Process
+  C:\Users\kewjr\BattureBot\tools\register_bot_autostart.ps1
+  ```
+  Re-registers `batture-service-start` at **RunLevel=Highest** (elevated token carries `BA`→SERVICE_START) with a weekday 07:25 host (08:25 ET) pre-open trigger and `StartWhenAvailable`. After this, the fleet's `schtasks /run /tn batture-service-start` works and the bot auto-starts each trading morning.
+- **After start, verify:** tail `logs/service_main.log` for a fresh timestamp + position hydration from `/v2/positions`.
+
+### 31. Restart geo + bluesky-auth services to load committed fixes (commit 2e90464)
+- **Status:** OPEN
+- **Severity:** MEDIUM
+- **Category:** UAC/elevation · scheduled-task
+- **Discovered by:** session 2026-06-15 (geo false-positive interrupt)   **First seen:** 2026-06-15   **Last seen:** 2026-06-15
+- **Blocks:** Two fixes are committed but the long-running daemons hold the OLD code in memory (no hot-reload):
+  1. **geo_monitor false-positive gate** — `BattureBot-GeoMonitor` (currently Running) will keep firing noisy GEO_ALERTs on political "iran"/"nuclear" chatter (e.g. the 2026-06-15 @shipwreck75 Truth Social reply) until restarted. Display-only, so no trading impact — but it's alert noise during a live geopolitical window.
+  2. **Bluesky auth HTTP 400 fix** — `_load_credentials` now strips the leading `@` from `BLUESKY_HANDLE` (`@kevinwhitejr.bsky.social` → `kevinwhitejr.bsky.social`). Any service using bluesky_reader (geo_monitor, the main bot's macro layer) must restart to authenticate instead of falling back to the rate-limited unauthenticated path. **Note:** live re-verification tonight was blocked by a transient 429 (rate limit from repeated auth probes) — confirm a clean 200 from createSession on the next window; if it still 400s after the `@` strip, the App Password itself is revoked (regenerate at bsky.app → Settings → App Passwords, paste into `config.py`).
+- **Action required (human, elevated):** restart the affected services after the morning bot start, e.g. `nssm restart BattureBot-GeoMonitor` and `nssm restart BattureBot-Main` (both need elevation per item 30's DACL finding).
+
 ---
 
 ## Resolved
