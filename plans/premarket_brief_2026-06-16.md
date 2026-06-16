@@ -48,7 +48,7 @@
 
 **Combined: a meaningful slice of global energy trade — everything transiting Hormuz — migrates onto a dollar/SWIFT-bypassing rail. That is structural de-dollarization, not incremental.** Implications:
 - **XAU → strong structural bid.** Not merely a geo risk-off hedge but a **dollar-hegemony hedge** — the cleanest expression. Upgrades GLD/GDX from "geo candidate" to "structural-thesis candidate."
-- **BTC / crypto → potential beneficiary** if crypto settlement is the mechanism. **Monitor** (Alpaca supports BTC/USD, but it's a new sleeve — watch, not a Tuesday action).
+- **BTC / crypto → asymmetric upside that is politically ENABLED, not blocked.** The friction that would normally kill crypto-settlement-of-commerce (Treasury / Fed / establishment pushback) **won't come from the top**: Trump's personal crypto financial interests (meme coin, family ventures), an explicitly pro-crypto platform (pardoned crypto founders, promised friendly regulation), and a tech donor base that *wants* crypto to erode dollar hegemony. If Iran proposes crypto rails and Trump's people don't block it, it gets traction. **This reframes crypto from tail risk → legitimization event:** the first use of crypto for commerce at a major global energy chokepoint = a structural demand catalyst, not a one-off. **Flag for MOONSHOT layer** (asymmetric/convex profile fits). Alpaca supports **BTC/USD** directly; crypto-adjacent equities below.
 - **US Treasuries → mild headwind** — less petrodollar recycling into USTs at the margin (long-yield / term-premium pressure).
 - **Chinese banks → beneficiary** of the yuan-clearing role (no clean US-listed expression; note only).
 - **DXY → long-run bearish overhang.**
@@ -65,7 +65,7 @@
 **Coordinator flags (research-only, score-gated — NO orders from this task):**
 1. **GLD — conviction UPGRADED** to dual rationale (geo risk-off **+** dollar-hegemony hedge). Strongest score-gated candidate for the morning scan; fits the MAC-E011 100% gold carve-out.
 2. **XLE/XOP** oil-beta starter — convex to Scenario A; score-gated.
-3. **BTC/USD → add to MONITOR** (crypto-settlement watch). New sleeve, not a Tuesday equity action.
+3. **Crypto — politically-enabled legitimization-event upside → MOONSHOT-layer candidate.** Direct: **BTC/USD** (Alpaca-native). **Watchlist has ZERO crypto-adjacent names — a coverage gap.** Crypto-adjacent equities to *examine* (US-listed, Alpaca-tradeable; propose to coordinator, do not self-add a brand-new sleeve mid-interrupt): **MSTR** (levered BTC proxy — cleanest convex MOONSHOT fit), **COIN** (exchange/volume beta), **IBIT/FBTC** (spot-BTC ETFs), miners **MARA/RIOT/CLSK**, **HOOD** (crypto revenue), **GLXY**. Recommend queuing a backtest/score pass on MSTR + COIN + IBIT before any watchlist addition.
 4. **Hold the USD_JPY short**; flag financials' embedded duration to the coordinator.
 
 Score governs inclusion per CLAUDE.md — candidates for the morning scan, not directives. **Bottom line: market says Hormuz is resolved; structure says re-escalation (A) or structural repricing onto a dollar-bypassing rail (B) — either way the book is naive to it, and the dollar-debasement leg tilts the candidate ranking to GLD first.**
