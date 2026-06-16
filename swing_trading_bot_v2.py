@@ -6295,6 +6295,54 @@ class SwingTradingBot:
                 f"{', '.join(canceled)}"
             )
 
+    def _cancel_all_orders_for_symbol(self, symbol: str) -> int:
+        """Cancel EVERY open broker order for ``symbol`` (any side) and free holds.
+
+        A market exit fails 403 "insufficient qty available" when shares are held
+        by a resting order (e.g. a working take-profit limit). ``_cancel_exit_orders``
+        targets only the tracked stop/TP and the exit side; this is the
+        belt-and-braces pass that clears ANY remaining working order on the symbol
+        — stale legs, OCO siblings, entry-side leftovers — so the full position qty
+        is available before the market order goes in.
+
+        Best-effort: never raises. A 404/422 (order already gone) counts as
+        success. Returns the number of orders cleared.
+        """
+        if not (hasattr(self.broker, "get_open_orders")
+                and hasattr(self.broker, "cancel_order_by_id")):
+            return 0
+        try:
+            open_orders = self.broker.get_open_orders() or []
+        except Exception as e:
+            logger.warning(f"CANCEL_ALL {symbol}: get_open_orders failed: {e}")
+            return 0
+
+        cleared = 0
+        for o in open_orders:
+            if not isinstance(o, dict) or o.get("symbol") != symbol:
+                continue
+            _oid = o.get("id", "")
+            if not _oid:
+                continue
+            try:
+                self.broker.cancel_order_by_id(_oid)
+                margin_ledger.release(_oid)
+                cleared += 1
+            except Exception as e:
+                if _order_already_gone(e):
+                    margin_ledger.release(_oid)
+                    cleared += 1
+                else:
+                    logger.warning(
+                        f"CANCEL_ALL {symbol}: order {_oid[:8]} cancel failed: {e}"
+                    )
+        if cleared:
+            logger.info(
+                f"CANCEL_ALL {symbol}: cleared {cleared} working order(s) "
+                f"before market exit."
+            )
+        return cleared
+
     # ── Bot-Initiated Exit Helper ─────────────────────────────
     def _force_exit_position(
         self, symbol: str, pos: "Position", exit_price: float,
@@ -6354,21 +6402,58 @@ class SwingTradingBot:
             )
             return False
 
-        try:
-            _result = self.broker.place_order(
-                symbol, pos.position_size, _exit_side,
-                order_type="market",
-                time_in_force=time_in_force,
-            )
-            logger.info(
-                f"FORCE_EXIT {symbol}: market {_exit_side} x{pos.position_size} "
-                f"tif={time_in_force} for {exit_reason}: "
-                f"status={_result.get('status', '?')}"
-            )
-        except Exception as e:
+        # Clear ANY working order on the symbol before the market exit so the full
+        # position qty is available. Shares held by a resting TP/limit order cause
+        # Alpaca to 403 "insufficient qty available" (the 2026-06-15 BAC/GS/JPM
+        # after-hours rejections). _cancel_exit_orders handles the tracked legs;
+        # this guarantees nothing is left holding qty.
+        self._cancel_all_orders_for_symbol(symbol)
+
+        _result = None
+        for _attempt in (1, 2):
+            try:
+                _result = self.broker.place_order(
+                    symbol, pos.position_size, _exit_side,
+                    order_type="market",
+                    time_in_force=time_in_force,
+                )
+                logger.info(
+                    f"FORCE_EXIT {symbol}: market {_exit_side} x{pos.position_size} "
+                    f"tif={time_in_force} for {exit_reason}: "
+                    f"status={_result.get('status', '?')}"
+                )
+                break
+            except Exception as e:
+                _insufficient_qty = (
+                    _http_status_code(e) == 403 and "insufficient" in str(e).lower()
+                )
+                if _insufficient_qty and _attempt == 1:
+                    # A working order still held shares despite the cancel pass
+                    # above (broker release lag / an order placed in between).
+                    # Clear all working orders again and retry the exit ONCE.
+                    logger.warning(
+                        f"FORCE_EXIT {symbol}: market order 403 insufficient qty "
+                        f"(shares held by a working order) — clearing all working "
+                        f"orders and retrying once."
+                    )
+                    self._cancel_all_orders_for_symbol(symbol)
+                    continue
+                logger.error(
+                    f"FORCE_EXIT {symbol}: market order FAILED: {e}. "
+                    f"Position may remain open at broker — compliance will catch."
+                )
+                return False
+
+        # Only book the close (and the same-day re-entry block) when the exit is
+        # actually confirmed. A terminal reject/cancel status means the position is
+        # still open — booking it would falsely bar same-day re-entry on a symbol
+        # we never exited (GS, 2026-06-15). Leave it for compliance to re-arm.
+        _status = (_result.get("status") or "").lower() if _result else ""
+        if _status in _TERMINAL_REJECT_STATUSES:
             logger.error(
-                f"FORCE_EXIT {symbol}: market order FAILED: {e}. "
-                f"Position may remain open at broker — compliance will catch."
+                f"FORCE_EXIT {symbol}: market order returned terminal status "
+                f"'{_status}' — exit NOT confirmed, position remains open. Not "
+                f"booking close / re-entry block; compliance will re-arm."
             )
             return False
 
