@@ -38,6 +38,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -91,6 +92,38 @@ ALERT_KEYWORDS = [
 # Keywords used to extract a human-readable deal_status from recent posts.
 DEAL_KEYWORDS = ["deal", "mou", "ceasefire", "cease-fire", "agreement",
                  "truce", "negotiat", "talks", "signed", "sign "]
+
+# Concrete first-hand maritime/operational vocabulary. A post carrying any of
+# these reads as an operational incident report and alerts regardless of
+# political context -- the verification gate never suppresses it.
+OPERATIONAL_KEYWORDS = [
+    "tanker", "vessel", "warship", "frigate", "destroyer", "uss ", "naval",
+    "missile", "drone", "rocket", "strike", "struck", "attack", "explosion",
+    "ablaze", "on fire", "sank", "sinking", "mayday", "distress", "casualt",
+    "wounded", "killed", "hijack", "boarded", "seized", "mine", "mined",
+    "blockade", "convoy", "escort", "nautical", "underway",
+]
+
+# Markers that a post is political/social commentary rather than a first-hand
+# report. This is the class that produced the 2026-06-15 GEO_ALERT false
+# positive: @shipwreck75 replying to a Trump Truth Social repost with the
+# sarcastic "Pretty sure it was put out by Iran" -- no maritime event, but it
+# pattern-matched the "iran" keyword. A post that is political-context AND lacks
+# any OPERATIONAL_KEYWORDS is treated as UNVERIFIED unless independently
+# corroborated (operational-source event this cycle, or a second monitored
+# account reporting an operational event).
+POLITICAL_REF_MARKERS = [
+    "truth social", "truthsocial", "realtruth", "@realdonaldtrump",
+    "donald trump", "trump", "white house", "potus", "truth post",
+    "posted on truth", "fake news", "dumocrat", "zelensky", "putin",
+    "netanyahu", "biden", "rubio", "macron", "lukashenko",
+]
+
+# AIS dark-vessel count that, on its own, corroborates an unverified post.
+AIS_GAP_CORROBORATION = 30
+
+# Coordinate pattern e.g. "26.5N 56.3E" -- a strong first-hand-report signal.
+_COORD_RE = re.compile(r"\d{1,3}(?:\.\d+)?\s*[NnSs][ ,]+\d{1,3}(?:\.\d+)?\s*[EeWw]")
 
 # ── Logging ─────────────────────────────────────────────────────────────────
 (_REPO_ROOT / "logs").mkdir(exist_ok=True)
@@ -177,6 +210,62 @@ def fetch_bluesky_posts() -> List[Dict]:
 def is_material(text: str) -> bool:
     tl = (text or "").lower()
     return any(kw in tl for kw in ALERT_KEYWORDS)
+
+
+def _has_operational_signal(text: str) -> bool:
+    """True if the text reads as a first-hand operational/maritime report
+    (named incident vocabulary or geographic coordinates)."""
+    tl = (text or "").lower()
+    if any(kw in tl for kw in OPERATIONAL_KEYWORDS):
+        return True
+    return bool(_COORD_RE.search(text or ""))
+
+
+def _is_political_context(post: Dict) -> bool:
+    """True if a post is social/political commentary rather than a first-hand
+    report: it is a reply, carries an embedded image (substance we cannot read),
+    or references a political figure / a Truth Social-style social post."""
+    if post.get("is_reply"):
+        return True
+    if post.get("has_image"):
+        return True
+    blob = (post.get("text") or "").lower() + " " + " ".join(post.get("links") or []).lower()
+    return any(m in blob for m in POLITICAL_REF_MARKERS)
+
+
+def _second_source_operational(post: Dict, cycle_posts: List[Dict]) -> bool:
+    """True if a DIFFERENT monitored account posted a first-hand operational
+    report this cycle -- the 'two independent accounts' corroboration tier."""
+    me = post.get("author_handle", "")
+    for q in cycle_posts:
+        if q is post:
+            continue
+        if q.get("author_handle") and q.get("author_handle") != me \
+                and _has_operational_signal(q.get("text", "")):
+            return True
+    return False
+
+
+def verify_geo_alert(post: Dict, op_event: bool, cycle_posts: List[Dict]) -> tuple:
+    """Decide whether a material Bluesky post should fire a GEO_ALERT.
+
+    Returns (should_fire, reason). The gate exists to stop the false-positive
+    class where a single political/social post (a reply to a political figure's
+    repost, or an image post we cannot parse) trips a keyword like 'iran' with
+    no underlying maritime event. Such a post fires only if independently
+    corroborated; everything carrying real operational vocabulary fires as before.
+    """
+    text = post.get("text", "")
+    if _has_operational_signal(text):
+        return True, "operational"
+    if not _is_political_context(post):
+        return True, "material-noncontextual"
+    # Political/image/reply context with only soft keywords -> require corroboration.
+    if op_event:
+        return True, "corroborated:operational-source"
+    if _second_source_operational(post, cycle_posts):
+        return True, "corroborated:second-account"
+    return False, "unverified:political-or-image-single-source"
 
 
 def derive_deal_status(posts: List[Dict]) -> Optional[str]:
@@ -312,8 +401,7 @@ def build_geo_status() -> Dict:
     try:
         tg_state_path = _REPO_ROOT / "data" / "telegram_monitor_state.json"
         if tg_state_path.exists():
-            import os as _os
-            age_min = (time.time() - _os.path.getmtime(tg_state_path)) / 60
+            age_min = (time.time() - os.path.getmtime(tg_state_path)) / 60
             if age_min < 10:  # state file updated within 10 min = running
                 telegram_ok = True
     except OSError:
@@ -378,6 +466,18 @@ def route_alerts(status: Dict, state: Dict) -> int:
     seen_cids = set(state.get("seen_cids", []))
     seen_ukmto = set(state.get("seen_ukmto", []))
 
+    # An operational-source event THIS cycle (a brand-new UKMTO advisory or a
+    # Hormuz open/closed transition) corroborates otherwise-unverified political
+    # posts. Persistent background state (Hormuz already closed, advisory already
+    # active) does NOT count -- it was true during the 2026-06-15 false positive.
+    _uid = status.get("_ukmto_latest_id")
+    op_event = bool(_uid and _uid not in seen_ukmto and state.get("seen_ukmto"))
+    _cur, _last = status.get("hormuz_open"), state.get("last_hormuz_open")
+    op_event = op_event or (_cur is not None and _last is not None and _cur != _last)
+    _gaps = status.get("ais_gaps")
+    op_event = op_event or (isinstance(_gaps, (int, float)) and _gaps >= AIS_GAP_CORROBORATION)
+    cycle_posts = status.get("_posts", [])
+
     # (a) New material Bluesky posts (unseen CID, recent only) ----------------
     # Recency guard: an unseen CID is necessary but not sufficient — on a fresh
     # install (or after a long outage) the timeline backlog is all "unseen", so
@@ -395,6 +495,12 @@ def route_alerts(status: Dict, state: Dict) -> int:
         if is_material(p.get("text", "")):
             handle = p.get("author_handle", "?")
             txt = " ".join((p.get("text") or "").split())[:400]
+            should_fire, reason = verify_geo_alert(p, op_event, cycle_posts)
+            if not should_fire:
+                # CID was already recorded as seen above, so a suppressed post
+                # never re-fires. Log the suppression for the audit trail.
+                log.info("GEO_ALERT SUPPRESSED (%s) @%s: %s", reason, handle, txt[:160])
+                continue
             write_alert("GEO_ALERT", f"[{p.get('created_at','')}] @{handle} — {txt}")
             n += 1
 

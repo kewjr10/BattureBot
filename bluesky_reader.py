@@ -204,7 +204,11 @@ def _load_credentials() -> Tuple[str, str]:
             )
         except Exception:
             pass
-    return handle.strip(), app_password.strip()
+    # Strip a leading "@" -- the AT-Protocol createSession `identifier` must be a
+    # bare handle (e.g. kevinwhitejr.bsky.social), a DID, or an email. A leading
+    # "@" returns HTTP 400 InvalidRequest, which silently drops the client onto
+    # the rate-limited unauthenticated path (root cause of the 2026-06-15 auth-400).
+    return handle.strip().lstrip("@"), app_password.strip()
 
 
 def _jwt_expiry(token: Optional[str]) -> float:
@@ -236,7 +240,16 @@ def _http_post_json(url: str, payload: Dict, bearer: Optional[str] = None) -> Op
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
             return json.loads(resp.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as e:
-        logger.warning(f"bluesky_reader: auth HTTP {e.code} on {url}")
+        # Surface the error body (createSession/refreshSession error payloads are
+        # {"error","message"} with NO secret) so a 400 InvalidRequest is
+        # distinguishable from a 401 auth failure or a 429 rate-limit at a glance.
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "replace")[:200]
+        except Exception:
+            pass
+        logger.warning("bluesky_reader: auth HTTP %s on %s%s", e.code, url,
+                       f" -- {body}" if body else "")
         return None
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
         logger.warning(f"bluesky_reader: auth error on {url}: {e}")
@@ -434,19 +447,67 @@ def _parse_created_at(raw: Optional[str]) -> Optional[float]:
         return None
 
 
+def _extract_media_and_links(post: Dict, record: Dict) -> Tuple[bool, List[str]]:
+    """Return (has_image, links) from a post's embeds and richtext facets.
+
+    Downstream verification (geo_monitor) uses these to tell a first-hand
+    operational report from political/social commentary: a post whose substance
+    lives in an unreadable image, or that links out to a political-figure social
+    post (e.g. Truth Social), should not fire a GEO_ALERT on its surrounding
+    text alone. Fully defensive -- any malformed embed yields (False, []).
+    """
+    has_image = False
+    links: List[str] = []
+
+    def _scan_embed(emb: Dict) -> None:
+        nonlocal has_image
+        if not isinstance(emb, dict):
+            return
+        et = str(emb.get("$type", "") or "")
+        if "images" in et:
+            has_image = True
+        if "recordWithMedia" in et:
+            media = emb.get("media") or {}
+            if "images" in str(media.get("$type", "") or ""):
+                has_image = True
+        if "external" in et:
+            uri = (emb.get("external") or {}).get("uri")
+            if uri:
+                links.append(_ascii(uri))
+
+    # Hydrated view embed (api response) + the record-level embed (raw post).
+    _scan_embed(post.get("embed") or {})
+    _scan_embed(record.get("embed") or {})
+
+    # richtext facet links (inline URLs in the post body).
+    for facet in (record.get("facets") or []):
+        if not isinstance(facet, dict):
+            continue
+        for feat in (facet.get("features") or []):
+            if isinstance(feat, dict) and feat.get("uri"):
+                links.append(_ascii(feat["uri"]))
+
+    return has_image, links
+
+
 def _normalise_post(post: Dict) -> Dict:
     """Flatten the AT Protocol post object into our canonical shape."""
     record = post.get("record") or {}
     author = post.get("author") or {}
     created_raw = record.get("createdAt") or post.get("indexedAt") or ""
+    has_image, links = _extract_media_and_links(post, record)
     return {
         "text":          _ascii(record.get("text", ""))[:1000],
         "author_handle": _ascii(author.get("handle", "")),
         "created_at":    _ascii(created_raw),
         "created_ts":    _parse_created_at(created_raw),
         "uri":           _ascii(post.get("uri", "")),
+        "cid":           _ascii(post.get("cid", "")),
         "likes":         int(post.get("likeCount", 0) or 0),
         "reposts":       int(post.get("repostCount", 0) or 0),
+        "is_reply":      isinstance(record.get("reply"), dict),
+        "has_image":     has_image,
+        "links":         links,
     }
 
 
