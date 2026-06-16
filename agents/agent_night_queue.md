@@ -9345,3 +9345,73 @@ XLV edi
   - Broadcom (AVGO) Expands Spring Security With Largest Open-Source Update in 23-Year History
 
 _All entries are PENDING_REVIEW — coordinator must approve before any action._
+
+---
+
+## SECURITY — Full codebase audit (2026-06-15)
+
+CRITICAL/HIGH findings were fixed + committed this session. Items below are MEDIUM/LOW
+backlog plus required out-of-band actions. All tagged SECURITY.
+
+### REQUIRED USER ACTIONS (out of agent scope)
+- **[SECURITY][CRITICAL] ROTATE ALL EXPOSED CREDENTIALS.** Live secrets were committed
+  in plaintext to tracked files AND the repo has a GitHub remote
+  (github.com/kewjr10/BattureBot.git). Scrubbing current files does NOT remove them from
+  git history — anyone with repo/history access can still recover them. Rotate now:
+  Alpaca key+secret, OANDA API key, Schwab client-id/secret, Anthropic key, and any other
+  key in config.py that was ever committed. Consider `git filter-repo`/BFG to purge history,
+  then force-push (coordinator-gated).
+- **[SECURITY][CRITICAL] Redact `.claude/settings.local.json:35`** — contains live Alpaca
+  key+secret inside an allow-rule PowerShell string. Agent edit was blocked by the
+  self-modification guard; user must replace the key/secret values with `<REDACTED>`
+  (or delete that allow-rule entry).
+
+### HIGH — keyring migration INCOMPLETE
+- **[SECURITY][HIGH] Complete the keyring migration.** `setup_credentials.py` and
+  `_migrate_to_keyring.py` exist, but `config.py` has ZERO keyring references and
+  `broker.py` reads `config.SCHWAB_*` / `config.ALPACA_*` directly — i.e. the live path
+  still loads plaintext from `config.py`. Proper fix: make `config.py` load each secret via
+  `keyring.get_password("BattureBot", NAME)` with the current literal as a transitional
+  fallback, run `setup_credentials.py` to populate Windows Credential Manager, then strip
+  the literals. `config.py` is gitignored so this change is not git-committable — do it on
+  the host. (Not done this session to avoid breaking the live bot's credential load mid-run.)
+
+### MEDIUM — exception swallowing (signal/sizing blind spots)
+- **[SECURITY][MEDIUM] forex_bot.py:779** — `except Exception: pass` swallows
+  `broker.get_account()` failure during entry sizing; falls back to possibly-stale equity
+  with no log → mis-sized order. Fix: log the fallback (warning w/ exc + equity used).
+- **[SECURITY][MEDIUM] _coordinator_fx_short.py:111 and _coordinator_xau_short.py:115** —
+  same `get_account()` swallow in coordinator-directed execution scripts; sizes a real order
+  off stale equity silently. Fix: add a log line.
+- **[SECURITY][MEDIUM] position_monitor.py:545** — `except Exception: continue` silently
+  drops a position with an unparseable qty from the exit/hedge monitor scan. Fix: log
+  `warning("skip position %s bad qty: %s", symbol, qty)` before continue.
+
+### LOW — network timeout
+- **[SECURITY][LOW] qc_diagnose.py:30,32** — `requests.get/post` with no `timeout=`. Standalone
+  QC diagnostic (not in trading loop) so it can't hang the bot, but can hang the script.
+  Fix: add `timeout=30` to both. (Order path + all live signal fetchers were verified to
+  already pass explicit timeouts — clean.)
+
+### LOW — log injection / log forging (geo/telegram alert sinks)
+- **[SECURITY][LOW] geo_monitor.py:461 write_alert()** — shared alert sink does no
+  newline/CR strip on `message` before `f.write(line+"\n")` and `log.warning`. Callers at
+  :511/:513 pass raw `handle` (`author_handle`) and `created_at` from the Bluesky API;
+  `_ascii()` (bluesky_reader.py:112) escapes only non-ASCII, NOT `\n`/`\r`, so a newline in
+  those fields could forge a second line in logs/alerts.log. Fix (single highest-value):
+  in write_alert strip `message = message.replace('\n',' ').replace('\r',' ')` — covers all
+  geo/AIS/Bluesky/UKMTO sources at once. Also strip handle/created_at at the call site.
+- **[SECURITY][LOW] telegram_monitor.py:153-178** — external Telegram `channel` name
+  interpolated into the alert line + `logger.info` at :178 without stripping (body/keywords
+  are sanitized; channel is not). Fix: `channel = str(channel).replace('\n',' ').replace('\r',' ')`.
+
+### MEDIUM — credential at rest (informational)
+- **[SECURITY][MEDIUM] config.py / config_keyring.py** hold all secrets in plaintext on disk.
+  Both are gitignored (NOT in the repo), so this is at-rest exposure only, mitigated by the
+  keyring migration above. No git action needed; resolved by the HIGH keyring item.
+
+### Audit clean (no findings) — for the record
+- Injection: NO eval/exec/os.system/shell=True/SQL/pickle on external data anywhere. All
+  subprocess calls use list-form argv without shell=True. No SQL in the codebase.
+- Path traversal: the ONLY external-data-to-path sink was sentinel_sar.py (FIXED this session).
+  All sibling data_sources/* modules already sanitize with an allowlist before path use.

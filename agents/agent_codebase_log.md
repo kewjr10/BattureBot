@@ -3,6 +3,275 @@ _Entries appended by agent after each run._
 
 ---
 
+## 2026-06-14 — C-000 Scheduled Task Health Check
+
+**Tag:** C-000-HEALTH-2026-06-14
+**Status:** COMPLETE — 2 PENDING_REVIEW proposals below, 3 KNOWN_ISSUE items noted.
+
+### Task Health Summary
+
+| Task | Last Run | Result | Next Run | Verdict |
+|------|----------|--------|----------|---------|
+| batture-monitor-at-open | 6/12 09:30 | 0 | 6/15 (Mon) | OK — runs Mon–Fri |
+| batture-monitor-midday | 6/12 12:30 | 0 | 6/15 (Mon) | OK — runs Mon–Fri |
+| batture-monitor-pre-close | 6/12 15:00 | 0 | 6/15 (Mon) | OK — runs Mon–Fri |
+| batture-monitor-pre-open | 6/12 08:30 | 0 | 6/15 (Mon) | OK — runs Mon–Fri |
+| batture-overnight | 6/14 01:30 | 0 | 6/15 | OK |
+| **batture-pending-exits** | **6/12 15:00** | **1** | 6/15 | **FAIL — see P-001** |
+| batture-service-start | 6/12 11:33 | 1 | N/A | Expected (NSSM access-denied in limited session) |
+| BattureBot-GeoMonitor | 6/14 18:11 | 267009 | N/A | Running — 267009 = in-progress code |
+| BattureBot-StartWatcher | 6/14 18:19 | -2147024894 | N/A | KNOWN_ISSUE (python.exe file-not-found) |
+| kaizen-codebase | 6/14 19:00 | 267009 | 6/21 | Running — this session |
+| kaizen-coordinator | 6/14 02:00 | 0 | 6/15 | OK |
+| kaizen-edgar | 6/14 17:30 | 0 | 6/15 | OK |
+| kaizen-hold | 6/14 18:35 | 0 | 6/15 | OK |
+| kaizen-macro | 6/13 20:00 | 0 | 6/14 20:00 | OK — scheduled for tonight |
+| kaizen-moonshot | 6/14 18:40 | 0 | 6/15 | OK |
+| kaizen-swing | 6/14 18:30 | 0 | 6/15 | OK |
+| kaizen-wheel | 6/14 18:45 | 0 | 6/15 | OK |
+| kewjr\batture-service-start | 6/5 16:59 | 3 | N/A | Stale duplicate — LOW (see P-002) |
+
+**Today is Sunday 2026-06-14. All Mon–Fri tasks correctly show last run as 2026-06-12 (Friday).**
+
+---
+
+### Code Health Checks
+
+**Import chain:** PASS — all 11 modules imported cleanly (swing_trading_bot_v2, macro_sentinel, trade_decider, broker, notifier, daily_review, config, hold_classifier, execution_score, contrarian_monitor, plus all layer imports).
+
+**Smoke test (KAIZEN Step 6):**
+```
+SMOKE TEST: {'moonshot': True, 'wheel': True, 'forex': True, 'futures': True}
+ALL SMOKE TESTS PASSED
+```
+Bot init clean; all 4 layers present; 5 equity positions hydrated at startup (BAC, JPM, LLY, SBUX, SPXS + SSO/TQQQ futures).
+
+**Test suite:** 960 passed, 36 skipped, 1 xfailed, 9 warnings in 94s. All green.
+
+**DeprecationWarnings:** 9 warnings all from `datetime.utcnow()` in `macro_sentinel.py` at lines 1115, 1376, 2413, 4253. LOW — see P-003 below.
+
+---
+
+### Signal Source Health
+
+- **kpler_blog:** Intermittent. `alerts.log` shows DARK at 05:09, 14:37, 14:43, 14:45, 23:31. Live test at 20:35 UTC returned 8 posts. Root cause: `_load_stale_cache()` returns empty when cache cleared and scraper temporarily returns 0 HTML entries. Not permanently dark.
+- **bluesky_reader:** All 59 strategic location searches returning HTTP 403 (unauthenticated). Stale-post fallback active (238 posts from cache). KNOWN_ISSUE — needs `BLUESKY_HANDLE`/`APP_PASSWORD` creds per memory.
+- **geo_monitor:** ACTIVE. Tracking Iran/US ceasefire MoU in real time. GEO_ALERTs firing correctly to alerts.log and agent fleet. Critical geopolitical signal operational.
+
+---
+
+### Outdated Packages (pip list --outdated)
+
+| Package | Current | Latest | Action |
+|---------|---------|--------|--------|
+| anthropic | 0.104.1 | 0.109.1 | LOW — no known CVE; update adds capability but not immediately needed |
+| cryptography | 48.0.0 | 49.0.0 | MEDIUM — security library; check for CVEs before proposing |
+| yfinance | 1.3.0 | 1.4.1 | MEDIUM — new major minor; may fix data fetch issues |
+| beautifulsoup4 | 4.14.3 | 4.15.0 | LOW |
+| Others (idna, msgpack, etc.) | minor | minor | LOW |
+
+No CVE data confirmed in this session; per KAIZEN rules, will not propose updates without a confirmed CVE or specific capability need.
+
+---
+
+### PENDING_REVIEW Proposals
+
+#### P-001 [CRITICAL]: execute_pending_exits.ps1 — exit code 1 on 6/12, XOVR put unexecuted since 6/12 11:35 AM
+
+**Severity:** CRITICAL — a live options position (XOVR260717P00019000, 20 contracts) has been in `data/pending_exits.json` since 2026-06-12T11:35:34 with action=EXIT, reason=ORPHAN_OPTION_NO_EQUITY_XOVR. The executor has been failing to process it.
+
+**Evidence:**
+- `data/pending_exits.json` confirmed 1 stale entry: `{'action': 'EXIT', 'symbol': 'XOVR260717P00019000', 'reason': 'ORPHAN_OPTION_NO_EQUITY_XOVR', 'qty': 20, 'timestamp': '2026-06-12T11:35:34.854819-05:00'}`
+- `logs/execute_pending_exits.log` last modified 6/10 13:50 — no entries from 6/11 or 6/12.
+- Task `batture-pending-exits` last result = 1 (non-zero) on 6/12 at 15:00.
+
+**Root cause hypothesis (via systematic debugging):**
+
+1. `$ErrorActionPreference = "Stop"` is set at line 76 with no outer catch.
+2. `Write-RunLog`'s `Add-Content` call is inside `try { } catch { }` and swallows file write errors silently. Log writes have been silently failing since ~6/10 14:00 (likely a virtiofs FUSE mount-boundary issue with `logs/` directory).
+3. The 6/12 morning runs succeeded (queue empty → exit 0) but left no log trace.
+4. At 6/12 11:35, `pending_exits.json` gained the XOVR put entry.
+5. At 6/12 15:00, the script processed the entry. The main loop (lines 1011–1021) is wrapped in try-catch for each entry. However, `Save-Queue` (line 1025) and `Save-State` (line 1026) call `Set-Content` with NO surrounding try-catch. If `Set-Content` on `data/pending_exits.json` throws (file lock, permission, or virtiofs FUSE ghost), the script exits with code 1.
+
+**Two independent defects identified:**
+1. `Write-RunLog` silently loses log writes when `Add-Content` fails — masked for any number of runs.
+2. `Save-Queue` / `Save-State` (lines 1025–1026) use `Set-Content` with `$ErrorActionPreference = "Stop"` and no try-catch → one file-system hiccup crashes the executor and leaves the queue unprocessed.
+
+**Proposed fix (coordinator sign-off required — live order path):**
+
+```powershell
+# PROPOSED: wrap Save-Queue and Save-State in try-catch
+try {
+    Save-Queue $remainingQueue
+} catch {
+    Write-RunLog ("WARN: Save-Queue failed: " + $_.Exception.Message) "WARN"
+}
+try {
+    Save-State $state
+} catch {
+    Write-RunLog ("WARN: Save-State failed: " + $_.Exception.Message) "WARN"
+}
+```
+
+Additionally, `Write-RunLog` should log to stdout even if `Add-Content` fails (it does via `Write-Host`), but consider adding a console-only fallback path or investigating the virtiofs issue.
+
+**IMMEDIATE ACTION REQUIRED:** The XOVR260717P00019000 put (20 contracts, July 17 expiry $19 strike, orphan) will resume on 6/16 (Monday market open). Coordinator should:
+1. Verify the position is still open via Alpaca `/v2/positions`
+2. If open: confirm `execute_pending_exits.ps1` will run successfully on Monday (either fix the bug or manually close the position)
+3. If closed: remove the entry from `pending_exits.json`
+
+**CONSTRAINT:** Fix to `execute_pending_exits.ps1` requires coordinator sign-off (live order path). Filing here for coordinator review.
+
+---
+
+#### P-002 [LOW]: Remove stale `kewjr\batture-service-start` duplicate task
+
+**Severity:** LOW — administrative cleanup only.
+
+**Evidence:** Task `\kewjr\batture-service-start` last ran 6/5 at 16:59 with result 3. It is a legacy duplicate of `\batture-service-start`. Both tasks have the same purpose (start BattureBot-Main via NSSM). Having two tasks with the same purpose creates confusion in health checks. The `\kewjr\...` variant runs as `kewjr` user (limited) vs. the root-level task running as SYSTEM.
+
+**Proposed fix:**
+```powershell
+schtasks /Delete /TN "\kewjr\batture-service-start" /F
+```
+
+**CONSTRAINT:** Deleting a scheduled task is a system operation. Coordinator sign-off required. Verify that `\batture-service-start` (SYSTEM-level) is the intended canonical task before deleting the user-scoped duplicate.
+
+---
+
+#### P-003 [LOW]: macro_sentinel.py — 4 remaining datetime.utcnow() deprecation sites
+
+**Severity:** LOW — no runtime breakage, but generates 9 test DeprecationWarnings per suite run.
+
+**Confirmed sites:**
+- Line 1115: `now_ts = datetime.utcnow().isoformat()`
+- Line 1376: `now_ts = datetime.utcnow().isoformat()`
+- Line 2413: `cutoff_ts = (datetime.utcnow() - timedelta(hours=2)).timestamp()`
+- Line 4253: `"timestamp": datetime.utcnow().isoformat() + "Z"`
+
+**Proposed fix** (Self-Apply Lane — non-strategy, reversible datetime fix, same pattern as KAIZEN 2026-06-05 in swing_trading_bot_v2.py):
+- Replace all 4 occurrences with timezone-aware equivalents:
+  - Lines 1115 & 1376: `datetime.now(timezone.utc).isoformat()`
+  - Line 2413: `(datetime.now(timezone.utc) - timedelta(hours=2)).timestamp()`
+  - Line 4253: `datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")`
+- Verify `timezone` is already in the `datetime` import (it is: `from datetime import datetime, timezone, timedelta`)
+- Run `python -m py_compile macro_sentinel.py` and full test suite to confirm 0 warnings
+
+**Status:** PENDING_REVIEW — flagging for coordinator before applying to macro_sentinel.py, as it's a high-traffic file. Will self-apply after coordinator approves (Self-Apply Lane category: datetime deprecation fix, reversible, no strategy change).
+
+---
+
+### Known Issues (no new action)
+
+- **BattureBot-StartWatcher result=-2147024894:** Known — python.exe can't find script when invoked from non-admin context. Documented in memory/startwatcher_broken_nouac_restart.md. No change.
+- **batture-service-start result=1:** Expected — NSSM access-denied from limited user session. Bot starts correctly via the SYSTEM-level task and overnight auto-start. No change.
+- **bluesky_reader 403:** Documented in memory. Needs BLUESKY_HANDLE + APP_PASSWORD creds; bot restart to activate. Fallback to stale cache operational.
+
+---
+
+## 2026-06-10 — FOREX-G001: DXY geopolitical override deployed to forex_bot.py
+
+**Tag:** FOREX-G001
+**Commit:** 85e486a4d8e5ad7a498785f333100f3463e87b44
+**File changed:** `forex_bot.py`
+**Status:** DEPLOYED
+
+### Changes applied
+
+**1. Added module-level constants (after `get_dxy_trend_live()`, line ~309):**
+```python
+GEO_SPIKE_THRESH       = 0.020   # +2.0% daily gold return = geopolitical shock
+GEO_SPIKE_WINDOW_BARS  = 4       # override window duration (daily bars)
+```
+
+**2. Added `_gold_in_spike_window(daily: pd.DataFrame) -> bool` function:**
+Detects whether XAU has had a ≥+2% 1-day return in the last 4 bars.
+Returns False if daily is None or has fewer than 2 rows (safe default = filter stays ON).
+
+**3. Modified `ForexBot._gate()` DXY block:**
+Added `in_spike_window = _gold_in_spike_window(daily)` check.
+When True: logs "geo spike window active — DXY filter bypassed" and falls through.
+When False: original DXY UP/DOWN block logic unchanged.
+
+### KAIZEN gate results (from agent_macro_queue.md N-027, quant-analyst research)
+
+| Gate | Required | Baseline OOS | Override OOS | Status |
+|------|----------|-------------|--------------|--------|
+| Sharpe ≥ baseline × 1.05 | ≥ 3.378 | 3.217 | 3.586 | PASS |
+| MDD ≤ baseline | ≤ −30.190% | −30.190% | −30.190% | PASS |
+| CAGR ≥ baseline × 0.98 | ≥ 170.2% | 173.7% | 271.0% | PASS |
+
+Override-only trades (OOS, 58 trades): mean +1.70%, win rate 77.6%.
+
+### Test results
+- `test_forex_futures_bots.py`: 43 passed, 1 skipped ✓
+- `test_forex_h1_pipeline.py`: 7 failures confirmed pre-existing (stale API refs, not related to this change)
+- `test_forex_broker.py`: skipped (missing `oandapyV20` in sandbox env, pre-existing)
+
+### Commit method
+Used `tools/git_plumbing_commit.py` (plumbing path) due to stale `index.lock` ghost on virtiofs FUSE boundary. Bypass consistent with git_lock.py documented behaviour for this scenario.
+
+---
+
+## 2026-06-10 — INFRA_STALE_INDEX_LOCK_CLEANUP
+
+**Tag:** INFRA_STALE_INDEX_LOCK_CLEANUP
+**Commit:** 9428e1cf658c671ccec7123fdf720dad96f0f68b
+**Status:** COMPLETE
+
+### Problem
+
+`.git/index.lock` left behind by killed/crashed git porcelain processes persisted
+on the Linux-Windows virtiofs FUSE boundary (Linux EPERM on unlink), blocking all
+subsequent porcelain git commands until manual `Remove-Item` on Windows.
+
+### Fix — tools/git_lock.py
+
+- **`_is_git_process_running()`**: psutil -> tasklist (Win) -> pgrep (Linux).
+- **`_clear_stale_index_lock(repo_path, *, _wait_timeout=10.0)`**: called inside
+  `git_serialize_lock()` before acquiring its own flock, on both platforms.
+  - Lock absent: no-op.
+  - Age > 30 s and no git running: `os.unlink()`.
+    - Windows: succeeds; logs "removed stale .git/index.lock (age Ns)".
+    - Linux/virtiofs EPERM: logs actionable `Remove-Item` hint and continues.
+      Plumbing-only callers (git_plumbing_commit) are unaffected.
+  - Lock appears active: waits up to _wait_timeout s, then RuntimeError.
+- **Exception path**: second cleanup pass if a subprocess leaves a new lock.
+
+### One-time manual step required
+
+A 9-hour stale lock exists now (Linux cannot delete it). Run once on Windows:
+
+```powershell
+Remove-Item C:\Users\kewjr\BattureBot\.git\index.lock
+```
+
+After that, the new code handles future stale locks automatically on Windows.
+
+### Tests — tests/test_git_index_lock_cleanup.py (9 tests, all green)
+
+test_no_lock_is_noop, test_stale_lock_removed, test_stale_lock_removed_default_git_check,
+test_fresh_lock_raises_after_timeout, test_lock_cleared_while_waiting,
+test_git_running_keeps_fresh_lock_waiting, test_stale_lock_cleared_before_yield,
+test_no_lock_context_enters_cleanly, test_returns_bool
+
+---
+
+## 2026-06-10 — INDEX_STAGED_STATE_CHECK_macro_sentinel
+
+**Tag:** INDEX_STAGED_STATE_CHECK_macro_sentinel
+**Status:** COMPLETE — no action required.
+**Requested by:** Coordinator
+
+**Findings:**
+- `git status` ran clean — no `index.lock` present.
+- `git diff --cached macro_sentinel.py` produced no output (nothing staged).
+- `git ls-files --stage macro_sentinel.py` confirmed index blob hash `458afc986130af863229f49b78410ea6eb71bc7a` matches HEAD exactly (stage 0).
+- The stale staged state described in the task had already been resolved by a prior session.
+- No plumbing fix needed; no files changed.
+
+---
+
 ## 2026-06-10 — FOREX_TEST_LOG_CONTAMINATION
 
 **Tag:** FOREX_TEST_LOG_CONTAMINATION
@@ -55,6 +324,46 @@ for _lg, _h in _restored_handlers:
 **Files changed:**
 - `tests/conftest.py` — added forex logger FileHandler isolation
 - `tools/git_plumbing_commit.py` — new; virtiofs-safe git plumbing commit wrapper
+
+---
+
+## 2026-06-10 — FOREX-W001 (NO-OP: XAU_USD already in instrument universe)
+
+**Tag:** FOREX-W001
+**Status:** NO CHANGE MADE — XAU_USD was already present. See investigation findings.
+**Requested by:** Coordinator (watchlist addition task)
+
+### Investigation
+
+Coordinator task requested adding XAU_USD to the OANDA forex bot's scan universe, citing a missed gold trade.
+
+**Finding:** XAU_USD is already the **first** instrument in `forex_bot.py`'s `INSTRUMENTS` list (line 184, working tree). No modification was needed or made.
+
+```python
+# forex_bot.py line 182-193 (working tree — multi-pair expansion, uncommitted as of 2026-06-10)
+INSTRUMENTS: List[Instrument] = [
+    Instrument("XAU_USD", "XAU", "USD", "metal", "metal"),   # ← already present
+    Instrument("EUR_USD", "EUR", "USD", "fx",    "EUR_USD"),
+    ...
+]
+```
+
+`PRICE_PRECISION["XAU_USD"] = 3` and the DXY INVERSE filter for metals are both correctly configured. Commodity-instrument handling (pip size, sizing) was verified intact.
+
+**Note on HEAD vs working tree:** The HEAD-committed `forex_bot.py` is the original single-instrument XAU-only bot (`SYMBOL = "XAUUSD"`). The working tree holds a multi-pair expansion (also XAU_USD first) that has not yet been committed. Both versions include XAU_USD.
+
+**Note on `_coordinator_fx_short.py` comment:** That file contains "(XAU_USD was confirmed INSTRUMENT_NOT_TRADEABLE on this forex-only account)" — this was a historical note from a one-shot coordinator script for a different account context. It does not reflect the current working tree or the multi-pair expansion.
+
+### Likely cause of missed trade (not investigated here)
+
+The trade was NOT missed because XAU_USD was absent. Possible causes to investigate:
+1. **DXY filter** — `if sig == "LONG" and dxy == "UP": return "DXY uptrend blocks metal longs"`. Check `logs/forex_bot.log` for "DXY uptrend blocks metal longs" on the date in question.
+2. **Second-touch filter** — `if not has_second_touch(sigs, i, sig)`. Recently raised to `SECOND_TOUCH_LOOKBACK=80` (commit fbc7716). Check log for "no second touch".
+3. **Trend alignment** — requires daily AND weekly trend both UP/DOWN.
+4. **Realized vol gate** — skips if 30d annualised vol > 60%.
+5. **Multi-pair expansion uncommitted** — if the NSSM service somehow ran the HEAD (single-instrument) version, the daily scan logic is different but XAU_USD is still the only instrument.
+
+**Coordinator action:** Check `logs/forex_bot.log` for the scan cycle that should have caught the signal to identify the actual gate that fired.
 
 **Commit:** `8d86a93c5a6c28e7b392f1c771e18c9f52dc32f8`
 
@@ -618,7 +927,7 @@ Static fallback `sour_mb=263.0` gives 35.1M bbl usable and 66-day runway. The th
 #### 3. OANDA practice account reset — exact steps
 
 **OANDABroker** in `forex_broker.py` connects to `api-fxpractice.oanda.com` using:
-- `config.OANDA_API_KEY = "fa54b2708ef8e16c9cd6bbe59b83d6cc-f904a7b71baca7f38d43bb12bf27711b"`
+- `config.OANDA_API_KEY = "<REDACTED — see config.py, which is gitignored>"`
 - `config.OANDA_ACCOUNT_ID = "101-001-22818763-001"`
 
 Note: `forex_layer.py` uses **ETF proxies via Alpaca** (UUP, UDN, FXE, FXB, FXY), not OANDA directly. The direct OANDA connection is in `forex_bot.py` via `OANDABroker`. The forex_layer is therefore reset automatically when Alpaca is reset.

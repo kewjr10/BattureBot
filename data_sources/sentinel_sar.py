@@ -39,9 +39,25 @@ import json
 import logging
 import math
 import os
+import re
 import time
 import zipfile
 from typing import Dict, List, Optional, Tuple
+
+
+def _safe_scene_name(scene_name: str) -> str:
+    """Collapse an externally-supplied scene name to a path-safe token.
+
+    ``scene_name`` originates from the CDSE OData API response (``Name`` field)
+    and is interpolated into filesystem paths. Restricting it to an allowlist
+    (and neutralizing parent-dir refs) prevents directory traversal out of
+    ``SAR_CACHE_DIR``. Sentinel-1 scene IDs are alphanumeric plus ``_.-`` so
+    this is lossless for real data.
+    """
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", scene_name or "")
+    cleaned = cleaned.replace("..", "_")          # kill parent-dir sequences
+    cleaned = cleaned.lstrip(".")                 # no leading-dot tricks
+    return cleaned or "scene"                     # never empty
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +131,16 @@ _TOKEN_CACHE: Dict[str, object] = {"token": None, "expires_at": 0.0}
 # ``error_description``), surfaced to logs and the dashboard health probe so an
 # operator sees *why* auth failed. None when the last attempt succeeded.
 _LAST_AUTH_ERROR: Optional[str] = None
+
+
+# ── Signal-health integration ─────────────────────────────────────────────
+def _update_health(status: str, error: Optional[str] = None) -> None:
+    """Register SAR source health — local import so signal_health is optional."""
+    try:
+        import signal_health as _sh
+        _sh.update_signal_health("sar", status, error)
+    except Exception:
+        pass  # signal_health unavailable — degrade silently
 
 
 # ── Small indirections (so tests can pin the clock / probe availability) ────
@@ -305,8 +331,11 @@ def download_scene(scene_id: str, scene_name: str,
     credentials / requests / download failure (never raises).
     """
     os.makedirs(SAR_CACHE_DIR, exist_ok=True)
-    cropped_path = os.path.join(SAR_CACHE_DIR, f"{scene_name}_aoi.tif")
-    extract_dir = os.path.join(SAR_CACHE_DIR, scene_name)
+    # scene_name is externally supplied (CDSE OData "Name") — sanitize before it
+    # touches the filesystem to block path traversal out of SAR_CACHE_DIR.
+    safe_name = _safe_scene_name(scene_name)
+    cropped_path = os.path.join(SAR_CACHE_DIR, f"{safe_name}_aoi.tif")
+    extract_dir = os.path.join(SAR_CACHE_DIR, safe_name)
 
     # Cache hit: cropped AOI tif, or a previously extracted measurement tif.
     if os.path.exists(cropped_path):
@@ -321,7 +350,7 @@ def download_scene(scene_id: str, scene_name: str,
         logger.warning("sentinel_sar: cannot download %s — SAR offline", scene_name)
         return None
 
-    zip_path = os.path.join(SAR_CACHE_DIR, f"{scene_name}.zip")
+    zip_path = os.path.join(SAR_CACHE_DIR, f"{safe_name}.zip")
     url = f"{ODATA_URL}({scene_id})/$value"
     try:
         with requests.get(url, headers={"Authorization": f"Bearer {token}"},
@@ -335,6 +364,12 @@ def download_scene(scene_id: str, scene_name: str,
                     if chunk:
                         fh.write(chunk)
         with zipfile.ZipFile(zip_path) as zf:
+            # Zip-Slip guard: reject members that resolve outside extract_dir.
+            dest_root = os.path.realpath(extract_dir)
+            for member in zf.namelist():
+                target = os.path.realpath(os.path.join(extract_dir, member))
+                if target != dest_root and not target.startswith(dest_root + os.sep):
+                    raise ValueError(f"unsafe zip member escapes cache dir: {member!r}")
             zf.extractall(extract_dir)
     except Exception as e:
         logger.warning("sentinel_sar: download/extract %s error: %s", scene_name, e)
@@ -544,8 +579,10 @@ def check_location_change(location_id: str, event_date: str,
     Heavy (downloads two scenes) — callers MUST run this off the macro loop.
     """
     if not _RASTERIO_AVAILABLE:
+        _update_health("error", "rasterio not installed")
         return {"status": "sar_unavailable", "reason": "rasterio not installed"}
     if not credentials_available():
+        _update_health("error", "credentials not configured")
         return {"status": "sar_unavailable", "reason": "credentials not configured"}
 
     loc = _lookup_location(location_id)
@@ -591,12 +628,14 @@ def check_location_change(location_id: str, event_date: str,
     before_path = download_scene(pre["id"], pre["name"], bbox=bbox)
     after_path = download_scene(post["id"], post["name"], bbox=bbox)
     if not before_path or not after_path:
+        _update_health("error", f"scene download failed for {location_id}")
         return {"status": "download_failed",
                 "location_id": location_id,
                 "message": "one or both scenes failed to download"}
 
     result = compute_change(before_path, after_path, bbox)
     if result.get("status") == "sar_unavailable":
+        _update_health("error", result.get("reason", "compute_change failed"))
         return result
     result["status"] = "ok"
     result["location_id"] = location_id
@@ -604,6 +643,7 @@ def check_location_change(location_id: str, event_date: str,
     result["event_date"] = str(event_date)
     result["pre_scene"] = pre["name"]
     result["post_scene"] = post["name"]
+    _update_health("ok")
     return result
 
 

@@ -28,9 +28,9 @@ as references or imports, not as working code.
 swing_trading_bot_v2.py:1043-1045 contains hardcoded Schwab API credentials
 in plain source code:
 
-    CLIENT_ID     = "pa1dMzW0BUrmDM6wAVELEYYmrrgA0hUakGrJr07AzAfWPR2T"
-    CLIENT_SECRET = "HYTebc20BcutCLtYwFKGp5hXtYGNp6GQnSflEjwt7uM421veVy46dpcWNHP7K0TM"
-    ACCOUNT_ID    = "15355489"
+    CLIENT_ID     = "<REDACTED>"
+    CLIENT_SECRET = "<REDACTED>"
+    ACCOUNT_ID    = "<REDACTED>"
 
 These credentials grant access to real brokerage account funds. If this file
 is ever committed to git, shared, or synced to cloud storage, the account is

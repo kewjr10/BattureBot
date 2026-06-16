@@ -600,8 +600,14 @@ class ScalpLayer:
                                    "pnl": round(pnl, 2)})
                     self._record_day_trade(symbol)
                     continue
-            except Exception:
-                pass
+            except Exception as e:
+                # Exit-path guard: never silently swallow. A failure here can
+                # leave a forced-close position unrecorded (lost P&L / day-trade)
+                # or fall through to normal-exit logic with a stale state.
+                logger.error(
+                    f"SCALP overnight-guard failed for {symbol} "
+                    f"(entry_date={entry_date}): {e}"
+                )
 
             # ── EOD force-close ───────────────────────────────────────────────
             if is_eod:

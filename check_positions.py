@@ -3,8 +3,11 @@ import urllib.request
 import json
 import sys
 
-API_KEY = "REDACTED_ALPACA_KEY"
-SECRET_KEY = "REDACTED_ALPACA_SECRET"
+import config
+
+# Credentials are loaded from config.py (gitignored) — never hardcode secrets here.
+API_KEY = config.ALPACA_API_KEY
+SECRET_KEY = config.ALPACA_SECRET_KEY
 BASE_URL = "https://paper-api.alpaca.markets"
 
 headers = {
