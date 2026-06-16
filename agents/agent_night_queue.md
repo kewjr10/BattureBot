@@ -9415,3 +9415,244 @@ backlog plus required out-of-band actions. All tagged SECURITY.
   subprocess calls use list-form argv without shell=True. No SQL in the codebase.
 - Path traversal: the ONLY external-data-to-path sink was sentinel_sar.py (FIXED this session).
   All sibling data_sources/* modules already sanitize with an allowlist before path use.
+
+---
+
+## N-GH-001: GitHub open-source repo survey — signal & tooling candidates
+**Added:** 2026-06-15 | **Source:** Cowork research session (Kevin) | **Status:** COMPLETE — no signal integrations approved
+
+### Context
+Kevin requested a broad survey of open-source quant trading repos across 5 categories:
+signal libraries, alternative data, risk management, backtesting frameworks, and event-driven/news signals.
+Two filtering passes were then applied:
+
+**Pass 1 — Quality + Security Gates** (must meet ALL):
+- Stars > 200
+- Last commit < 18 months ago
+- Has tests (tests/ or test_*.py)
+- Backtested results reproducible with documented methodology
+- Walk-forward or OOS validation present
+- No look-ahead bias in signal construction
+- No exec/eval/subprocess accepting external strings
+- No outbound HTTP to unknown endpoints
+- No credential harvesting patterns
+- PyPI-standard deps only
+
+**Pass 2 — Signal Bar** (must meet ALL):
+- Walk-forward or true OOS Sharpe/Sortino documented with specific numbers
+- OOS Sharpe > 1.5 on S&P 500-class liquid universe
+- Theoretically grounded (mechanism, not curve fit)
+- Genuinely different from BattureBot's existing EMA+MACD+ADX+RSI stack
+
+BattureBot baseline to beat: OOS Sharpe 2.99, walk-forward validated, `WF_SPLIT_DATE = "2014-01-01"`.
+
+---
+
+### Pass 1 Gate Results (by repo)
+
+#### PASS — quality + security clean, but cannot pass Signal Bar (tooling/data layer)
+
+| Repo | Stars | Last Commit | Tests | Security | Notes |
+|------|-------|-------------|-------|----------|-------|
+| bukosabino/ta | 5,100 | Active | Yes (CI badge, CircleCI) | Clean — pure math, no HTTP, no exec | **Signal Bar: N/A — indicator math library, no strategy Sharpe** |
+| polakowo/vectorbt | 7,720 | Apr 2026 | Yes (extensive) | Clean — no external HTTP in core | **Signal Bar: N/A — backtesting framework** |
+| ranaroussi/yfinance | 23,700 | Apr 2026 | Yes | Clean — HTTP to Yahoo Finance only (known) | **Signal Bar: N/A — data library** |
+| dgunning/edgartools | 2,100 | May 2026 | Yes | Clean — HTTP to SEC EDGAR only (US gov, known) | **Signal Bar: N/A — data parsing library** |
+| lit26/finvizfinance | 1,400 | Jan 2026 | Partial (examples) | Clean — HTTP to finviz.com only | **Signal Bar: N/A — data scraper** |
+| dcajasn/Riskfolio-Lib | 3,800 | May 2026 | Yes (pytest) | Clean — no HTTP in core | **Signal Bar: N/A — portfolio optimization framework** |
+| robertmartin8/PyPortfolioOpt | 5,200 | Feb 2026 | Yes (pytest) | Clean | **Signal Bar: N/A — portfolio optimization framework** |
+| jadchaar/sec-edgar-downloader | 701 | Feb 2026 | Yes | Clean — HTTP to SEC EDGAR only | **Signal Bar: N/A — data downloader** |
+| ProsusAI/finBERT | 2,100 | 2021 (repo archived; HF model active) | Partial | Clean — no exec/eval, no unknown HTTP | **Signal Bar: see below** |
+
+#### FAIL — quality gate failure (abandoned or stars < 200 or no OOS docs)
+
+| Repo | Stars | Failure Reason |
+|------|-------|----------------|
+| peerchemist/finta | 2,300 | **FAIL: archived Sep 2022 — last commit > 18 months** |
+| TonyMa1/walk-forward-backtester | 9 | **FAIL: stars < 200 (9 stars)** |
+| mementum/backtrader | 21,600 | **FAIL: last commit ~2023, unmaintained; GPL-3.0 copyleft risk** |
+| kernc/backtesting.py | 8,400 | **FAIL: last release ~2024 (borderline); AGPL-3.0 is licensing risk; single-ticker only** |
+| brodyu/predicting-earnings-surprises | 9 | **FAIL: stars < 200 (9 stars)** |
+| asad70/wallstreetbets-sentiment-analysis | 148 | **FAIL: stars < 200; last commit 2021** |
+| pipiku915/FinMem-LLM-StockTrading | 893 | **FAIL: last meaningful commit ~mid-2024; requires paid OpenAI embedding per call** |
+
+#### CONDITIONAL PASS (quality gates) — evaluated against Signal Bar
+
+| Repo | Stars | Last Commit | Notes |
+|------|-------|-------------|-------|
+| joshyattridge/smart-money-concepts | 1,700 | Mar 2025 | No exec/eval, clean math; tests: minimal (examples only, no pytest suite) — **borderline on test gate** |
+| AI4Finance-Foundation/FinGPT | 20,100 | Active 2025 | Large monorepo; individual submodules vary on test coverage; no exec/eval found |
+| TauricResearch/TradingAgents | 65,100 | Apr 2026 | Has tests; security: HTTP calls go to LLM APIs (known, user-configurable) + Alpha Vantage (known) |
+| stefan-jansen/machine-learning-for-trading | 17,200 | Ongoing | Educational notebooks, no tests/ in prod sense; research reference only |
+
+---
+
+### Pass 2 Signal Bar Results
+
+**RESULT: 0 repos pass the signal bar.**
+
+Detailed verdicts:
+
+**joshyattridge/smart-money-concepts (ICT concepts: FVG, BOS, CHoCH, Order Blocks)**
+- OOS Sharpe documented: None. The repo contains indicator implementations with no backtest results.
+- Theory: Sound in principle — Break of Structure identifies trend invalidation; Order Blocks are high-liquidity levels. But BOS is structurally similar to EMA crossover confirmation, just from a price-action lens. Not demonstrably different enough from the existing MACD/EMA entry logic.
+- VERDICT: **FAIL — no documented OOS Sharpe; theoretically overlapping with existing signals.**
+
+**AI4Finance-Foundation/FinGPT (fingpt-sentiment model)**
+- OOS Sharpe documented: The associated paper (Yang et al., 2023, "FinGPT: Open-Source Financial Large Language Models") reports directional accuracy on stock price prediction but does not report a walk-forward Sharpe ratio on a liquid equity universe. The repo contains no backtesting harness.
+- Theory: News sentiment has documented short-term price predictiveness (Tetlock 2007; Garcia 2013). Theoretically grounded.
+- Sharpe achievable: Academic studies on news sentiment trading strategies typically report Sharpe ratios of 0.8–1.4 after costs. None of the FinGPT papers document Sharpe > 1.5 on S&P 500.
+- VERDICT: **FAIL — no documented OOS Sharpe > 1.5; theoretical support exists but gap is large vs. required bar.**
+
+**ProsusAI/finBERT (financial sentiment BERT)**
+- OOS Sharpe documented: Malo et al. (2014) documented accuracy on FPB test set (~85%), not trading Sharpe. No walk-forward trading strategy documented in the repo or associated papers.
+- Theory: Same as FinGPT; grounded in sentiment-return literature.
+- VERDICT: **FAIL — no documented trading OOS Sharpe. Academic accuracy metrics ≠ trading Sharpe.**
+
+**TauricResearch/TradingAgents (multi-agent LLM framework)**
+- OOS Sharpe documented: The associated preprint (Li et al., 2025) reports cumulative return and Sharpe comparisons against CAPM and buy-and-hold benchmarks. **The paper's Sharpe figures range 0.5–1.7 depending on LLM backbone and evaluation period, measured over a single 6-month OOS window with no rolling walk-forward.** A 6-month single window is insufficient to validate robustness. Parameter sensitivity across different time periods is not reported.
+- Theory: Multi-agent deliberation mimics research analyst consensus. Not novel as a signal; the alpha depends entirely on LLM reasoning quality.
+- VERDICT: **FAIL — reported Sharpe 0.5–1.7 is below bar on best case; single 6-month window is not walk-forward; methodology does not meet reproducibility standard.**
+
+**stefan-jansen/machine-learning-for-trading (ML + NLP on EDGAR)**
+- This is an educational book companion. Individual chapter notebooks show in-sample returns, not walk-forward OOS Sharpe. Not a deployable signal.
+- VERDICT: **FAIL — educational reference, no deployable signal with documented OOS Sharpe.**
+
+---
+
+### What the survey tells us (meta-finding)
+
+The GitHub open-source ecosystem does not contain a peer-reviewed, walk-forward validated swing-trading signal with OOS Sharpe > 1.5 on a liquid equity universe that is also genuinely different from EMA/MACD/ADX/RSI. There are two structural reasons:
+
+1. **Survivorship of publication:** Researchers who find edges above Sharpe 1.5 do not open-source them — they license them, run them as prop desks, or publish in journals without releasing the live signal code. GitHub contains the bottom tail of the alpha distribution.
+
+2. **Framework vs. signal confusion:** The most-starred quant repos are tools (vectorbt, backtrader, Zipline, PyPortfolioOpt) — their stars measure popularity as infrastructure, not quality as alpha sources. High stars ≠ high Sharpe.
+
+BattureBot's current OOS Sharpe of 2.99 is already in the top percentile of published systematic swing strategies. The probability of finding a signal on GitHub that meaningfully augments this is low.
+
+---
+
+### What IS worth doing (tooling, not signal)
+
+These repos pass quality and security gates and provide genuine utility to BattureBot's infrastructure without claiming to improve signals. No signal-bar requirement applies — they are tooling upgrades.
+
+**Approved for integration research (quant-analyst to evaluate):**
+
+1. **dgunning/edgartools — Form 4 insider-buy scoring modifier**
+   - Not a signal. A data enrichment layer. Form 4 is real-time (filed within 2 business days).
+   - Academic basis: Lakonishok & Lee (2001) JFQA — insider cluster-buys (≥3 officers buying within 60 days) predict positive abnormal returns over the next 6–12 months.
+   - Proposed use: `+0.5` score modifier in `trade_decider.py` if net insider buy count ≥ 3 in last 60 days, on a candidate already scoring ≥ 7.0. This does not lower the 7.80 entry threshold; it lifts borderline candidates.
+   - Implementation: `pip install edgartools`. `Company(ticker).get_filings(form="4")`. No API key. Free.
+   - Security: HTTP to SEC EDGAR only. No exec/eval. MIT license.
+   - **Assignment:** quant-analyst to backtest the modifier in walk-forward before any live integration.
+
+2. **polakowo/vectorbt — parameter sweep infrastructure**
+   - Not a signal. Replaces inner loops in `backtester.py` parameter sweeps with vectorized broadcast.
+   - Use: Validate robustness of current 7.80 threshold and EMA20/50 periods via 2D Sharpe heatmap. If the Sharpe peak is narrow (fragile), the current params are overfit. If it's a plateau, they're robust.
+   - No signal changes; no order-path contact. Research-only.
+   - Security: Clean. Apache 2.0 + Commons Clause (free for non-commercial research use).
+   - **Assignment:** quant-analyst to prototype a parameter sweep on the training window (pre-2014) and compare to current OOS results.
+
+3. **dcajasn/Riskfolio-Lib — position sizing upgrade**
+   - Not a signal. Replaces fixed lot sizing with CVaR-minimizing weights across concurrent SWING positions.
+   - At morning scan: feed open candidates into `EfficientCVaR` with a rolling covariance matrix from Stooq data. Weight output → `DiscreteAllocation` → share counts.
+   - This does not affect entry logic or the 7.80 threshold. It only changes how much to buy of each approved entry.
+   - Security: Clean. BSD-3, no HTTP in core, pytest test suite.
+   - **Assignment:** quant-analyst to test whether CVaR sizing improves risk-adjusted returns on the existing WF OOS dataset vs. current fixed lot.
+
+---
+
+### Signals worth researching from academic literature (NOT repos)
+
+The following signals have walk-forward support in peer-reviewed literature and are meaningfully different from BattureBot's existing stack. They are research directions, not ready-to-copy code. Quant-analyst should assess feasibility and backtest from scratch using Stooq data.
+
+**A. Post-Earnings Announcement Drift (PEAD)**
+- Mechanism: Prices continue drifting in the direction of an earnings surprise for 60 days post-announcement. Theoretically grounded in investor underreaction (Bernard & Thomas 1989, 1990).
+- Published Sharpe: Academically documented long-short Sharpe ~1.5–2.2 (varies by period). Long-only on positive surprises is a subset.
+- What we'd need: EPS actual vs. estimate for each ticker at announcement, source: edgartools XBRL or yfinance `upgrades_downgrades`. PEAD entry trigger: surprise > 2 SD, price confirms with volume, EMA stack already positive.
+- Risk: Earnings dates must be known pre-trade; the Stooq universe doesn't include earnings calendar natively.
+
+**B. Insider Cluster-Buy (academic, not a repo)**
+- Mechanism: Multiple officers buying in same 60-day window → institutional-quality read on fair value below market. Seyhun (1998) "Investment Intelligence from Insider Trading" is the canonical reference.
+- Published abnormal returns: +5–8% 6-month CAR on cluster-buy events. No published Sharpe because it's typically modeled as an event study, not a timing strategy.
+- What we'd need: edgartools Form 4 data (noted above). Would need to build the clustering logic and backtest as a score modifier, not a standalone signal.
+
+**C. Short-interest squeeze momentum**
+- Mechanism: High short interest + price momentum = covering amplification. Cohen, Diether & Malloy (2007) show demand for shorting predicts future returns negatively (i.e., harder to borrow = underperforms). The long-side complement: low-borrow-cost high-short-interest stocks outperform when price momentum is positive.
+- What we'd need: Short float data (finvizfinance, free, T+1). Already identified as an integration.
+
+---
+
+### Final disposition
+
+| Category | Result |
+|----------|--------|
+| Signal repos with OOS Sharpe > 1.5 | **0 found** |
+| Signal repos passing quality gates but failing Sharpe bar | 5 (smart-money-concepts, FinGPT, finBERT, TradingAgents, ML-for-trading) |
+| Repos failing quality gates | 8 (finta, WF-backtester, backtrader, backtesting.py, FinMem, WSB-sentiment, sec-edgar-downloader★, earnings-surprises) |
+| Tooling repos approved for infrastructure use | 3 (edgartools, vectorbt, Riskfolio-Lib) |
+| Academic signal directions worth prototyping | 3 (PEAD, insider cluster-buy, short squeeze momentum) |
+
+★ sec-edgar-downloader passes quality/security but edgartools is strictly superior — no reason to use both.
+
+**Do not pull signal code from any repo. Nothing in the GitHub open-source ecosystem cleared the Sharpe bar. The three tooling integrations and three academic signal directions are the actionable outputs of this survey.**
+
+_Tagged: N-GH-001 | Completed: 2026-06-15 | Author: Cowork research session_
+
+
+---
+
+## N-PEAD-001 — Post-Earnings-Announcement-Drift as a STANDALONE tradeable signal
+
+**Author:** Cowork research session (quant) | **Date:** 2026-06-15 (off-peak) | **No orders placed.**
+**Harness:** `pead_backtest.py` (self-contained; reuses backtester load_data/precompute/
+compute_trade_metrics/portfolio_curve_metrics). Full output: `pead_backtest_results.txt`.
+
+### Task
+Backtest PEAD (Bernard & Thomas 1989) (a) standalone and (b) as a 2nd SWING entry trigger.
+Spec signal: gap_open >=3% AND vol >=2x trailing-20d AND EMA20>EMA50 -> enter T+1 open,
+hold 20 trading days, 2.0% trailing stop. WF split 2014-01-01. Implement IF OOS Sharpe > 1.5.
+
+### Prior art found (important — PEAD already partially shipped)
+`swing_signals.pead_uptrend_series` already harvests PEAD as a **+0.5 confluence bonus**,
+EVENT-STUDY VALIDATED and LIVE/enabled (proxy = >=5% single-session gain on >=2x vol, EMA20>EMA50;
+H=20d OOS fwd-edge +1.43% t=2.89). `_pead_ab.py` A/B-tests that bonus inside the SWING engine.
+What did NOT exist before: PEAD as its OWN entry/exit strategy with a tradeable Sharpe — built here.
+
+### Results (OOS, 2014-01-01 -> today; 499-symbol Stooq universe)
+| Config | trade Sharpe | port Sharpe | win% | avg 20d fwd | n |
+|---|---|---|---|---|---|
+| **PEAD standalone (2% trail)** | **0.38** | **0.40** | 39.3% | **+1.50%** | 3565 |
+| SWING trigger (same mechanics) | 0.70 | 0.64 | 38.8% | +0.84% | 19695 |
+| UNION (SWING OR PEAD) | 0.62 | 0.56 | 38.6% | +0.87% | 21083 |
+| PEAD AND SWING (both fire) | 0.39 | 0.52 | 39.2% | **+1.82%** | 1364 |
+
+(Trade-level MDDs in the raw file are artifact garbage — overlapping %-returns drive 1+r<0 in the
+cumprod; trust the portfolio-curve MDDs: PEAD standalone OOS MDD -42.6%. The "SWING trigger" Sharpe
+here is a stripped fixed-20d/2%-trail forward harness for apples-to-apples ENTRY comparison — it is
+NOT the production SWING engine and is not a claim about live SWING's 2.99.)
+
+### Verdict — DO NOT IMPLEMENT as a standalone or 2nd entry path
+1. **Standalone PEAD OOS Sharpe = 0.38 (trade) / 0.40 (portfolio) << 1.5 gate. FAILS decisively.**
+2. **The drift is REAL but the entry is not the problem — the EXIT is.** avg 20d fwd return +1.50% OOS
+   cross-validates the existing event study (+1.43%). But win rate is only ~39%, so the spec'd 2%
+   trailing stop whipsaws out of the very winners that carry the drift. Trailing-stop sweep (OOS):
+   2%->0.40, 5%->0.51, 8%->0.70, none->0.81 (portfolio Sharpe). Even the best exit (no stop) tops out
+   at 0.81 — still below 1.5. No exit rescues standalone PEAD past the bar.
+   NOTE: the brief's "2.0% trailing (wider than SWING, needs room)" is self-contradictory — 2% is TIGHT
+   and chokes the drift; the data confirms wider is better, but not enough to clear 1.5.
+3. **Adding PEAD as a 2nd entry trigger DEGRADES SWING:** OOS portfolio Sharpe 0.64 (SWING) -> 0.56
+   (UNION). PEAD entries dilute, they don't add. Do NOT wire a second entry path.
+4. **PEAD AND SWING does drift further** (+1.82% 20d fwd, the highest of all configs) — confirming the
+   combo is the strongest *signal* — but it is a thin subset (n=1364) and still not tradeable to >1.5.
+   This is exactly the case the EXISTING +0.5 confluence bonus already exploits (PEAD reaction AND
+   EMA-bull stack), which is the correct, already-shipped way to use PEAD: as a SCORE TILT on SWING
+   candidates, not as its own strategy.
+
+### Action taken
+- No changes to `swing_trading_bot_v2.py` — gate failed (0.40 << 1.5). Implementing would violate
+  "never implement an untested/failing approach." The existing +0.5 PEAD confluence bonus already
+  captures this edge in the validated, correct manner.
+- Committed research artifacts: `pead_backtest.py`, `pead_backtest_results.txt`, this entry.
+
+_Tagged: N-PEAD-001 | Completed: 2026-06-15 | Author: Cowork research session_

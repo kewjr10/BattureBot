@@ -1,0 +1,63 @@
+================================================================================================
+PEAD STANDALONE STRATEGY BACKTEST  (research only — no orders)
+  Signal : gap_open>=3%  vol>=2.0x20d  EMA20>EMA50
+  Trade  : enter T+1 open, hold 20d, 2% trailing stop
+  Split  : IS < 2014-01-01  |  OOS >= 2014-01-01   (WF_SPLIT_DATE)
+================================================================================================
+
+Loading universe (equities, liquidity-filtered)…
+  499 tradeable symbols
+
+------------------------------------------------------------------------------------------------
+TRADE-LEVEL METRICS  (compute_trade_metrics — codebase signal-Sharpe standard)
+------------------------------------------------------------------------------------------------
+
+PEAD standalone
+  FULL  n= 7939  Sharpe=  0.28  win= 38.4%  PF= 1.07  avgW= 4.93%  avgL= -2.88%  MDD=-100.4%  avgFwd20=+1.84%
+  IS    n= 4374  Sharpe=  0.22  win= 37.8%  PF= 1.06  avgW= 5.34%  avgL= -3.06%  MDD=-100.4%  avgFwd20=+2.12%
+  OOS   n= 3565  Sharpe=  0.38  win= 39.3%  PF= 1.08  avgW= 4.44%  avgL= -2.65%  MDD=-102.4%  avgFwd20=+1.50%
+
+SWING trigger
+  FULL  n=49978  Sharpe=  1.26  win= 39.5%  PF= 1.14  avgW= 4.32%  avgL= -2.46%  MDD=-496125.9%  avgFwd20=+1.12%
+  IS    n=30283  Sharpe=  1.66  win= 40.0%  PF= 1.18  avgW= 4.45%  avgL= -2.51%  MDD=-496125.9%  avgFwd20=+1.30%
+  OOS   n=19695  Sharpe=  0.70  win= 38.8%  PF= 1.09  avgW= 4.11%  avgL= -2.39%  MDD=-230.0%  avgFwd20=+0.84%
+
+UNION (SWING|PEAD)
+  FULL  n=53231  Sharpe=  1.15  win= 39.4%  PF= 1.13  avgW= 4.38%  avgL= -2.51%  MDD=-2292579.1%  avgFwd20=+1.17%
+  IS    n=32148  Sharpe=  1.52  win= 39.8%  PF= 1.17  avgW= 4.53%  avgL= -2.56%  MDD=-2292579.1%  avgFwd20=+1.37%
+  OOS   n=21083  Sharpe=  0.62  win= 38.6%  PF= 1.07  avgW= 4.13%  avgL= -2.42%  MDD=-131.3%  avgFwd20=+0.87%
+
+PEAD & SWING
+  FULL  n= 3084  Sharpe=  0.31  win= 38.2%  PF= 1.11  avgW= 5.02%  avgL= -2.80%  MDD= -90.7%  avgFwd20=+1.90%
+  IS    n= 1720  Sharpe=  0.25  win= 37.4%  PF= 1.09  avgW= 5.30%  avgL= -2.91%  MDD= -90.7%  avgFwd20=+1.98%
+  OOS   n= 1364  Sharpe=  0.39  win= 39.2%  PF= 1.13  avgW= 4.68%  avgL= -2.66%  MDD= -88.9%  avgFwd20=+1.82%
+
+------------------------------------------------------------------------------------------------
+PORTFOLIO-CURVE SHARPE  (equal-weight daily avg — trade-level understates ~2x)
+------------------------------------------------------------------------------------------------
+  PEAD standalone         FULL Sharpe= 0.35 CAGR=   5.5% MDD= -77.6%   OOS Sharpe= 0.40 CAGR=   6.0% MDD= -42.6%
+  SWING trigger           FULL Sharpe= 0.43 CAGR=   5.6% MDD= -67.7%   OOS Sharpe= 0.64 CAGR=   8.6% MDD= -29.1%
+  UNION (SWING|PEAD)      FULL Sharpe= 0.39 CAGR=   5.2% MDD= -59.3%   OOS Sharpe= 0.56 CAGR=   7.0% MDD= -34.3%
+  PEAD & SWING            FULL Sharpe= 0.25 CAGR=   2.1% MDD= -68.5%   OOS Sharpe= 0.52 CAGR=   7.6% MDD= -45.2%
+
+------------------------------------------------------------------------------------------------
+PEAD TRAILING-STOP SENSITIVITY  (OOS)
+------------------------------------------------------------------------------------------------
+  trail=2%     TRADE n= 3565  Sharpe=  0.38  win= 39.3%  PF= 1.08  avgW= 4.44%  avgL= -2.65%  MDD=-102.4%  PORT Sharpe= 0.40 CAGR=   6.0%
+  trail=5%     TRADE n= 3495  Sharpe=  0.97  win= 46.5%  PF= 1.27  avgW= 6.33%  avgL= -4.34%  MDD=-107.6%  PORT Sharpe= 0.51 CAGR=   7.7%
+  trail=8%     TRADE n= 3455  Sharpe=  1.24  win= 52.6%  PF= 1.39  avgW= 6.69%  avgL= -5.34%  MDD=-100.0%  PORT Sharpe= 0.70 CAGR=  11.5%
+  trail=none   TRADE n= 3430  Sharpe=  1.42  win= 56.3%  PF= 1.53  avgW= 7.04%  avgL= -5.94%  MDD=-144.6%  PORT Sharpe= 0.81 CAGR=  14.5%
+
+------------------------------------------------------------------------------------------------
+PEAD GAP-THRESHOLD SENSITIVITY  (OOS, 2% trail)
+------------------------------------------------------------------------------------------------
+  gap>=3%  TRADE n= 3565  Sharpe=  0.38  win= 39.3%  PF= 1.08  avgW= 4.44%  avgL= -2.65%  MDD=-102.4%  PORT Sharpe= 0.40
+  gap>=4%  TRADE n= 2627  Sharpe=  0.37  win= 39.4%  PF= 1.10  avgW= 4.51%  avgL= -2.68%  MDD=-102.3%  PORT Sharpe= 0.09
+  gap>=5%  TRADE n= 1948  Sharpe=  0.45  win= 39.4%  PF= 1.14  avgW= 4.66%  avgL= -2.67%  MDD= -98.9%  PORT Sharpe= 0.28
+  gap>=7%  TRADE n= 1092  Sharpe=  0.46  win= 39.7%  PF= 1.19  avgW= 5.03%  avgL= -2.80%  MDD= -96.7%  PORT Sharpe= 0.57
+
+================================================================================================
+VERDICT
+  PEAD standalone OOS: trade-level Sharpe=0.38, portfolio Sharpe=0.40, win=39.3%, avgFwd20=+1.50%, n=3565
+  Implementation gate (OOS trade-level Sharpe > 1.5): FAIL (<=1.5)
+================================================================================================
