@@ -72,3 +72,20 @@ EXIT (tight, mandatory): time-stop 1-3 sessions; trailing stop ~8-10% / ~1x ATR;
 NEXT STEP: coordinator decision on whether to wire a catalyst-triggered momentum entry path; if
   approved, queue a backtest/score pass on MSTR + COIN + IBIT (momentum, short-hold) before any
   watchlist addition.
+
+### M-004 UPDATE (2026-06-15, coordinator direction): SHORT framework + tail scenario
+CORRECTION: the play is to SHORT the catalyst pump, not momentum-long. "short HOLDS, not short
+directional" = short HOLDING PERIODS (minutes-hours, NEVER overnight); enter on catalyst, exit to
+fiat immediately; size on volatility + exit liquidity (not thesis); the only objective is fiat
+conversion; never hold crypto as a standing position. 24/7 crypto = entry-timing edge only.
+
+BEST VEHICLE (short the pump): BITI (inverse-BTC ETF, buy-to-short -- no borrow/locate, defined
+risk, no single-name squeeze) = cleanest; COIN (borrowable single-name fade); MSTR (max torque but
+max squeeze/borrow risk). NOTE: Alpaca cannot short BTC spot, so the tradeable shorts are RTH-only.
+
+CANONICAL RULE now documented in moonshot_layer.py -> CRYPTO_TRADING_RULE (policy doc, not wired).
+
+TAIL SCENARIO (changes the rule): if oil settles Hormuz fees in crypto CONSISTENTLY/RECURRINGLY,
+that is the first commodity-backed non-state currency with genuine recurring demand (Hormuz ~20% of
+global oil) -> "a currency, not a Ponzi" -> REVISIT the no-holds/short-only framework (structural
+long may become valid). Until then: Ponzi, short-hold vol plays only.

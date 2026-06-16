@@ -27,6 +27,50 @@ MOON_TARGET    = 2.00    # close when premium reaches 2x entry
 MOON_DTE_EXIT  = 21      # close when DTE falls to 21 days (theta risk)
 MOON_MAX_HOLD  = 45      # hard max hold in calendar days
 
+# -----------------------------------------------------------------------------
+# CRYPTO TRADING RULE (policy -- documented per coordinator direction 2026-06-15)
+# -----------------------------------------------------------------------------
+# DOCUMENTATION ONLY. This is NOT wired into check_entry/check_exits below, which
+# trade long equity-option calls. A crypto execution path (short-equity / inverse
+# ETF, intraday minutes-to-hours cadence, news-catalyst trigger) is a NEW order
+# path and requires coordinator sign-off + build before any live use.
+CRYPTO_TRADING_RULE = """
+DEFAULT STANCE: crypto has no fundamental value (treat as a Ponzi). The ONLY
+permitted crypto exposure is short-duration, purely-directional MOMENTUM around a
+catalyst. Never a thesis long. Never hold crypto as a standing position.
+
+SETUP: a crypto Hormuz-fee-settlement headline (Iran / Persian Gulf Strait
+Authority / Trump / China / Tether) pumps a narrative and draws dumb-money inflow.
+
+TRADE ("short HOLDS, not short directional" = short HOLDING PERIODS):
+  - Ultra-short timeframe: minutes to hours. NEVER overnight.
+  - Enter on the catalyst, ride the momentum, EXIT TO FIAT IMMEDIATELY.
+  - The only objective is fiat conversion. Never hold crypto as a position.
+  - Size PURELY on volatility + exit liquidity. NOT on thesis/conviction.
+  - 24/7 crypto markets are a timing advantage for entering around news.
+
+VEHICLES (to short the pump): inverse-BTC ETF BITI (buy-to-short: no borrow/locate,
+  defined risk, no single-name squeeze) is cleanest; COIN (borrowable single-name
+  fade); MSTR (max torque but max squeeze/borrow risk -- extreme discipline only).
+  Alpaca CANNOT short BTC spot, so the tradeable short expressions are RTH-only --
+  the 24/7 edge applies to entry timing, not the equity/ETF leg itself.
+
+CATALYST TRIGGER (PRIMARY-SOURCE confirmed; a single unverified social post is NOT
+  a trigger -- same discipline as geo_monitor.verify_geo_alert): (a) Iran/PGSA names
+  crypto/stablecoin/USDT/BTC for fee settlement; (b) Trump/White House endorses it;
+  (c) Iran/China announces crypto settlement for Gulf energy; (d) Tether/a major
+  exchange announces a Gulf-energy settlement role.
+
+TAIL SCENARIO THAT CHANGES THIS RULE: if oil CONSISTENTLY and RECURRINGLY settles
+  Hormuz fees in crypto, that is the first commodity-backed non-state currency with
+  genuine, high-volume, non-speculative demand (Hormuz ~= 20% of global oil supply).
+  A permanent energy-trade bid would make it "a currency, not a Ponzi" -- and the
+  tech-libertarian goal is precisely the destruction of sovereign monetary order
+  (disaster for SWIFT, dollar hegemony, CB policy transmission). IF oil-crypto
+  settlement becomes consistent and recurring, REVISIT this no-holds framework (a
+  structural long may then be valid). UNTIL THEN: Ponzi; short-hold vol plays only.
+"""
+
 _POS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "moonshot_positions.json")
 
 
