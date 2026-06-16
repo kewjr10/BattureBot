@@ -7587,10 +7587,10 @@ class SwingTradingBot:
                             _now_et3 = datetime.now(_ZI3("America/New_York"))
                         except Exception:
                             _now_et3 = datetime.now()
-                        _near_close = (
-                            _now_et3.hour * 60 + _now_et3.minute >= 15 * 60 + 45
-                            and _now_et3.weekday() < 5
-                        )
+                        # Guard: only in the [15:45, 16:00) ET pre-close window.
+                        # Never fire after the 16:00 close — Alpaca 403s market
+                        # orders after hours (the 21:09 ET churn, 2026-06-15).
+                        _near_close = _is_overnight_gate_window(_now_et3)
                         if _near_close:
                             _onh_gain = (close - pos.entry_price) / pos.entry_price
                             _above_ema50 = False
@@ -8352,6 +8352,21 @@ def _next_session_start(now: datetime) -> datetime:
     if now >= preopen:
         preopen = preopen + timedelta(days=1)
     return preopen
+
+
+def _is_overnight_gate_window(now_et: datetime) -> bool:
+    """True only in the pre-close window [15:45, 16:00) ET on a weekday.
+
+    The OVERNIGHT_HOLD_GATE is an "exit before close" decision, so it must only
+    fire in the last 15 minutes of the regular session — never after the 16:00 ET
+    close (Alpaca rejects market orders 403 after hours) nor on weekends. A prior
+    version checked only ``>= 15:45`` with no upper bound, so it fired all evening
+    (seen 21:09 ET on 2026-06-15) churning failed liquidations.
+    """
+    if now_et.weekday() >= 5:
+        return False
+    mod = now_et.hour * 60 + now_et.minute
+    return 15 * 60 + 45 <= mod < 16 * 60
 
 
 def _dormant_until_next_session(*, now_fn=datetime.now, sleep_fn=time.sleep,
