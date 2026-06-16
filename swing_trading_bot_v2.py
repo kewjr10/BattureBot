@@ -23,6 +23,8 @@ import numpy as np
 import requests
 import json
 import time
+import functools
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import logging.handlers
 from datetime import datetime, timedelta, date, timezone
@@ -1590,15 +1592,17 @@ MIN_HISTORY_FOR_EMA200 = 250          # daily bars required for trusted EMA200
 EMA200_ARTIFACT_TOLERANCE_PCT = 0.01  # warn when full-history vs short-window EMA200 diverge >1%
 
 
-def _load_stooq_daily(symbol: str) -> Optional[pd.DataFrame]:
-    """Load split-adjusted Stooq daily CSV for symbol; lowercase OHLCV columns."""
-    path = os.path.join(_DATA_DIR, f"{symbol}.csv")
-    if not os.path.exists(path):
-        return None
+@functools.lru_cache(maxsize=512)
+def _read_stooq_csv(path: str, mtime: float) -> Optional[pd.DataFrame]:
+    """Parse a Stooq CSV into a normalized OHLCV frame. Cached on (path, mtime)
+    so repeated scans in the same session re-use the parse instead of re-reading
+    ~33yr of bars from disk every cycle. ``mtime`` is part of the key purely to
+    invalidate the cache when the file is rewritten (e.g. nightly Stooq refresh).
+    """
     try:
         df = pd.read_csv(path, parse_dates=["Date"]).set_index("Date").sort_index()
     except Exception as e:
-        logger.warning(f"_load_stooq_daily: read failed for {symbol}: {e}")
+        logger.warning(f"_read_stooq_csv: read failed for {path}: {e}")
         return None
     df.columns = [c.lower() for c in df.columns]
     needed = {"open", "high", "low", "close", "volume"}
@@ -1607,10 +1611,127 @@ def _load_stooq_daily(symbol: str) -> Optional[pd.DataFrame]:
     return df[["open", "high", "low", "close", "volume"]]
 
 
+def _load_stooq_daily(symbol: str) -> Optional[pd.DataFrame]:
+    """Load split-adjusted Stooq daily CSV for symbol; lowercase OHLCV columns.
+
+    Backed by an mtime-keyed LRU cache (``_read_stooq_csv``). Returns a *copy*
+    so downstream in-place edits never corrupt the cached frame.
+    """
+    path = os.path.join(_DATA_DIR, f"{symbol}.csv")
+    if not os.path.exists(path):
+        return None
+    df = _read_stooq_csv(path, os.path.getmtime(path))
+    return df.copy() if df is not None else None
+
+
+# ── Batched yfinance tail prefetch ───────────────────────────────────────────
+# The Stooq CSVs are a periodic snapshot; their last bar trails "today" by the
+# gap since the last refresh. Every scan, load_daily_bars() must fill that gap
+# from yfinance. Done one-symbol-at-a-time that is N sequential HTTP downloads
+# per cycle (the single biggest scan cost, and a yfinance rate-limit magnet).
+# prefetch_daily_tails() collapses those N requests into ONE batched
+# yf.download(tickers=...) call whose per-symbol slices are cached for the day;
+# _fetch_yf_daily_tail() then serves from that cache (load_daily_bars re-filters
+# by date, so a slightly-too-long cached tail is harmless).
+_TAIL_CACHE: Dict[str, Optional[pd.DataFrame]] = {}
+_TAIL_CACHE_DAY: Optional[date] = None
+
+
+def _normalize_yf_frame(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+    """Lowercase columns and keep OHLCV from a single-symbol yfinance frame."""
+    if df is None or df.empty:
+        return None
+    if isinstance(df.columns, pd.MultiIndex):
+        df = df.copy()
+        df.columns = [c[0].lower() for c in df.columns]
+    else:
+        df = df.copy()
+        df.columns = [str(c).lower() for c in df.columns]
+    keep = [c for c in ("open", "high", "low", "close", "volume") if c in df.columns]
+    return df[keep] if keep else None
+
+
+def prefetch_daily_tails(symbols: List[str]) -> int:
+    """Batch-download the yfinance tail gap for many symbols in ONE request and
+    cache per-symbol slices for today. Returns the number of symbols cached.
+
+    Safe to call repeatedly: the cache is keyed to the current date, so the
+    first scan of the day pays the batched download and the rest hit the cache.
+    Symbols with no Stooq CSV are skipped (load_daily_bars handles their full
+    5y pull separately).
+    """
+    global _TAIL_CACHE, _TAIL_CACHE_DAY
+    try:
+        today = pd.Timestamp.now().normalize()
+    except Exception:
+        today = pd.Timestamp(datetime.now().date())
+    today_d = today.date()
+    if _TAIL_CACHE_DAY != today_d:
+        _TAIL_CACHE = {}
+        _TAIL_CACHE_DAY = today_d
+
+    # Determine which symbols still need a tail and the earliest gap start.
+    pending, earliest = [], None
+    for sym in symbols:
+        if sym in _TAIL_CACHE:
+            continue
+        stooq = _load_stooq_daily(sym)
+        if stooq is None or stooq.empty:
+            continue  # no CSV -> full 5y path, not a tail
+        gap_start = (stooq.index[-1] + pd.Timedelta(days=1)).normalize()
+        if gap_start > today:
+            _TAIL_CACHE[sym] = None  # already current; nothing to fetch
+            continue
+        pending.append(sym)
+        if earliest is None or gap_start < earliest:
+            earliest = gap_start
+    if not pending or earliest is None:
+        return 0
+
+    try:
+        batch = yf.download(
+            tickers=" ".join(pending),
+            start=earliest.strftime("%Y-%m-%d"),
+            interval="1d",
+            group_by="ticker",
+            threads=True,
+            progress=False,
+            auto_adjust=False,
+        )
+    except Exception as e:
+        logger.warning(f"prefetch_daily_tails: batched yfinance error: {e}")
+        return 0
+    if batch is None or batch.empty:
+        return 0
+
+    cached = 0
+    multi = isinstance(batch.columns, pd.MultiIndex)
+    for sym in pending:
+        try:
+            sub = batch[sym] if (multi and sym in batch.columns.get_level_values(0)) else batch
+            norm = _normalize_yf_frame(sub)
+            _TAIL_CACHE[sym] = norm
+            if norm is not None:
+                cached += 1
+        except Exception as e:
+            logger.debug(f"prefetch_daily_tails: parse failed for {sym}: {e}")
+            _TAIL_CACHE[sym] = None
+    logger.info(
+        f"prefetch_daily_tails: batched {len(pending)} symbols in one request "
+        f"({cached} with fresh bars) from {earliest.date()}"
+    )
+    return cached
+
+
 def _fetch_yf_daily_tail(symbol: str, start: pd.Timestamp) -> Optional[pd.DataFrame]:
     """Fetch yfinance daily bars from start (inclusive) forward. Used ONLY to
     fill the gap between the last Stooq bar and today — never for full history.
+
+    Serves from the batched day-cache (prefetch_daily_tails) when warm; falls
+    back to a single-symbol download otherwise.
     """
+    if symbol in _TAIL_CACHE:
+        return _TAIL_CACHE[symbol]
     try:
         df = yf.download(
             symbol,
@@ -1622,14 +1743,7 @@ def _fetch_yf_daily_tail(symbol: str, start: pd.Timestamp) -> Optional[pd.DataFr
     except Exception as e:
         logger.warning(f"_fetch_yf_daily_tail: yfinance error for {symbol}: {e}")
         return None
-    if df is None or df.empty:
-        return None
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = [c[0].lower() for c in df.columns]
-    else:
-        df.columns = [c.lower() for c in df.columns]
-    keep = [c for c in ("open", "high", "low", "close", "volume") if c in df.columns]
-    return df[keep] if keep else None
+    return _normalize_yf_frame(df)
 
 
 def load_daily_bars(symbol: str, min_bars: int = 750) -> Optional[pd.DataFrame]:
@@ -2441,6 +2555,40 @@ class EarningsChecker:
         except Exception as e:
             logger.debug(f"is_near_earnings: check failed for {symbol}: {e}")
         return False
+
+    @staticmethod
+    def is_near_earnings(symbol: str) -> bool:
+        """
+        Returns True if earnings are within BLACKOUT_DAYS days.
+        Uses yfinance calendar (swap for a more reliable data source in production).
+        Result is cached per (symbol, day) — see prefetch_earnings() to warm it.
+        """
+        EarningsChecker._roll_day()
+        cached = EarningsChecker._cache.get(symbol)
+        if cached is not None:
+            return cached
+        result = EarningsChecker._compute(symbol)
+        EarningsChecker._cache[symbol] = result
+        return result
+
+    @staticmethod
+    def prefetch_earnings(symbols: List[str], max_workers: int = 12) -> int:
+        """Warm the day-cache for many symbols concurrently. The yfinance
+        calendar fetch is network-bound, so a thread pool overlaps the latency.
+        Returns the number of symbols freshly computed this call.
+        """
+        EarningsChecker._roll_day()
+        todo = [s for s in symbols if s not in EarningsChecker._cache]
+        if not todo:
+            return 0
+
+        def _warm(sym):
+            return sym, EarningsChecker._compute(sym)
+
+        with ThreadPoolExecutor(max_workers=max_workers) as ex:
+            for sym, res in ex.map(_warm, todo):
+                EarningsChecker._cache[sym] = res
+        return len(todo)
 
 
 # ─────────────────────────────────────────────
