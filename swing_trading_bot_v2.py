@@ -2419,6 +2419,33 @@ class SignalScorer:
                 score += 1.0
                 signals.append(f"63-day ROC negative ({roc_63:.1%}) — sustained downtrend")
 
+        # ── PEAD bonus (+0.5 on a BUY) ──────────────────────────────────────
+        # Post-Earnings-Announcement Drift: a stock still in an uptrend that had
+        # a strong positive earnings reaction (>=5% single-session gain on >=2x
+        # volume) in the last 10 trading days continues drifting up. Detected
+        # from price/volume (no external earnings feed → never goes dark when
+        # yfinance is down). Event-study validated: OOS 5d forward edge +0.80%
+        # (t=+4.35) vs a plain-uptrend baseline, robust out to 20d. The exact
+        # entries this +0.5 newly admits (additive score lifted [7.30,7.80)->
+        # >=7.80) are themselves positive-EV: OOS 5d +0.24% (t=+2.25), on par
+        # with the existing live BUY book. See swing_signals.py, _pead_marginal.py
+        # and agents/agent_night_queue.md (NIGHT_REVIEW_PEAD). Applied only to
+        # BUYs and BEFORE the EMA200-instability cap so a degraded-data path
+        # still clamps to 7.0.
+        if direction == "BUY":
+            try:
+                import swing_signals as _swing_sig
+                if _swing_sig.pead_active(df):
+                    score += _swing_sig.PEAD_BONUS
+                    signals.append("PEAD: recent earnings-reaction drift +0.5")
+                # Analyst-upgrade cluster (flag-gated OFF by default; unvalidated
+                # — queued for live forward-test before activation).
+                if _swing_sig.analyst_cluster_active(symbol or ""):
+                    score += _swing_sig.ANALYST_CLUSTER_BONUS
+                    signals.append("Analyst upgrade cluster +0.5")
+            except Exception as _sig_err:
+                logger.debug(f"swing_signals bonus skipped: {_sig_err}")
+
         # ── Macro sentinel signal bonuses (5 sources, +0.5 each, max +2.5) ──
         # Mirror the 5 macro_sentinel fields already surfaced to the LLM via
         # macro_sentinel.get_signal_block(): short_interest, analyst_ratings,

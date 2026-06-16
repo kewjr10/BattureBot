@@ -1,0 +1,12 @@
+
+=== PEAD (earnings-reaction proxy, >5% jump+2x vol within 10d & EMA20>50) (forward 5d return) ===
+  FULL  active n= 124413 mean=+0.811% med=+0.279% hit=52.4%  |  base mean=+1.002% hit=53.4%  |  edge=-0.190%  t=-0.75
+  OOS   active n=  43360 mean=+0.992% med=+0.381% hit=54.3%  |  base mean=+0.272% hit=53.8%  |  edge=+0.720%  t=+3.94
+
+=== VPOC breakout (close crosses 20d volume-POC, vol>=2x avg) (forward 5d return) ===
+  FULL  active n=  22123 mean=+0.484% med=+0.073% hit=52.6%  |  base mean=+0.999% hit=53.3%  |  edge=-0.514%  t=-2.17
+  OOS   active n=  10638 mean=+0.167% med=+0.025% hit=51.8%  |  base mean=+0.289% hit=53.8%  |  edge=-0.122%  t=-2.65
+
+=== Sector momentum (sector idx>EMA20 | among stock-uptrend days) (forward 5d return) ===
+  FULL  active n=1052460 mean=+0.233% med=+0.234% hit=53.1%  |  base mean=+0.358% hit=53.9%  |  edge=-0.125%  t=-11.49
+  OOS   active n= 444803 mean=+0.197% med=+0.256% hit=54.0%  |  base mean=+0.270% hit=53.5%  |  edge=-0.073%  t=-4.58
