@@ -6074,6 +6074,29 @@ class SwingTradingBot:
             return max(proposed_stop, be)
         return min(proposed_stop, be)
 
+    def _add_to_reentry_block(self, symbol: str, exit_reason: str) -> None:
+        """Bar ``symbol`` from same-day re-entry after a CONFIRMED exit.
+
+        MUST only be called from a confirmed-fill exit path (``_close_position``).
+        A failed/rejected market exit never reaches here, so a symbol whose exit
+        failed is never wrongly blocked from re-entry (GS, 2026-06-15).
+
+        Exception: ``trailing_stop`` exits are deliberately left re-entry-eligible
+        — the INTRADAY_TRAIL block already discarded the symbol from the block and
+        added it to ``_trail_reentry_eligible`` so a qualified setup can re-enter.
+        """
+        if exit_reason == "trailing_stop":
+            logger.info(
+                f"{symbol}: trailing_stop exit -- same-day re-entry eligible "
+                f"(score >= {MIN_SCORE_TREND} AND trend filter required)."
+            )
+            return
+        self._same_day_exits.add(symbol)
+        logger.info(
+            f"{symbol}: added to same-day re-entry block (exit_reason={exit_reason}); "
+            f"no re-entry until next trading day."
+        )
+
     # ── Position close helper ─────────────────────────────────
     def _close_position(self, symbol: str, pos: "Position", exit_price: float, exit_reason: str) -> None:
         """Log trade, update daily P&L, delete from open_positions, check circuit breaker."""
@@ -6181,22 +6204,12 @@ class SwingTradingBot:
         except Exception:
             pass  # peak cleanup is best-effort; never block the close path
 
-        # Same-day re-entry block: this symbol exited today (any path) — bar it
-        # from re-entry for the rest of the calendar day so the bot cannot cycle
-        # straight back into a just-stopped name (DAL/BAC/GLD 2026-06-11 churn).
-        # Exception: trailing_stop exits already discarded the symbol from this
-        # set (in INTRADAY_TRAIL block) to allow qualified re-entry.
-        if exit_reason != "trailing_stop":
-            self._same_day_exits.add(symbol)
-            logger.info(
-                f"{symbol}: added to same-day re-entry block (exit_reason={exit_reason}); "
-                f"no re-entry until next trading day."
-            )
-        else:
-            logger.info(
-                f"{symbol}: trailing_stop exit -- same-day re-entry eligible "
-                f"(score >= {MIN_SCORE_TREND} AND trend filter required)."
-            )
+        # Same-day re-entry block: this symbol exited today — bar it from re-entry
+        # for the rest of the calendar day so the bot cannot cycle straight back
+        # into a just-closed name (DAL/BAC/GLD 2026-06-11 churn). Reached only from
+        # _close_position, i.e. a CONFIRMED exit — a failed/rejected market exit
+        # never gets here, so a symbol whose exit failed is never wrongly blocked.
+        self._add_to_reentry_block(symbol, exit_reason)
 
         # The flag exits with the position: drop any one-time position-instance
         # concentration exemption so a future entry of this symbol follows normal
