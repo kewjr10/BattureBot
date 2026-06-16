@@ -40,15 +40,35 @@
   **Second order:** OPEC must choose cut-to-offset vs. absorb-the-fee; if Iran prices fees in **non-USD**, it accelerates **Gulf de-dollarization** → **XAU bid**; China accelerates Russia pipeline + overland BRI energy routes (bypass Hormuz entirely).
   **Third order:** US "energy-independence" narrative strengthens (domestic oil relatively cheaper); Asia diversifies supply faster; US Gulf naval mission shifts from "prevent closure" → "prevent fee escalation" (defense posture persists → ITA/EUAD/SHLD/XAR neutral-to-supported).
 
+### Settlement rail — the dollar-bypass angle (STRUCTURAL, not incremental)
+
+**Iran pricing Hormuz fees in USD is a non-starter, not a possibility.** Iran has every incentive to avoid the dollar (SWIFT/sanctions exposure); China has a massive strategic incentive to facilitate non-dollar settlement. Two likely mechanisms:
+- **Yuan (most likely).** Hormuz fees are a natural forcing function for China's long-running push to wedge CNY into oil pricing: Iranian counterparties invoice in **yuan**, Chinese banks clear, **bypassing SWIFT entirely** → meaningfully accelerates the yuan as a petrocurrency.
+- **Crypto (viable, unprecedented).** Iran already has a sanctions-evasion track record with **USDT/BTC** — no correspondent banking, no SWIFT, hard to sanction. **Tether (USDT)** is already widely used in sanctioned-country trade.
+
+**Combined: a meaningful slice of global energy trade — everything transiting Hormuz — migrates onto a dollar/SWIFT-bypassing rail. That is structural de-dollarization, not incremental.** Implications:
+- **XAU → strong structural bid.** Not merely a geo risk-off hedge but a **dollar-hegemony hedge** — the cleanest expression. Upgrades GLD/GDX from "geo candidate" to "structural-thesis candidate."
+- **BTC / crypto → potential beneficiary** if crypto settlement is the mechanism. **Monitor** (Alpaca supports BTC/USD, but it's a new sleeve — watch, not a Tuesday action).
+- **US Treasuries → mild headwind** — less petrodollar recycling into USTs at the margin (long-yield / term-premium pressure).
+- **Chinese banks → beneficiary** of the yuan-clearing role (no clean US-listed expression; note only).
+- **DXY → long-run bearish overhang.**
+
 ### Holdings map vs. the Hormuz thesis — WE ARE UNEXPRESSED
 
 **Direct exposure to XAU / energy / Asia-facing / tankers = ZERO.** Current book is JPM/BAC/GS (financials), LLY (health), SBUX (consumer), SSO (2× S&P), + USD_JPY −50. Implications:
-- **SSO (2× S&P long)** is the wrong side of Scenario A — an oil spike + risk-off re-escalation hits it 2×. Largest geo-vulnerable position.
-- **USD_JPY −50 short = long JPY safe-haven** — the *only* position that *helps* in a re-escalation. Accidental hedge; do **not** offset it by adding risk-on ahead of an unresolved chokepoint into FOMC.
-- **No gold / no energy** = no expression of Scenario B's structural repricing, and no convex hedge for Scenario A. This is a **coverage gap**, not a position — flagging, not trading.
-- **Asia/India/China = none held** → we are correctly *off* the loser side; do not add Asia-importer beta.
+- **SSO (2× S&P long)** is the wrong side of Scenario A — an oil spike + risk-off re-escalation hits it 2×, and higher term premium (UST headwind) pressures its long-duration multiple. Largest geo-vulnerable position.
+- **USD_JPY −50 short is DUAL-PURPOSE** — short USD vs JPY is both a safe-haven hedge (Scenario A) **and** aligned with the structural USD-bear / DXY-overhang read from the settlement-rail angle. One of the few positions on the *right* side of this thesis. **Keep it; do not cover.**
+- **Financials (JPM/BAC/GS, 44.5% post-GS-exit) carry hidden UST/AFS duration** — a less-petrodollar-recycling term-premium impulse is mixed-to-negative for AFS marks. Reinforces the GS exit + not adding financials.
+- **No gold / no energy / no crypto** = no expression of Scenario B's structural repricing or the dollar-bypass bid, and no convex hedge for Scenario A. **Coverage gap** — flagging, not trading.
+- **Asia/India/China = none held** → correctly *off* the loser side; do not add Asia-importer beta.
 
-**Coordinator flags (research-only, score-gated — NO orders from this task):** given zero geo coverage + FOMC + an unresolved strait, the cheapest convex expressions to *queue for scan/backtest* are a small **GLD** (de-dollar/risk-off, fits the MAC-E011 100% gold carve-out) and/or **XLE/XOP** (oil-beta) starter. Score governs inclusion per CLAUDE.md — these are candidates for the morning scan, not directives. **Bottom line: market says Hormuz is resolved; structure says re-escalation (A) or structural repricing (B) — either way the book is naive to it.**
+**Coordinator flags (research-only, score-gated — NO orders from this task):**
+1. **GLD — conviction UPGRADED** to dual rationale (geo risk-off **+** dollar-hegemony hedge). Strongest score-gated candidate for the morning scan; fits the MAC-E011 100% gold carve-out.
+2. **XLE/XOP** oil-beta starter — convex to Scenario A; score-gated.
+3. **BTC/USD → add to MONITOR** (crypto-settlement watch). New sleeve, not a Tuesday equity action.
+4. **Hold the USD_JPY short**; flag financials' embedded duration to the coordinator.
+
+Score governs inclusion per CLAUDE.md — candidates for the morning scan, not directives. **Bottom line: market says Hormuz is resolved; structure says re-escalation (A) or structural repricing onto a dollar-bypassing rail (B) — either way the book is naive to it, and the dollar-debasement leg tilts the candidate ranking to GLD first.**
 - **Lukashenko (United24, Jun 16) — mild northern-front de-escalation + a regime-stability tell.** Lukashenko publicly apologized to Zelensky and said Belarus will NOT enter the war ("unacceptable… more harm than good"); Putin doesn't want Belarusian involvement (would extend the front ~1,500km). Read: Lukashenko pivots only when he reads the room — distancing from the war implies he doubts Putin's position is durable. **Structural signal:** market may be underpricing (a) a faster-than-expected ceasefire/deal OR (b) Russian regime instability. Check defense names (EUAD/SHLD/XAR), XAU, and any Russia-exposed names at open before acting.
 - **Geo exposure on the live book (read-only):** No XAU/oil/tanker positions (OANDA is FX-majors-only; XAU/XAG 404). Defense ETFs (EUAD/SHLD/JEDI/XAR) are watchlist, not held. Only geo-sensitive live exposure is the **USD_JPY −50 short** (JPY catches a safe-haven bid on escalation → the short loses if geo re-escalates risk-off); unrealized ≈ $0, small. **F entry is unaffected by geo** — its open question remains the FOMC-eve directive, not the strait.
 
