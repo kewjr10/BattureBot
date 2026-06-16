@@ -8303,9 +8303,17 @@ def main():  # Fix 2: single def wraps all startup logic; eliminates duplicate _
         _exit, _reason = _auto_exit_decision(datetime.now(), bool(bot.open_positions))
         if _exit:
             logger.info(f"Market closed — auto-exit ({_reason})")
+            # Go dormant until the next session instead of exiting now. With NSSM
+            # AppExit=Restart (all codes, 30s delay) an exit here would restart
+            # immediately, re-hit the hard stop, and re-run the failing EOD
+            # liquidation in a tight ~30-60s loop all night. Dormancy collapses
+            # that to ONE clean restart at pre-open.
+            _dormant_until_next_session()
             break
 
-    sys.exit(0)
+    # exit(1): NSSM AppExit=Restart brings up a fresh process for the new session.
+    # Reached only after dormancy (one restart/day) or a poison-pill request.
+    sys.exit(1)
 
 
 def _auto_exit_decision(now: datetime, has_open_positions: bool) -> tuple[bool, str]:
@@ -8330,6 +8338,53 @@ def _auto_exit_decision(now: datetime, has_open_positions: bool) -> tuple[bool, 
     if total >= soft_stop and not has_open_positions:
         return True, f"soft stop {now.strftime('%H:%M')}, no open positions"
     return False, ""
+
+
+# Host-local hour the next session "wakes" (pre-open). After hours the bot stays
+# dormant (alive, not exiting) until this time rather than exit-restart-looping.
+PREOPEN_HOUR = 9
+DORMANT_POLL_SECONDS = 60  # poison-pill check cadence during dormancy
+
+
+def _next_session_start(now: datetime) -> datetime:
+    """Next host-local pre-open (PREOPEN_HOUR:00) strictly after ``now``."""
+    preopen = now.replace(hour=PREOPEN_HOUR, minute=0, second=0, microsecond=0)
+    if now >= preopen:
+        preopen = preopen + timedelta(days=1)
+    return preopen
+
+
+def _dormant_until_next_session(*, now_fn=datetime.now, sleep_fn=time.sleep,
+                                restart_check=None) -> bool:
+    """Sleep until the next session pre-open instead of exiting after hours.
+
+    NSSM is configured AppExit=Restart for ALL codes (incl. 0) with a 30s delay,
+    so exiting after hours triggers an immediate restart that re-hits the >=17:05
+    hard stop and exits again — a tight overnight loop that also re-runs the
+    (failing) OVERNIGHT_HOLD_GATE liquidation on every cycle. Changing the exit
+    code cannot fix that. Staying dormant — alive, but running NO scan/monitor —
+    until pre-open eliminates the loop; the caller then exits ONCE for a clean
+    fresh-process restart at the new session.
+
+    Sleeps in DORMANT_POLL_SECONDS chunks so a poison-pill restart stays
+    responsive. Returns True if a restart was requested during dormancy (caller
+    should exit immediately), else False once pre-open is reached.
+    """
+    if restart_check is None:
+        from poison_pill import check_restart_trigger
+        restart_check = check_restart_trigger
+    target = _next_session_start(now_fn())
+    logger.info(
+        "Dormant until next session ~%s (host-local) — no scan/monitor while the "
+        "market is closed; one clean restart at pre-open.",
+        target.strftime("%Y-%m-%d %H:%M"),
+    )
+    while now_fn() < target:
+        if restart_check():
+            logger.info("Poison-pill restart requested during dormancy — exiting for NSSM reload.")
+            return True
+        sleep_fn(DORMANT_POLL_SECONDS)
+    return False
 
 
 if __name__ == "__main__":  # Fix 2: single entry point — main() is defined above
