@@ -40,6 +40,22 @@
   **Second order:** OPEC must choose cut-to-offset vs. absorb-the-fee; if Iran prices fees in **non-USD**, it accelerates **Gulf de-dollarization** → **XAU bid**; China accelerates Russia pipeline + overland BRI energy routes (bypass Hormuz entirely).
   **Third order:** US "energy-independence" narrative strengthens (domestic oil relatively cheaper); Asia diversifies supply faster; US Gulf naval mission shifts from "prevent closure" → "prevent fee escalation" (defense posture persists → ITA/EUAD/SHLD/XAR neutral-to-supported).
 
+### 🔴 MOU STALL — single-source intel (2026-06-15, UNVERIFIED — treat with caution)
+
+> **Provenance caveat:** single-source, *"appears to be Israeli intelligence."* Israeli intel on a US-Iran deal carries an obvious agenda (incentive to portray the deal as corrupt/failing to scuttle it). UNVERIFIED — apply the geo-gate discipline: do NOT trade it as fact. It **corroborates the direction we already hold** (MOU fragility, escalation re-entry, XAU bid), so it raises confidence in *existing* flagged candidates, not a new directional bet.
+
+Reported claims (IF true):
+- **Secret Qatar channel:** US covertly approved **Qatar paying billions to Iran** for Hormuz passage of Qatari tankers ~1 month ago — a **dual policy** (public blockade + private financial-oxygen tap via Qatar). Trump's "ships passing despite the Iranian blockade" boasts were cover. Witkoff + Kushner on direct calls during Iran FM's Doha visit.
+- **MOU stalled on 3 points:** (1) Iran demands **$12B frozen in Qatar** released immediately on signing — US refuses until Hormuz fully open + nuclear commitment; (2) Iran won't make a **written** uranium-enrichment commitment; (3) fund oversight watered down to **Qatar-only (effectively unmonitored).**
+- **Domestic US blowback is hardening Trump's public demands → stalling talks.**
+- **Parallel extraction:** the alleged **$600–800M/month IRGC crypto toll** ran *alongside* the Qatar arrangement — Iran extracting from multiple directions at once. (If true, a data point toward the crypto-settlement TAIL scenario of *recurring* crypto energy-toll revenue — but unverified; see `CRYPTO_TRADING_RULE`.)
+
+**Trading read (research-only, NO orders):**
+- **Clean MOU resolution is further away than the market is pricing** → reinforces the Scenario-A (US rejects / MOU fails) weight.
+- **Political kill-shot:** if this gets wide traction, Trump can't accept the deal without looking like he *funded* Iran → hardens publicly → talks stall further.
+- **Qatar-Iran arrangement is ongoing regardless of MOU status** — "resolution" is more fragile than it appeared.
+- **XAU bid strengthens** → **GLD remains the #1 score-gated candidate.** **Escalation re-entry is LIVE** → SSO (2× S&P long) most exposed; hold the USD_JPY short (accidental safe-haven hedge). Full synthesis → `plans/risk_brief_2026-06-16.md`.
+
 ### Settlement rail — the dollar-bypass angle (STRUCTURAL, not incremental)
 
 **Iran pricing Hormuz fees in USD is a non-starter, not a possibility.** Iran has every incentive to avoid the dollar (SWIFT/sanctions exposure); China has a massive strategic incentive to facilitate non-dollar settlement. Two likely mechanisms:
