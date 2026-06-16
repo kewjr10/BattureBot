@@ -89,3 +89,24 @@ TAIL SCENARIO (changes the rule): if oil settles Hormuz fees in crypto CONSISTEN
 that is the first commodity-backed non-state currency with genuine recurring demand (Hormuz ~20% of
 global oil) -> "a currency, not a Ponzi" -> REVISIT the no-holds/short-only framework (structural
 long may become valid). Until then: Ponzi, short-hold vol plays only.
+
+### M-004 UPDATE 2 (2026-06-15): BTC-only catalyst watch + spike monitor built
+NARROWED: BTC ONLY. USDT is pegged -> no play. Watch for a BTC spike on any Hormuz
+crypto-settlement headline or Trump/Iran fee-framework announcement. Don't chase --
+WAIT for the spike, enter on momentum, out fast, EXIT TO FIAT SAME SESSION. BTC is
+~-37.5% YTD (bear trend), so the SPIKE is the trade, not a directional hold.
+
+MONITOR BUILT: btc_catalyst_monitor.py (standalone, MONITOR ONLY -- never trades).
+Polls Coinbase BTC/USD spot, detects a >=5%/1h move (env-tunable BTC_SPIKE_PCT /
+BTC_SPIKE_WINDOW), writes BTC_SPIKE to logs/alerts.log + logs/btc_catalyst.log.
+Run: `python btc_catalyst_monitor.py --once` (schtasks) or bare for the daemon.
+6 unit tests on the pure compute_spike core, all green. Live smoke: BTC ~$66,347.
+Scheduling the task needs admin -> human_action_required (new item).
+
+DIRECTION FLAG FOR COORDINATOR: two expressions exist and the instructions evolved --
+(1) SHORT the dumb-money pump via equities/inverse ETF (BITI/COIN/MSTR), vs
+(2) BTC-spot LONG momentum scalp into the spike, exit to fiat same session (the
+latest "BTC only / exit to fiat" reading; note Alpaca cannot short BTC spot, so a
+BTC-only expression is necessarily a long scalp). The monitor is direction-agnostic
+(flags up OR down spikes). Coordinator to confirm long-scalp vs short-fade before
+any wiring. Nothing is wired; both remain coordinator-gated.

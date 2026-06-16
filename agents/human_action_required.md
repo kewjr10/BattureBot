@@ -450,6 +450,14 @@ Reason: phantom .git/index.lock (17:11 virtiofs ghost) blocks bash git ops. File
   2. **Bluesky auth HTTP 400 fix** — `_load_credentials` now strips the leading `@` from `BLUESKY_HANDLE` (`@kevinwhitejr.bsky.social` → `kevinwhitejr.bsky.social`). Any service using bluesky_reader (geo_monitor, the main bot's macro layer) must restart to authenticate instead of falling back to the rate-limited unauthenticated path. **Note:** live re-verification tonight was blocked by a transient 429 (rate limit from repeated auth probes) — confirm a clean 200 from createSession on the next window; if it still 400s after the `@` strip, the App Password itself is revoked (regenerate at bsky.app → Settings → App Passwords, paste into `config.py`).
 - **Action required (human, elevated):** restart the affected services after the morning bot start, e.g. `nssm restart BattureBot-GeoMonitor` and `nssm restart BattureBot-Main` (both need elevation per item 30's DACL finding).
 
+### 32. Register `batture-btc-catalyst` scheduled task (BTC spike monitor)
+- **Status:** OPEN
+- **Severity:** LOW
+- **Category:** scheduled-task · UAC/elevation
+- **Discovered by:** session 2026-06-15 (crypto catalyst-watch build)   **First seen:** 2026-06-15   **Last seen:** 2026-06-15
+- **Blocks:** `btc_catalyst_monitor.py` is built, tested (6 green), and runnable, but nothing fires it automatically. Until scheduled, there is no live BTC spike alert for the crypto Hormuz-settlement catalyst scalp (see `moonshot_layer.CRYPTO_TRADING_RULE` / `agent_moonshot_queue.md` M-004). Manual run any time: `python btc_catalyst_monitor.py --once`.
+- **Action required (human, elevated PowerShell):** register a task running `python btc_catalyst_monitor.py --once` every ~5 min (same schtasks/Highest pattern as the other monitors). MONITOR-ONLY — it never trades. Verify: a `BTC_SPIKE` line appears in `logs/alerts.log` on a ≥5%/1h move (tunable via `BTC_SPIKE_PCT` / `BTC_SPIKE_WINDOW`).
+
 ---
 
 ## Resolved
