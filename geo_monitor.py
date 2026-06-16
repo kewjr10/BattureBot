@@ -56,6 +56,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 import bluesky_reader
 import hormuz_sentinel
+import service_watchdog
 import ukmto_sentinel
 
 # Telegram geo alerts are read from the shared log (the telegram_monitor runs
@@ -71,6 +72,14 @@ STATE_FILE = _REPO_ROOT / "data" / "geo_monitor_state.json"
 
 # ── Config ──────────────────────────────────────────────────────────────────
 POLL_INTERVAL = 300  # seconds (5 minutes)
+# A cycle that takes longer than 2x the poll interval means a whole cycle was
+# silently skipped — treat the loop as hung and force a supervisor restart.
+WATCHDOG_TIMEOUT = 2 * POLL_INTERVAL  # 600 s
+
+# In-process heartbeat: beaten at the END of every run_cycle (success OR handled
+# error). The watchdog thread restarts the daemon if this goes stale, catching a
+# hang in a blocking fetch that the per-call socket timeout failed to bound.
+_HEARTBEAT = service_watchdog.Heartbeat()
 BLUESKY_ACCOUNTS = ["shipwreck75.bsky.social", "faytuks.bsky.social"]
 # Force a live re-fetch each cycle (ttl < poll interval) while keeping the
 # reader's stale-cache-on-error fallback.
@@ -547,26 +556,40 @@ def persist_status(status: Dict) -> None:
 
 
 def run_cycle(state: Dict) -> Dict:
-    """One full poll cycle: fetch → route alerts → persist. Returns the status."""
-    status = build_geo_status()
-    alerts_fired = route_alerts(status, state)
-    persist_status(status)
-    save_state(state)
-    log.info(
-        "cycle ok | hormuz_open=%s ukmto_active=%s ais_gaps=%s alerts_fired=%d "
-        "bsky_recent=%d sources_ok=%s down=%s",
-        status.get("hormuz_open"), status.get("ukmto_advisory_active"),
-        status.get("ais_gaps"), alerts_fired, len(status.get("bluesky_alerts", [])),
-        ",".join(status.get("sources_ok", [])) or "-",
-        ",".join(status.get("sources_down", [])) or "-",
-    )
-    return status
+    """One full poll cycle: fetch → route alerts → persist. Returns the status.
+
+    The heartbeat is beaten in a ``finally`` so it fires whether the cycle
+    succeeds OR raises — a handled error still proves the loop is alive and must
+    NOT look like a stall to the watchdog. Only a true hang (no return at all)
+    starves the heartbeat and trips the restart.
+    """
+    try:
+        status = build_geo_status()
+        alerts_fired = route_alerts(status, state)
+        persist_status(status)
+        save_state(state)
+        log.info(
+            "cycle ok | hormuz_open=%s ukmto_active=%s ais_gaps=%s alerts_fired=%d "
+            "bsky_recent=%d sources_ok=%s down=%s",
+            status.get("hormuz_open"), status.get("ukmto_advisory_active"),
+            status.get("ais_gaps"), alerts_fired, len(status.get("bluesky_alerts", [])),
+            ",".join(status.get("sources_ok", [])) or "-",
+            ",".join(status.get("sources_down", [])) or "-",
+        )
+        return status
+    finally:
+        _HEARTBEAT.beat()
 
 
 def main() -> None:
-    log.info("geo_monitor daemon starting | poll=%ds accounts=%s",
-             POLL_INTERVAL, ",".join(BLUESKY_ACCOUNTS))
+    log.info("geo_monitor daemon starting | poll=%ds accounts=%s watchdog=%ds",
+             POLL_INTERVAL, ",".join(BLUESKY_ACCOUNTS), WATCHDOG_TIMEOUT)
     state = load_state()
+    # Beat once before the loop so a slow first fetch isn't mistaken for a stall,
+    # then start the watchdog thread that force-restarts the daemon if a whole
+    # cycle is ever silently skipped.
+    _HEARTBEAT.beat()
+    service_watchdog.start_watchdog("geo_monitor", _HEARTBEAT, WATCHDOG_TIMEOUT)
     while True:
         try:
             run_cycle(state)
