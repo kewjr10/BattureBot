@@ -1062,6 +1062,42 @@ def _is_order_halted(order_details: str) -> bool:
     return False
 
 
+def _http_status_code(exc: Exception) -> Optional[int]:
+    """Best-effort HTTP status code from a broker exception.
+
+    Both AlpacaBroker and SchwabBroker raise ``requests.HTTPError`` carrying the
+    originating ``response`` (so ``exc.response.status_code`` is authoritative)
+    and prefix the message with the numeric status (``"422 cancel_order ... "``).
+    We try the response object first, then fall back to parsing the leading
+    status code out of the message so this still works if the response is absent.
+    """
+    resp = getattr(exc, "response", None)
+    code = getattr(resp, "status_code", None)
+    if isinstance(code, int):
+        return code
+    m = re.match(r"\s*(\d{3})\b", str(exc))
+    return int(m.group(1)) if m else None
+
+
+def _order_already_gone(exc: Exception) -> bool:
+    """True if a cancel failed because the order is already gone, not a real error.
+
+    A 404 (order not found) or 422 (Unprocessable Entity â€” Alpaca returns this
+    when an order is no longer cancelable because it already filled or expired)
+    means there is nothing left to cancel. Treat these as success and proceed
+    with the exit rather than logging a warning and risking a stranded position.
+    """
+    return _http_status_code(exc) in (404, 422)
+
+
+# Order statuses that mean the submission will NOT result in a position close.
+# A market exit returning one of these is a failed exit â€” do not book the close
+# or arm the same-day re-entry block (the position is still open at the broker).
+_TERMINAL_REJECT_STATUSES = frozenset(
+    {"rejected", "canceled", "cancelled", "expired", "suspended", "stopped"}
+)
+
+
 def close_worthless_options(broker) -> int:
     """Sweep open option positions and close any that are >= 99% down.
 
@@ -6203,7 +6239,17 @@ class SwingTradingBot:
                 margin_ledger.release(_stop_id)
                 canceled.append(f"stop:{_stop_id[:8]}")
             except Exception as e:
-                logger.warning(f"CANCEL_EXIT {symbol}: stop {_stop_id[:8]} cancel failed: {e}")
+                if _order_already_gone(e):
+                    # 404/422: stop already filled/expired â€” release its hold and
+                    # treat as canceled so the exit proceeds (no false warning).
+                    margin_ledger.release(_stop_id)
+                    canceled.append(f"stop:{_stop_id[:8]}(gone)")
+                    logger.info(
+                        f"CANCEL_EXIT {symbol}: stop {_stop_id[:8]} already gone "
+                        f"(HTTP {_http_status_code(e)}) â€” proceeding with exit."
+                    )
+                else:
+                    logger.warning(f"CANCEL_EXIT {symbol}: stop {_stop_id[:8]} cancel failed: {e}")
 
         _tp_id = getattr(pos, "tp_order_id", "")
         if _tp_id:
@@ -6211,7 +6257,16 @@ class SwingTradingBot:
                 self.broker.cancel_order_by_id(_tp_id)
                 canceled.append(f"tp:{_tp_id[:8]}")
             except Exception as e:
-                logger.warning(f"CANCEL_EXIT {symbol}: TP {_tp_id[:8]} cancel failed: {e}")
+                if _order_already_gone(e):
+                    # 404/422: TP already filled/expired â€” nothing to cancel, the
+                    # qty it was holding is free. Proceed with the exit.
+                    canceled.append(f"tp:{_tp_id[:8]}(gone)")
+                    logger.info(
+                        f"CANCEL_EXIT {symbol}: TP {_tp_id[:8]} already gone "
+                        f"(HTTP {_http_status_code(e)}) â€” proceeding with exit."
+                    )
+                else:
+                    logger.warning(f"CANCEL_EXIT {symbol}: TP {_tp_id[:8]} cancel failed: {e}")
 
         try:
             if hasattr(self.broker, "get_open_orders"):
@@ -6226,8 +6281,11 @@ class SwingTradingBot:
                             self.broker.cancel_order_by_id(_oid)
                             margin_ledger.release(_oid)
                             canceled.append(f"{o.get('type', '?')}:{_oid[:8]}")
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            if _order_already_gone(e):
+                                margin_ledger.release(_oid)
+                                canceled.append(f"{o.get('type', '?')}:{_oid[:8]}(gone)")
+                            # else: best-effort sweep, leave for the cancel-all pass
         except Exception as e:
             logger.warning(f"CANCEL_EXIT {symbol}: sweep failed: {e}")
 
