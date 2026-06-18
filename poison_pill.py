@@ -44,7 +44,10 @@ def check_restart_trigger() -> bool:
     if not RESTART_TRIGGER.exists():
         return False
     try:
-        content = RESTART_TRIGGER.read_text(encoding="utf-8").strip()
+        # utf-8-sig strips a leading BOM if a non-Python writer (PowerShell
+        # Set-Content, an editor) created the file; otherwise behaves as utf-8.
+        # Without this a BOM-prefixed "1" reads as "﻿1" and never matches.
+        content = RESTART_TRIGGER.read_text(encoding="utf-8-sig").strip()
     except OSError:
         return False
     if content == _FLAG_SET:
