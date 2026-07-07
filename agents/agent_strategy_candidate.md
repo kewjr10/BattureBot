@@ -1,6 +1,9 @@
 # SWING Strategy Candidate — "C1" (staged-exits-only)
 **Date:** 2026-06-14 overnight Sharpe mission · **Author:** Claude (Opus 4.8)
-**Status:** VALIDATED in backtest · LIVE WIRING GATED (see §6)
+**Status:** CLOSED — WON'T-DEPLOY (2026-07-07). Objective resolved to ACCOUNT COMPOUNDING by
+user sign-off; C1 is a regression on that metric (account Sharpe 0.29 vs baseline 0.72). C1
+remains the best SWING *sleeve* config for reference only. See §10 and agent_coordinator_log.md
+(2026-07-07). Original status was: VALIDATED in backtest · LIVE WIRING GATED (see §6).
 
 ---
 
@@ -138,7 +141,13 @@ metric (separate, reviewed change — do not silently replace the existing one).
 
 ---
 
-## 6. Live wiring — GATED, do NOT auto-deploy
+## 6. Live wiring — CLOSED, WON'T-DEPLOY (2026-07-07)
+
+> **RESOLUTION (2026-07-07, user sign-off via Agent Hotel):** deploy objective set to ACCOUNT
+> COMPOUNDING. C1 is REJECTED for live deploy (account Sharpe 0.29 vs baseline 0.72 — see §10).
+> This checklist is retained for the historical record only. **Do NOT flip SWING_VOL_FILTER,
+> PF_ATR_STOP, or PF_SCORE_SIZING to C1 values.** Committed source already holds the baseline
+> config; no action required.
 
 `morning_scan.py:180` imports `SWING_VOL_FILTER` and gates live SWING signals on
 `VolRatio≥1.5`. Flipping the constant to `False` therefore changes live entries
@@ -248,3 +257,26 @@ Best ACCOUNT-Sharpe stacks found:
 
 Coordinator decision flagged in `agent_coordinator_log.md` (2026-06-15): revisit the C1
 deploy objective (sleeve-Sharpe vs account-compounding) before flipping live flags.
+
+## 10. DECISION — objective = ACCOUNT COMPOUNDING; C1 REJECTED for deploy (2026-07-07)
+
+**Resolved by user sign-off (Agent Hotel dispatch).** The deploy objective is **account
+compounding / terminal wealth**, not SWING-sleeve risk-adjusted return — consistent with the
+system's charter ("three-layer COMPOUNDING trading system").
+
+**On that objective:**
+
+| Config | sleeve Sharpe | **account Sharpe** | account CAGR | verdict |
+|--------|---------------|--------------------|--------------|---------|
+| A0 baseline (winners-run) | 0.67 | **0.72** | 10.3% | KEEP (live) |
+| C1 (staged-exits-only) | 2.38 | **0.29** | 2.0% | **REJECTED** |
+| A0 + FX own-regime + vol-target | 0.93 | **0.82** | — | research target |
+
+- **C1 is REJECTED for live deploy.** Its high sleeve Sharpe is a variance-minimization
+  artifact (winner-capping); on the honest account curve it compounds ~5× slower than baseline.
+- **No code change** — committed backtester.py is already baseline (SWING_VOL_FILTER=True,
+  SPY_RVOL_GATE/PCT=None); live bot has none of the experimental flags. Verified 2026-07-07.
+- **Next research target = HOLD/MOON layers** (they dominate account Sharpe; SWING is not the
+  binding lever). The "≥3.0 Sharpe" mission target is RETIRED as a phantom-baseline artifact
+  (realistic account ceiling ≈0.82). The FX-own-regime + vol-target stack stays default-OFF,
+  live-wiring still gated behind a reproducible after-close re-run.

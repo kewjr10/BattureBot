@@ -332,3 +332,39 @@ after-close stable re-run of _wf_rvol.py on the LIVE config (volF=T+staged+atr+s
 rvol<0.25 still lifts account Sharpe without unacceptable MDD, sign off on SPY_RVOL_GATE=0.25 +
 mirroring the gate in morning_scan._check_swing_row. The user requested immediate live impl; declined
 tonight per the live-order-path / strategy-threshold sign-off rule + the reproducibility caveat.
+
+---
+## 2026-07-07 — DECISION RESOLVED: C1 deploy objective → ACCOUNT COMPOUNDING (Agent Hotel dispatch, user sign-off)
+
+The C1 deploy objective flagged 2026-06-15 ("sleeve-Sharpe vs account-compounding") is
+**RESOLVED by user sign-off in favor of ACCOUNT COMPOUNDING / terminal wealth** — consistent
+with the system's stated purpose ("three-layer COMPOUNDING trading system"). Consequences:
+
+1. **C1 (staged-exits-only) is REJECTED for live deploy.** On the honest full-account curve
+   C1 scores account Sharpe **0.29 / CAGR 2.0%** vs baseline **0.72 / 10.3%** — a regression.
+   C1 maximizes *sleeve* Sharpe (2.38) by capping winners (staged +6% partial → trail to BE,
+   90% WR = variance minimization), which is the wrong objective for terminal wealth. The
+   §6 "GATED, do-not-auto-deploy" checklist in agent_strategy_candidate.md is now **CLOSED as
+   WON'T-DEPLOY**. C1's flags (SWING_VOL_FILTER=False / PF_ATR_STOP=False / PF_SCORE_SIZING=False)
+   stay OFF.
+
+2. **No code change required — committed source already matches the decision.** Verified this
+   session: backtester.py holds the baseline production config (SWING_VOL_FILTER=True,
+   SPY_RVOL_GATE=None, SPY_RVOL_PCT_GATE=None, s007_prev_mh_only=False default);
+   swing_trading_bot_v2.py carries NONE of the experimental flags. No un-sanctioned live gate
+   is armed. Nothing to flip, nothing to roll back.
+
+3. **Sanctioned next research direction (NOT yet live-approved):** the best account-Sharpe stack
+   found is **baseline (winners-run) entries + forex own-regime gate + VIX-proxy vol-target
+   sizing = account Sharpe 0.82** (2.8× C1's 0.29; agent_strategy_candidate.md §9). These remain
+   opt-in, default-OFF backtester levers. Live-wiring them is STILL GATED behind a stable
+   after-close reproducible re-run (the 2026-06-15 sweep was intraday / non-reproducible) plus
+   the standing strategy-threshold sign-off rule. Do not flip live off the current numbers.
+
+4. **Largest remaining lever is the HOLD/MOON layers, not SWING.** Account Sharpe is
+   HOLD/MOON-dominated (they set the ~0.7 floor, constant across all SWING configs). The
+   realistic account-Sharpe ceiling on the correct metric is ~0.82; the legacy "≥3.0 mission
+   target" is formally RETIRED as a phantom-baseline artifact. Next research target = HOLD/MOON.
+
+No live orders placed or cancelled. No strategy flags flipped. Decision is documentation +
+governance only; committed code already consistent.
